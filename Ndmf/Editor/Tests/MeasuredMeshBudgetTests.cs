@@ -717,7 +717,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(component.transform.parent.gameObject, previewScene);
                 component.AutoAdjustEnabled = false;
                 var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
-                preview.Value = true;
+                preview.SetWithoutNotify(true);
                 var source = CutMeshPreparationTests.Grid();
                 var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
                 renderer.GetComponent<MeshFilter>().sharedMesh = source;
@@ -789,7 +789,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
                 var avatarRoot = component.transform.parent.gameObject;
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatarRoot, previewScene);
-                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.Value = true;
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
                 var source = CutMeshPreparationTests.Grid();
                 var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
                 renderer.GetComponent<MeshFilter>().sharedMesh = source;
@@ -1158,7 +1158,9 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         {
             var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
             var previewEnabled = preview.Value;
-            preview.Value = false;
+            // Use SetWithoutNotify so tests do not fire or clear NDMF's one-shot
+            // TogglablePreviewNode.IsEnabled.OnChange handler or persist False into PreviewPrefs.
+            preview.SetWithoutNotify(false);
             var locale = LocalizationProvider.CurrentLocale;
             LocalizationProvider.CurrentLocale = "en";
             var avatar = new GameObject("Measured budget fixture", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
@@ -1180,7 +1182,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 if (inspector != null) Object.DestroyImmediate(inspector);
                 if (avatar != null) Object.DestroyImmediate(avatar);
                 LocalizationProvider.CurrentLocale = locale;
-                preview.Value = previewEnabled;
+                preview.SetWithoutNotify(previewEnabled);
             }
         }
     }

@@ -678,9 +678,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             });
 
-            Action<bool> onNdmfPreviewEnabledChanged = newValue =>
+            Action<bool> onNdmfPreviewEnabledChanged = null!;
+            onNdmfPreviewEnabledChanged = newValue =>
             {
                 ndmfPreviewToggle.SetValueWithoutNotify(newValue);
+                // NDMF's PublishedValue<T>.OnChange is one-shot (cleared before invocation);
+                // re-subscribe while attached so repeated external toggles keep the UI in sync.
+                if (ndmfPreviewToggle.panel != null)
+                {
+                    MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.OnChange -= onNdmfPreviewEnabledChanged;
+                    MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.OnChange += onNdmfPreviewEnabledChanged;
+                }
             };
             void SubscribePreviewToggle()
             {
