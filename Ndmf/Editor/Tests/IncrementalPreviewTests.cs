@@ -190,5 +190,38 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             var retried = await fixture.Refresh(node);
             Assert.AreEqual(3, Recomputed(retried));
         }
+
+        [Test]
+        public async Task SupersededRefreshDuringReplayPreparationDoesNotPoisonNextRefresh()
+        {
+            using var fixture = new Fixture();
+            var sourceTris = fixture.Source.triangles.Length / 3;
+            foreach (var r in fixture.Renderers) fixture.Filter.Targets[r] = sourceTris;
+            var first = await fixture.First();
+            var initialMesh = fixture.Output(first, fixture.Renderers[0]);
+            Assert.AreEqual(sourceTris, initialMesh.triangles.Length / 3);
+
+            fixture.Filter.Targets[fixture.Renderers[0]] = 150;
+            var supersededContext = new ComputeContext("Superseded drag tick");
+            var supersededTask = first.Refresh(fixture.Pairs, supersededContext, 0);
+
+            supersededContext.Invalidate();
+            ComputeContext.FlushInvalidates();
+            fixture.Filter.Targets[fixture.Renderers[0]] = 100;
+            var latestContext = new ComputeContext("Final drag release");
+            var latestTask = first.Refresh(fixture.Pairs, latestContext, 0);
+
+            var superseded = await supersededTask;
+            var latest = await latestTask;
+            fixture.Nodes.Add(superseded);
+            fixture.Nodes.Add(latest);
+
+            Assert.AreSame(first, superseded);
+            Assert.AreNotSame(first, latest, "A cancelled drag tick must not poison the shared replay cache for the next refresh.");
+            Assert.AreEqual(1, Recomputed(latest));
+            var updatedMesh = fixture.Output(latest, fixture.Renderers[0]);
+            Assert.AreNotSame(initialMesh, updatedMesh);
+            Assert.Less(updatedMesh.triangles.Length / 3, sourceTris);
+        }
     }
 }
