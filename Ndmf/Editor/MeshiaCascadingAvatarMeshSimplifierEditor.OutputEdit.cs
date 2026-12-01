@@ -16,8 +16,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             var current = CaptureAllocations();
             if (s_analysisInProgress || index < 0 || index >= Target.Entries.Count || !Target.Entries[index].Enabled) return;
-            var hasMeasurement = TryGetEditableMesh(index, current.Settings, out var mesh);
-            if (!hasMeasurement && !CanRequestPreviewOutput(index)) return;
+            var hasMeasurement = TryGetExistingEditableMesh(index, current, out var mesh);
+            if (!hasMeasurement && !CanRequestPreviewOutput(index) && !CanCreateOnDemandMesh(index)) return;
             var sourceCount = hasMeasurement ? mesh.SourceCount
                 : TryGetAvailableTriangleCount(Target.Entries[index], out var available) ? available : 0;
             ++outputEditSerial;
@@ -51,7 +51,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private async System.Threading.Tasks.Task ApplyOutputEditAsync(VisualElement root, int index, int desired, int serial)
         {
             var starting = CaptureAllocations();
-            if (!TryGetEditableMesh(index, starting.Settings, out var mesh))
+            if (!TryGetOrCreateEditableMesh(index, starting, out var mesh))
             {
                 // Keep the user's latest request while protection changes rebuild
                 // the preview. Never invert the old protection's count curve.
@@ -65,7 +65,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             bool Current()
             {
                 if (this == null || target == null || serial != outputEditSerial || s_analysisInProgress ||
-                    !TryGetEditableMesh(index, starting.Settings, out var currentMesh) || currentMesh != mesh ||
+                    !TryGetExistingEditableMesh(index, starting, out var currentMesh) || currentMesh != mesh ||
                     Target.TargetTriangleCount != budget || Target.BuildTriangleReserve != reserve ||
                     Target.AutoAdjustEnabled != autoAdjust) return false;
                 var snap = CaptureAllocations();

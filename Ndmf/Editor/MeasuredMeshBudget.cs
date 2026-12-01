@@ -23,10 +23,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private int pendingMeasurements;
         private bool disposed;
 
+        internal Mesh? SourceMesh => disposed ? null : ownedSource;
+        internal SourceVertexRanges CutOverlapVertexRanges { get; }
+        internal bool CutPrepared { get; }
+
         internal MeasuredMeshResponse(int index, int sourceCount, int requested, int produced,
             Func<int, int> evaluate, Mesh? ownedSource = null, Func<int, Task<int>>? evaluateAsync = null,
             FaQemCountProfile? countProfile = null, Func<FaQemCountProfile>? measureProfile = null,
-            Func<Task<FaQemCountProfile>>? measureProfileAsync = null)
+            Func<Task<FaQemCountProfile>>? measureProfileAsync = null,
+            SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false)
         {
             Index = index;
             SourceCount = sourceCount;
@@ -36,7 +41,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             this.countProfile = countProfile;
             this.measureProfile = measureProfile;
             this.measureProfileAsync = measureProfileAsync;
-            Outputs[requested] = produced;
+            CutOverlapVertexRanges = cutOverlapVertexRanges;
+            CutPrepared = cutPrepared;
+            if (requested >= 0 && produced >= 0) Outputs[requested] = produced;
         }
 
         internal bool HasCountProfile => countProfile != null || measureProfileAsync != null;
@@ -120,6 +127,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     {
         internal string Settings = string.Empty;
         internal int InputRevision;
+        internal int ExternalInputRevision;
+        internal string[] EntrySettings = Array.Empty<string>();
         internal readonly Dictionary<int, MeasuredMeshResponse> Meshes = new();
         public void Dispose()
         {

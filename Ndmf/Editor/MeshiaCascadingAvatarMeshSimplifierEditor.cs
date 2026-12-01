@@ -24,6 +24,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             public int[] Counts = Array.Empty<int>();
             public int[] Outputs = Array.Empty<int>();
             public string Settings = string.Empty;
+            public string[] EntrySettings = Array.Empty<string>();
         }
 
         private readonly struct BuildAnalysisResult
@@ -73,13 +74,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static readonly Dictionary<(int instanceId, int sceneHandle), string> BuildAnalysisKeyCache = new();
         private MeasuredMeshSet? measuredMeshes;
         private MeasuredMeshSet? retainedStartingMeshes;
+        private readonly Dictionary<int, (string entrySettings, int externalRevision, MeasuredMeshResponse response)> onDemandMeshes = new();
         private int[]? fitStartingTargets;
         private int[]? fitStartingOutputs;
         private readonly Dictionary<int, int> fitCutBudgetReferences = new();
         private static int meshInputRevision;
+        private static int externalInputRevision;
         // Only our isolated allocation operations may retain measured inputs on
-        // Undo. Other operations can change geometry, cuts or protection settings.
+        // Undo. Component-only settings/protection edits keep external geometry
+        // captures reusable so sliders stay available without a full rebuild.
         private static readonly Dictionary<int, string> allocationUndoGroups = new();
+        private static readonly Dictionary<int, string> componentEditUndoGroups = new();
         private static event Action? undoRedoApplied;
         private VisualElement? inspectorRoot;
         private bool estimateScheduled;
@@ -141,24 +146,39 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] modifications)
         {
             var onlyAllocationChanged = true;
+            var onlyComponentChanged = modifications.Length > 0;
             if (!s_analysisInProgress)
             {
                 for (var i = 0; i < modifications.Length; i++)
                 {
                     var current = modifications[i].currentValue;
-                    if (current.target is not MeshiaCascadingAvatarMeshSimplifier ||
-                        !(current.propertyPath.EndsWith("TargetTriangleCount", StringComparison.Ordinal) ||
+                    if (current.target is not MeshiaCascadingAvatarMeshSimplifier)
+                    {
+                        onlyAllocationChanged = false;
+                        onlyComponentChanged = false;
+                        break;
+                    }
+                    if (!(current.propertyPath.EndsWith("TargetTriangleCount", StringComparison.Ordinal) ||
                           current.propertyPath == "BuildTriangleReserve" ||
                           current.propertyPath == "AutoAdjustEnabled"))
                     {
                         onlyAllocationChanged = false;
-                        break;
                     }
                 }
                 if (!onlyAllocationChanged)
                 {
                     meshInputRevision++;
-                    allocationUndoGroups.Remove(Undo.GetCurrentGroup());
+                    var group = Undo.GetCurrentGroup();
+                    allocationUndoGroups.Remove(group);
+                    if (onlyComponentChanged)
+                    {
+                        componentEditUndoGroups[group] = Undo.GetCurrentGroupName();
+                    }
+                    else
+                    {
+                        externalInputRevision++;
+                        componentEditUndoGroups.Remove(group);
+                    }
                 }
             }
             if (onlyAllocationChanged) InvalidateTriangleAnalysisRevisionOnly();
@@ -166,12 +186,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return modifications;
         }
 
-        private static void InvalidateMeshInputs() { if (!s_analysisInProgress) meshInputRevision++; }
+        private static void InvalidateMeshInputs()
+        {
+            if (s_analysisInProgress) return;
+            meshInputRevision++;
+            externalInputRevision++;
+        }
+
+        private static void InvalidateComponentSettingsOnly()
+        {
+            if (!s_analysisInProgress) meshInputRevision++;
+        }
 
         private static void OnUndoRedo(in UndoRedoInfo undo)
         {
             var isAllocationOnly = allocationUndoGroups.TryGetValue(undo.undoGroup, out var name) && name == undo.undoName;
-            if (!isAllocationOnly) InvalidateMeshInputs();
+            var isComponentOnly = !isAllocationOnly &&
+                componentEditUndoGroups.TryGetValue(undo.undoGroup, out var componentName) && componentName == undo.undoName;
+            if (!isAllocationOnly)
+            {
+                if (isComponentOnly) InvalidateComponentSettingsOnly();
+                else InvalidateMeshInputs();
+            }
             if (isAllocationOnly) InvalidateTriangleAnalysisRevisionOnly();
             else InvalidateTriangleAnalysis();
             undoRedoApplied?.Invoke();
@@ -199,13 +235,50 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             inspectorRoot = null;
             outputEditSerial++;
             pendingOutputIndex = -1;
+            DisposeOnDemandMeshes();
             measuredMeshes?.Dispose();
             if (retainedStartingMeshes != measuredMeshes) retainedStartingMeshes?.Dispose();
             measuredMeshes = retainedStartingMeshes = null;
         }
 
+        private void DisposeOnDemandMeshes()
+        {
+            foreach (var entry in onDemandMeshes.Values) entry.response.Dispose();
+            onDemandMeshes.Clear();
+        }
+
         private bool HasMeasuredInputs(string settings) => measuredMeshes != null &&
             measuredMeshes.InputRevision == meshInputRevision && measuredMeshes.Settings == settings;
+
+        private bool HasCurrentBuildMesh(int index, out MeasuredMeshResponse mesh)
+        {
+            mesh = null!;
+            return measuredMeshes != null &&
+                measuredMeshes.ExternalInputRevision == externalInputRevision &&
+                measuredMeshes.Meshes.TryGetValue(index, out mesh);
+        }
+
+        private bool IsBuildEntryUnchanged(int index, AllocationSnapshot current)
+            => measuredMeshes != null &&
+               index >= 0 &&
+               index < measuredMeshes.EntrySettings.Length &&
+               index < current.EntrySettings.Length &&
+               measuredMeshes.EntrySettings[index] == current.EntrySettings[index];
+
+        private bool TryGetCachedOnDemandMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)
+        {
+            mesh = null!;
+            if (index < 0 || index >= current.EntrySettings.Length) return false;
+            if (!onDemandMeshes.TryGetValue(index, out var cached)) return false;
+            if (cached.externalRevision != externalInputRevision || cached.entrySettings != current.EntrySettings[index])
+            {
+                cached.response.Dispose();
+                onDemandMeshes.Remove(index);
+                return false;
+            }
+            mesh = cached.response;
+            return true;
+        }
 
         private bool CanRequestPreviewOutput(int index) => index >= 0 && index < Target.Entries.Count &&
             Target.gameObject.activeInHierarchy && Target.Entries[index].Enabled &&
@@ -213,10 +286,25 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() &&
             Target.Entries[index].GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
 
-        private bool TryGetEditableMesh(int index, string settings, out MeasuredMeshResponse mesh)
+        private bool CanCreateOnDemandMesh(int index) => !CanRequestPreviewOutput(index) &&
+            index >= 0 && index < Target.Entries.Count && Target.Entries[index].Enabled &&
+            HasCurrentBuildMesh(index, out _) &&
+            Target.Entries[index].GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+
+        private bool TryGetExistingEditableMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)
         {
-            if (HasMeasuredInputs(settings) && measuredMeshes!.Meshes.TryGetValue(index, out mesh)) return true;
-            return MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(Target, index, out mesh);
+            if (HasMeasuredInputs(current.Settings) && measuredMeshes!.Meshes.TryGetValue(index, out mesh)) return true;
+            if (MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(Target, index, out mesh)) return true;
+            if (HasCurrentBuildMesh(index, out var buildMesh) && IsBuildEntryUnchanged(index, current))
+            {
+                mesh = buildMesh;
+                return true;
+            }
+            if (!CanRequestPreviewOutput(index) && HasCurrentBuildMesh(index, out _) &&
+                TryGetCachedOnDemandMesh(index, current, out mesh))
+                return true;
+            mesh = null!;
+            return false;
         }
 
         private static void InvalidateTriangleAnalysisRevisionOnly()
@@ -377,10 +465,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     _ => Tr("Apply Conservative Defaults to All Meshes"),
                 };
                 Undo.IncrementCurrentGroup();
+                var undoGroup = Undo.GetCurrentGroup();
                 Undo.RecordObject(Target, undoLabel);
                 AvatarProtectionPreset.Apply(Target, level);
                 EditorUtility.SetDirty(Target);
                 Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(undoGroup);
+                componentEditUndoGroups[undoGroup] = undoLabel;
+                Undo.IncrementCurrentGroup();
                 serializedObject.Update();
                 entriesListView.Rebuild();
             }

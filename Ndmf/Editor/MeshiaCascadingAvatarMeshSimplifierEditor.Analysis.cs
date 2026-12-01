@@ -242,7 +242,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var previousInputsValid = HasMeasuredInputs(allocations.Settings);
             EnsureFinalResponseSettings(allocations.Settings);
             allocations.Outputs = Enumerable.Repeat(-1, Target.Entries.Count).ToArray();
-            var captured = new MeasuredMeshSet { Settings = allocations.Settings, InputRevision = meshInputRevision };
+            var captured = new MeasuredMeshSet
+            {
+                Settings = allocations.Settings,
+                InputRevision = meshInputRevision,
+                ExternalInputRevision = externalInputRevision,
+                EntrySettings = allocations.EntrySettings,
+            };
             GameObject? clone = null;
             MeshiaCascadingAvatarMeshSimplifier? cloneComponent = null;
             void CaptureMesh(GameObject root, Renderer renderer, Mesh source, MeshSimplificationTarget targetValue,
@@ -274,6 +280,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var produced = output.GetTriangleCount();
                 allocations.Outputs[index] = produced;
                 if (captured.Meshes.TryGetValue(index, out var old)) old.Dispose();
+                var cutPrepared = CutMeshPreparation.Supports(targetValue, options);
                 captured.Meshes[index] = new MeasuredMeshResponse(index, sourceCount, requested, produced, count =>
                 {
                     var destination = new Mesh();
@@ -302,7 +309,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                         ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, options, bones) : null,
                     targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                        ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones) : null);
+                        ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones) : null,
+                    cutOverlapVertexRanges: options.CutOverlapVertexRanges,
+                    cutPrepared: cutPrepared);
             }
             var finalTriangleCount = 0;
             var estimate = GetTotalEstimatedFinalTriangleCount(true);
@@ -348,6 +357,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             if (string.IsNullOrEmpty(error))
             {
+                DisposeOnDemandMeshes();
                 if (measuredMeshes != retainedStartingMeshes) measuredMeshes?.Dispose();
                 measuredMeshes = captured;
                 failedEstimate = string.Empty;
@@ -362,6 +372,81 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 else if (index >= 0) finalResponseScales.Remove(index);
             }
             return new BuildAnalysisResult(finalTriangleCount, estimate, CurrentAnalysisRevision, error, allocations);
+        }
+
+        private bool TryGetOrCreateEditableMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)
+        {
+            if (TryGetExistingEditableMesh(index, current, out mesh)) return true;
+            if (!CanCreateOnDemandMesh(index) || index >= current.EntrySettings.Length ||
+                !HasCurrentBuildMesh(index, out var buildMesh))
+            {
+                mesh = null!;
+                return false;
+            }
+
+            var entry = Target.Entries[index];
+            var renderer = entry.GetTargetRenderer(Target)!;
+            var uncutSource = RendererUtility.GetMesh(renderer)!;
+            var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform)?.gameObject
+                ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
+            var (resolvedOptions, preserveBones) = NdmfPlugin.ResolveCascadingEntryOptions(
+                avatarRoot, Target, entry, visibilityRenderer: renderer);
+            var targetValue = entry.CreateTarget(uncutSource.GetTriangleCount());
+            var wantsCuts = CutMeshPreparation.Supports(targetValue, resolvedOptions);
+            Mesh sourceCopy;
+            if (buildMesh.SourceMesh != null && buildMesh.CutPrepared == wantsCuts)
+            {
+                sourceCopy = Instantiate(buildMesh.SourceMesh);
+                if (!resolvedOptions.AllowUnsafeGeometry && resolvedOptions.PreserveBorderEdges &&
+                    buildMesh.CutOverlapVertexRanges.RangeCount > 0)
+                {
+                    resolvedOptions.CutOverlapVertexRanges = buildMesh.CutOverlapVertexRanges;
+                }
+            }
+            else
+            {
+                using var prepared = CutMeshPreparation.Prepare(renderer, uncutSource, targetValue, resolvedOptions);
+                sourceCopy = Instantiate(prepared.Mesh);
+            }
+            sourceCopy.hideFlags = HideFlags.HideAndDontSave;
+            var sourceCount = sourceCopy.GetTriangleCount();
+            targetValue = entry.CreateTarget(sourceCount);
+            var bones = preserveBones == null ? null : (System.Collections.BitArray)preserveBones.Clone();
+            var response = new MeasuredMeshResponse(index, sourceCount, -1, -1, count =>
+            {
+                var destination = new Mesh();
+                try
+                {
+                    var trial = targetValue;
+                    trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
+                        ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
+                    MeshSimplifier.SimplifyWithReport(sourceCopy, trial, resolvedOptions, bones, destination);
+                    return destination.GetTriangleCount();
+                }
+                finally { DestroyImmediate(destination); }
+            }, sourceCopy, async count =>
+            {
+                var destination = new Mesh();
+                try
+                {
+                    var trial = targetValue;
+                    trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
+                        ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
+                    await MeshSimplifier.SimplifyAsync(sourceCopy, trial, resolvedOptions, bones, destination);
+                    return destination.GetTriangleCount();
+                }
+                finally { DestroyImmediate(destination); }
+            }, null,
+                targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                    ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, resolvedOptions, bones) : null,
+                targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                    ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, resolvedOptions, bones) : null,
+                cutOverlapVertexRanges: resolvedOptions.CutOverlapVertexRanges,
+                cutPrepared: wantsCuts);
+            if (onDemandMeshes.TryGetValue(index, out var old)) old.response.Dispose();
+            onDemandMeshes[index] = (current.EntrySettings[index], externalInputRevision, response);
+            mesh = response;
+            return true;
         }
 
         private void EnsureFinalResponseSettings(string settings)

@@ -324,6 +324,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             });
         }
 
+        private static string CaptureEntrySettings(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+            => JsonUtility.ToJson(entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false });
+
         private AllocationSnapshot CaptureAllocations()
         {
             // Compare allocation edits separately from algorithm/protection/exclusion
@@ -334,12 +337,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
             var entries = Target.Entries;
             var counts = new int[entries.Count];
+            var entrySettings = new string[entries.Count];
             for (var i = 0; i < entries.Count; i++)
+            {
                 counts[i] = TryGetSimplifiedTriangleCount(entries[i], false, out var count) ? count : -1;
+                entrySettings[i] = CaptureEntrySettings(entries[i]);
+            }
             return new AllocationSnapshot
             {
                 Counts = counts,
                 Settings = settings,
+                EntrySettings = entrySettings,
             };
         }
 
