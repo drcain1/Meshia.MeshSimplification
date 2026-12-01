@@ -381,9 +381,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 for (var i = 0; i < renderers.Count; i++)
                 {
                     var r = renderers[i];
-                    AddInt(r is SkinnedMeshRenderer ? 2 : r is MeshRenderer ? 1 : 0);
+                    var kind = r is SkinnedMeshRenderer ? 2 : r is MeshRenderer ? 1 : 0;
+                    AddInt(kind);
                     AddInt(r.enabled ? 1 : 0);
-                    var mesh = RendererUtility.GetMesh(r);
+                    var mesh = kind != 0 ? RendererUtility.GetMesh(r) : null;
                     AddInt(mesh != null ? mesh.GetInstanceID() : 0);
                     AddInt(mesh != null ? mesh.GetTriangleCount() : 0);
                 }

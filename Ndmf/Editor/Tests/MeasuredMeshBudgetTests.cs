@@ -1207,6 +1207,8 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             {
                 component.AutoAdjustEnabled = false;
                 component.TargetTriangleCount = 26;
+                var particles = new GameObject("Particles", typeof(ParticleSystem));
+                particles.transform.SetParent(component.transform.parent);
                 Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
                 Seed(inspector, 24, x => x);
                 var type = inspector.GetType();
