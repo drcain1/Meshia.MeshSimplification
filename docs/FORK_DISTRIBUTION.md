@@ -119,6 +119,42 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.4.0-beta.1` is an experimental beta building on `1.3.0-beta.1` painted
+protection masks with broad runtime, NDMF/preview, mask, and inspector fixes plus
+performance improvements.
+
+- **Painted protection masks**: prevents opposite-edge collapses from deleting
+  explicitly protected corner/ear vertices and pins degenerate faces touching
+  protected vertices; fixes `Clamp` UV sampling at `u == 1` / `v == 1`, `Repeat`
+  boundary-edge coverage, and `NaN` UV fail-closed protection; fixes Scene-view
+  **Show area** overlay double-scaling on scaled skinned meshes and batches
+  overlay drawing into a single mesh pass; fixes standalone inspector Japanese
+  localization for **Protected areas**, non-FA-QEM masked analysis reporting, and
+  preview cache aliasing/invalidation when mask lists change.
+- **Preview, NDMF, and performance**: fixes preview replay cancellation so rapid
+  Edit Mode slider drags reliably update the displayed mesh without stalling;
+  greatly reduces cut-overlap preparation time (lazy rim/BVH construction and
+  sorted edge matching) and speeds up FA-QEM surface-envelope, count-measurement,
+  and blendshape-tangent passes; unifies Modular Avatar clothing bone mapping
+  across build, preview, and UV preview; excludes `EditorOnly` objects from
+  preview target groups; hardens AAO cut handling for `baseVertex` and
+  non-readable meshes.
+- **Runtime, inspector, and docs**: fixes `SNorm`/`UNorm` vertex attribute
+  conversion, NaN/duplicate blend-weight merging, seam-flag centering,
+  non-triangle submesh writing, and native-allocation error-path leaks; fixes
+  inspector Undo grouping, multi-object options editing, and UV preview window
+  cleanup; cleans unused locale entries while keeping English/Japanese parity;
+  incorporates the `d4rkAvatarOptimizer` compatibility notice in `README.md`.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed all **918 / 918**
+EditMode tests (0 failures, 0 skips) prior to the preview-replay cancellation
+fix, followed by **41 / 41** targeted preview, skinning policy, protected-vertex,
+and mask checks (including a new regression covering superseded slider drags
+during replay preparation) and live Edit Mode slider preview verification.
+`vpm.py release-check` and all **13 / 13** distribution tests passed. This
+remains a prerelease; no new VRChat in-game or published-feed installation test
+is claimed, and published archive/feed verification remain separate release gates.
+
 Version `1.3.0-beta.1` adds experimental painted protection masks for FA-QEM.
 Under each mesh's cogwheel, **Protected areas (experimental)** selects a material
 slot and a saved UV0 mask. White keeps geometry and its vertex/blendshape data;
