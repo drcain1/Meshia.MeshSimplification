@@ -1043,11 +1043,11 @@ msgstr "Name filter"
 msgid "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
 msgstr "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
 
-msgid "Move threshold"
-msgstr "Move threshold"
+msgid "Move threshold (mm)"
+msgstr "Move threshold (mm)"
 
-msgid "Minimum vertex movement distance (in mesh units) to protect a vertex."
-msgstr "Minimum vertex movement distance (in mesh units) to protect a vertex."
+msgid "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
+msgstr "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
 
 msgid "No mesh found."
 msgstr "No mesh found."

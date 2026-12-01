@@ -271,16 +271,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             line.y += Row;
+            var currentMm = float.IsNaN(thresholdProp.floatValue) || float.IsInfinity(thresholdProp.floatValue)
+                ? DecimationMask.DefaultBlendShapeDeltaThreshold * 1000f
+                : (float)Math.Round(Mathf.Max(0f, thresholdProp.floatValue) * 1000.0, 4);
             EditorGUI.BeginChangeCheck();
-            var nextThreshold = EditorGUI.FloatField(
+            var nextMm = EditorGUI.FloatField(
                 line,
-                new GUIContent(Tr("Move threshold"), Tr("Minimum vertex movement distance (in mesh units) to protect a vertex.")),
-                thresholdProp.floatValue);
+                new GUIContent(
+                    Tr("Move threshold (mm)"),
+                    Tr("Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex.")),
+                currentMm);
             if (EditorGUI.EndChangeCheck())
             {
-                thresholdProp.floatValue = float.IsNaN(nextThreshold) || float.IsInfinity(nextThreshold)
+                thresholdProp.floatValue = float.IsNaN(nextMm) || float.IsInfinity(nextMm)
                     ? DecimationMask.DefaultBlendShapeDeltaThreshold
-                    : Mathf.Max(0f, nextThreshold);
+                    : Mathf.Max(0f, nextMm) * 0.001f;
                 property.serializedObject.ApplyModifiedProperties();
                 DecimationMasks.Clear();
             }

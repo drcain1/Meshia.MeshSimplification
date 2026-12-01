@@ -1038,11 +1038,11 @@ msgstr "名前フィルター"
 msgid "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
 msgstr "カンマ区切りまたはワイルドカード（*, ?）。例: vrc.v_*, Eye*"
 
-msgid "Move threshold"
-msgstr "移動しきい値"
+msgid "Move threshold (mm)"
+msgstr "移動しきい値 (mm)"
 
-msgid "Minimum vertex movement distance (in mesh units) to protect a vertex."
-msgstr "頂点を保護する最小の移動距離（メッシュ単位）。"
+msgid "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
+msgstr "頂点を保護する最小の移動距離（等倍スケール時の mm）。0 で移動するすべての頂点を保護します。"
 
 msgid "No mesh found."
 msgstr "メッシュが見つかりません。"
