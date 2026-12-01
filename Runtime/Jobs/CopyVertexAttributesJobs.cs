@@ -18,25 +18,6 @@ namespace Meshia.MeshSimplification
             Mesh.GetVertices(VertexPositionBuffer.AsArray().Reinterpret<Vector3>());
         }
     }
-    [BurstCompile]
-    struct CopyVertexNormalBufferJob : IJob
-    {
-        [ReadOnly] public Mesh.MeshData Mesh;
-        public NativeList<float3> VertexNormalBuffer;
-        public void Execute()
-        {
-            if (Mesh.HasVertexAttribute(VertexAttribute.Normal))
-            {
-                VertexNormalBuffer.Resize(Mesh.vertexCount, NativeArrayOptions.UninitializedMemory);
-                Mesh.GetNormals(VertexNormalBuffer.AsArray().Reinterpret<Vector3>());
-            }
-            else
-            {
-                VertexNormalBuffer.Clear();
-            }
-        }
-
-    }
 
     [BurstCompile]
     struct CopyVertexAttributeBufferAsFloat4Job : IJob
@@ -49,7 +30,6 @@ namespace Meshia.MeshSimplification
         {
             if (Mesh.HasVertexAttribute(VertexAttribute))
             {
-
                 VertexAttributeBuffer.Resize(Mesh.vertexCount, NativeArrayOptions.UninitializedMemory);
                 Mesh.GetVertexAttributeDataAsFloat4(VertexAttribute, VertexAttributeBuffer.AsArray().AsSpan());
             }
@@ -59,6 +39,7 @@ namespace Meshia.MeshSimplification
             }
         }
     }
+
     [BurstCompile]
     struct CopyVertexBlendWeightBufferJob : IJob
     {
@@ -66,8 +47,6 @@ namespace Meshia.MeshSimplification
         public NativeList<float> VertexBlendWeightBuffer;
         public void Execute()
         {
-
-
             if (Mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
             {
                 VertexBlendWeightBuffer.Resize(Mesh.vertexCount * Mesh.GetVertexAttributeDimension(VertexAttribute.BlendWeight), NativeArrayOptions.UninitializedMemory);
@@ -87,6 +66,7 @@ namespace Meshia.MeshSimplification
             }
         }
     }
+
     [BurstCompile]
     struct CopyVertexBlendIndicesBufferJob : IJob
     {
@@ -94,8 +74,6 @@ namespace Meshia.MeshSimplification
         public NativeList<uint> VertexBlendIndicesBuffer;
         public void Execute()
         {
-
-
             if (Mesh.HasVertexAttribute(VertexAttribute.BlendIndices))
             {
                 VertexBlendIndicesBuffer.Resize(Mesh.vertexCount * Mesh.GetVertexAttributeDimension(VertexAttribute.BlendIndices), NativeArrayOptions.UninitializedMemory);
@@ -108,4 +86,3 @@ namespace Meshia.MeshSimplification
         }
     }
 }
-

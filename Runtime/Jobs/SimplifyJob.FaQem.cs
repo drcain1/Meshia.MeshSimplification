@@ -13,6 +13,8 @@ namespace Meshia.MeshSimplification
         public bool RecordFaQemCounts;
         public NativeList<FaQemReplayStep> FaQemReplaySteps;
         public bool RecordFaQemReplay, ReplayFaQem;
+        public bool HasSourceBlendShapes;
+        public bool SkipOutputOnlyWork;
 
         [ReadOnly] public NativeArray<byte> ProtectedVertices;
         readonly bool IsExplicitlyProtected(int vertex) => ProtectedVertices.Length != 0 && ProtectedVertices[vertex] != 0;
@@ -74,7 +76,7 @@ namespace Meshia.MeshSimplification
                         changed = true;
                     }
                 }
-                if (changed) RebuildFaQemUvTangents();
+                if (changed && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
                 UseFaQem = false;
                 return;
             }
@@ -82,12 +84,20 @@ namespace Meshia.MeshSimplification
             using var sourceQuadrics = new NativeArray<FaQemQuadric>(VertexPositionBuffer.Length, Allocator.Temp);
             InitializeFaQemJointTransitions(seamFlags);
             InitializeFaQemVisibilityBoundaries(seamFlags);
-            if (!Options.AllowUnsafeGeometry && Options.PreserveBorderEdges)
+            var hasCutOverlap = false;
+            if (!Options.AllowUnsafeGeometry && Options.PreserveBorderEdges && Options.CutOverlapVertexRanges.RangeCount > 0)
             {
-                var ranges = Options.CutOverlapVertexRanges;
-                for (var i = 0; i + 1 < ranges.Length; i += 2)
-                    for (var v = math.max(0, ranges[i]); v < math.min(seamFlags.Length, ranges[i + 1]); v++)
+                var wordOffset = 0;
+                while (Options.CutOverlapVertexRanges.TryReadNext(ref wordOffset, out var start, out var end))
+                {
+                    var clampedStart = math.max(0, start);
+                    var clampedEnd = math.min(seamFlags.Length, end);
+                    for (var v = clampedStart; v < clampedEnd; v++)
+                    {
                         seamFlags.ElementAt(v) |= FaQemCutOverlapVertex;
+                        hasCutOverlap = true;
+                    }
+                }
             }
             InitializeFaQemSourceQuadrics(sourceQuadrics, center, scale, settings);
             using var uvQuadrics = new NativeArray<FaQemUvQuadric>(
@@ -96,8 +106,8 @@ namespace Meshia.MeshSimplification
             if (uvQuadrics.Length != 0) InitializeFaQemUvQuadrics(uvQuadrics, center, scale);
             using var envelope = new FaQemSurfaceEnvelope(VertexPositionBuffer, Triangles, DiscardedTriangle,
                 center, scale, settings.MaxSurfaceDeviation > 0 ? settings.MaxSurfaceDeviation :
-                    Options.CutOverlapVertexRanges.Length > 0 ? double.PositiveInfinity : 0);
-            InitializeFaQemSeamFlags(seamFlags, settings.PreserveAttributeSeams, scale);
+                    hasCutOverlap ? double.PositiveInfinity : 0);
+            InitializeFaQemSeamFlags(seamFlags, settings.PreserveAttributeSeams, center, scale);
             UseFaQem = true;
             using var revisions = new NativeArray<int>(VertexPositionBuffer.Length, Allocator.Temp, NativeArrayOptions.ClearMemory);
             // The queue can grow as stale candidates await removal. Reclaim
@@ -110,78 +120,78 @@ namespace Meshia.MeshSimplification
             var changedUv = false;
             while (TriangleCount > targetTriangleCount && queue.TryDequeue(out var candidate))
             {
-                    if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
-                        candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
-                        !FaQemTopology.LinkConditionLocal(new int2(candidate.A, candidate.B), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
-                        IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings) ||
-                        (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
-                        !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
-                        !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
+                if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
+                    candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
+                    !FaQemTopology.LinkConditionLocal(new int2(candidate.A, candidate.B), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
+                    IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings) ||
+                    (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
+                    !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
+                    !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
 
-                    RecordFaQemCollapse(candidate);
-                    if (RecordFaQemReplay) FaQemReplaySteps.Add(new FaQemReplayStep
-                    {
-                        A = candidate.A, B = candidate.B, Position = candidate.Position,
-                        Uv = candidate.Uv, SolvedUv = candidate.SolvedUv
-                    });
-                    var survivor = candidate.A;
-                    var removed = candidate.B;
-                    seamFlags.ElementAt(survivor) |= (byte)(seamFlags[removed] & FaQemCutOverlapVertex);
-                    affectedVertices.Clear();
-                    CollectFaQemStarVertices(survivor, affectedVertices);
-                    CollectFaQemStarVertices(removed, affectedVertices);
-                    ApplyMerge(new VertexMerge
-                    {
-                        VertexAIndex = survivor,
-                        VertexBIndex = removed,
-                        VertexAVersion = VertexVersions[survivor],
-                        VertexBVersion = VertexVersions[removed],
-                        Position = candidate.Position,
-                        Cost = (float)math.min(candidate.Cost, float.MaxValue),
-                     });
-                     if (candidate.SolvedUv)
-                     {
-                         var uv = VertexTexCoord0Buffer[survivor];
-                         uv.xy = candidate.Uv;
-                         VertexTexCoord0Buffer[survivor] = uv;
-                         changedUv = true;
-                     }
-                     if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
-                     sourceQuadrics.ElementAt(survivor) = sourceQuadrics[survivor] + sourceQuadrics[removed];
-                     if (uvQuadrics.Length != 0)
-                         uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
-                     CollectFaQemStarVertices(survivor, affectedVertices);
-                     // Revisions must be advanced for the complete change set
-                     // before any replacement candidates are queued. Queueing
-                     // during the first pass creates entries that become
-                     // immediately stale when a later affected vertex is
-                     // advanced, and repeats the same edge many times.
-                     foreach (var affectedVertex in affectedVertices)
-                     {
-                         if (IsDiscardedVertex(affectedVertex)) continue;
-                         revisions.ElementAt(affectedVertex)++;
-                     }
-                     affectedEdges.Clear();
-                     foreach (var affectedVertex in affectedVertices)
-                         CollectFaQemOneRingEdges(affectedEdges, affectedVertex);
-                     foreach (var edge in affectedEdges)
-                         EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, edge, center, scale, settings, envelope);
+                RecordFaQemCollapse(candidate);
+                if (RecordFaQemReplay) FaQemReplaySteps.Add(new FaQemReplayStep
+                {
+                    A = candidate.A, B = candidate.B, Position = candidate.Position,
+                    Uv = candidate.Uv, SolvedUv = candidate.SolvedUv
+                });
+                var survivor = candidate.A;
+                var removed = candidate.B;
+                seamFlags.ElementAt(survivor) |= (byte)(seamFlags[removed] & FaQemCutOverlapVertex);
+                affectedVertices.Clear();
+                CollectFaQemStarVertices(survivor, affectedVertices);
+                CollectFaQemStarVertices(removed, affectedVertices);
+                ApplyMerge(new VertexMerge
+                {
+                    VertexAIndex = survivor,
+                    VertexBIndex = removed,
+                    VertexAVersion = VertexVersions[survivor],
+                    VertexBVersion = VertexVersions[removed],
+                    Position = candidate.Position,
+                    Cost = (float)math.min(candidate.Cost, float.MaxValue),
+                });
+                if (candidate.SolvedUv)
+                {
+                    var uv = VertexTexCoord0Buffer[survivor];
+                    uv.xy = candidate.Uv;
+                    VertexTexCoord0Buffer[survivor] = uv;
+                    changedUv = true;
+                }
+                if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
+                sourceQuadrics.ElementAt(survivor) = sourceQuadrics[survivor] + sourceQuadrics[removed];
+                if (uvQuadrics.Length != 0)
+                    uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
+                CollectFaQemStarVertices(survivor, affectedVertices);
+                // Revisions must be advanced for the complete change set
+                // before any replacement candidates are queued. Queueing
+                // during the first pass creates entries that become
+                // immediately stale when a later affected vertex is
+                // advanced, and repeats the same edge many times.
+                foreach (var affectedVertex in affectedVertices)
+                {
+                    if (IsDiscardedVertex(affectedVertex)) continue;
+                    revisions.ElementAt(affectedVertex)++;
+                }
+                affectedEdges.Clear();
+                foreach (var affectedVertex in affectedVertices)
+                    CollectFaQemOneRingEdges(affectedEdges, affectedVertex);
+                foreach (var edge in affectedEdges)
+                    EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, edge, center, scale, settings, envelope);
             }
-            if (changedUv) RebuildFaQemUvTangents();
+            if (changedUv && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
             UseFaQem = false;
         }
 
         void RemoveFaQemDegenerateFaces(NativeArray<byte> seamFlags)
         {
-            var hasDeformation = BlendShapes.Length > 0 || VertexBlendWeightBuffer.Length > 0;
+            var hasDeformation = HasSourceBlendShapes || BlendShapes.Length > 0 || VertexBlendWeightBuffer.Length > 0;
             for (var ti = 0; ti < Triangles.Length; ti++)
                 if (!IsDiscardedTriangle(ti) && !FaQemTopology.IsGeometricallyValid(Triangles[ti], VertexPositionBuffer))
                 {
                     var degenerate = Triangles[ti];
-                    if (IsExplicitlyProtected(degenerate.x) || IsExplicitlyProtected(degenerate.y) || IsExplicitlyProtected(degenerate.z)) continue;
+                    var hasExplicitlyProtected = IsExplicitlyProtected(degenerate.x) || IsExplicitlyProtected(degenerate.y) || IsExplicitlyProtected(degenerate.z);
                     // A flat rest-pose face can open under a blend shape or skinning.
                     // Keep its vertices fixed even when optional seam/border guards are off.
-                    if (hasDeformation && degenerate.x != degenerate.y &&
+                    if ((hasDeformation || hasExplicitlyProtected) && degenerate.x != degenerate.y &&
                         degenerate.y != degenerate.z && degenerate.z != degenerate.x)
                     {
                         seamFlags.ElementAt(degenerate.x) |= FaQemDeformableDegenerateVertex;
@@ -189,6 +199,7 @@ namespace Meshia.MeshSimplification
                         seamFlags.ElementAt(degenerate.z) |= FaQemDeformableDegenerateVertex;
                         continue;
                     }
+                    if (hasExplicitlyProtected) continue;
                     VertexContainingTriangles.Remove(degenerate.x, ti);
                     VertexContainingTriangles.Remove(degenerate.y, ti);
                     VertexContainingTriangles.Remove(degenerate.z, ti);
@@ -277,7 +288,7 @@ namespace Meshia.MeshSimplification
                 IncrementFaQemIncidence(incidence, FaQemTopology.CanonicalEdge(t.y, t.z));
                 IncrementFaQemIncidence(incidence, FaQemTopology.CanonicalEdge(t.z, t.x));
             }
-            using var boundaryNeighbors = new NativeParallelMultiHashMap<int, int>(math.max(1, incidence.Count * 2), Allocator.Temp);
+            using var boundaryNeighbors = new NativeParallelMultiHashMap<int, int>(math.max(1, incidence.Count / 4 + 16), Allocator.Temp);
             foreach (var pair in incidence)
             {
                 if (pair.Value != 1) continue;
@@ -321,16 +332,6 @@ namespace Meshia.MeshSimplification
         {
             if (incidence.TryGetValue(edge, out var count)) incidence[edge] = count + 1;
             else incidence.Add(edge, 1);
-        }
-
-        void AddFaQemNormalQuadric(NativeArray<FaQemQuadric> quadrics, int vertex, double3 point,
-            double3 geometricFallback, double weight)
-        {
-            double3 normal = VertexNormalBuffer.Length == quadrics.Length ? VertexNormalBuffer[vertex].xyz : geometricFallback;
-            if (!math.all(math.isfinite(normal)) || math.lengthsq(normal) <= FaQemMath.AreaEpsilon) normal = geometricFallback;
-            normal = math.normalizesafe(normal);
-            if (math.lengthsq(normal) > FaQemMath.AreaEpsilon)
-                quadrics[vertex] += FaQemQuadric.Plane(normal, point, weight);
         }
 
         void BuildFaQemCandidates(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, NativeArray<FaQemUvQuadric> uvQuadrics,
@@ -398,10 +399,12 @@ namespace Meshia.MeshSimplification
             if (!FaQemMath.IsCollapsibleEdge(a, b)) return;
             var optimal = q.TrySolve(out var solved) ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
             var best = new FaQemCandidate { Cost = double.PositiveInfinity };
+            var hasEnvelopeCheck = !Options.AllowUnsafeGeometry &&
+                (settings.MaxSurfaceDeviation > 0f || ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope rejects it, try endpoints and midpoint before giving up.
             // Queue the alternative at its actual cost, not the rejected cost.
-            for (var attempt = 0; attempt < (settings.MaxSurfaceDeviation > 0f || Options.CutOverlapVertexRanges.Length > 0 ? 4 : 1); attempt++)
+            for (var attempt = 0; attempt < (hasEnvelopeCheck ? 4 : 1); attempt++)
             {
                 var position = attempt == 0 ? optimal : attempt == 1 ? a : attempt == 2 ? b : (a + b) * 0.5d;
                 var cost = q.Evaluate(position);
@@ -420,7 +423,7 @@ namespace Meshia.MeshSimplification
                     cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty;
                 if (!math.isfinite(cost) || !math.all(math.isfinite(world))) continue;
                 var candidate = new FaQemCandidate { A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y], Position = world, Cost = math.max(0d, cost) };
-                if ((settings.MaxSurfaceDeviation > 0f || Options.CutOverlapVertexRanges.Length > 0) && !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
+                if (hasEnvelopeCheck && !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
                 if (candidate.Cost < best.Cost) best = candidate;
                 if (attempt == 0) break;
             }
@@ -488,11 +491,25 @@ namespace Meshia.MeshSimplification
 
         void InitializeFaQemJointTransitions(NativeArray<byte> flags)
         {
-            var protection = Options.SkinningProtection;
-            if ((!protection.PreserveJointTransitions && protection.AutomaticJointBonePairs.Length == 0) ||
+            var preserveTransitions = Options.SkinningProtection.PreserveJointTransitions;
+            var autoPairCount = Options.SkinningProtection.AutomaticJointBonePairs.Length;
+            if ((!preserveTransitions && autoPairCount == 0) ||
                 Options.AllowUnsafeGeometry || VertexBlendIndicesBuffer.Length == 0) return;
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             if (dimension == 0 || VertexBlendWeightBuffer.Length != VertexBlendIndicesBuffer.Length) return;
+
+            var selectedCount = Options.SkinningProtection.JointProtectionBoneIndices.Length;
+            using var selectedBones = new NativeHashSet<int>(math.max(1, selectedCount), Allocator.Temp);
+            for (var i = 0; i < selectedCount; i++)
+                selectedBones.Add(Options.SkinningProtection.JointProtectionBoneIndices[i]);
+
+            using var autoPairs = new NativeHashSet<int2>(math.max(1, autoPairCount), Allocator.Temp);
+            for (var i = 0; i < autoPairCount; i++)
+            {
+                var p = Options.SkinningProtection.AutomaticJointBonePairs[i];
+                autoPairs.Add(new int2(math.min(p.x, p.y), math.max(p.x, p.y)));
+            }
+
             using var dominant = new NativeArray<int>(flags.Length, Allocator.Temp);
             for (var vertex = 0; vertex < flags.Length; vertex++)
             {
@@ -508,13 +525,13 @@ namespace Meshia.MeshSimplification
                 {
                     var a = triangle[edge];
                     var b = triangle[(edge + 1) % 3];
-                    if (dominant[a] < 0 || dominant[b] < 0 || dominant[a] == dominant[b]) continue;
-                    var selected = protection.JointProtectionBoneIndices;
-                    var preserve = protection.PreserveJointTransitions &&
-                        (selected.Length == 0 || selected.Contains(dominant[a]) || selected.Contains(dominant[b]));
-                    foreach (var pair in protection.AutomaticJointBonePairs)
-                        preserve |= (pair.x == dominant[a] && pair.y == dominant[b]) ||
-                                    (pair.y == dominant[a] && pair.x == dominant[b]);
+                    var domA = dominant[a];
+                    var domB = dominant[b];
+                    if (domA < 0 || domB < 0 || domA == domB) continue;
+                    var preserve = preserveTransitions &&
+                        (selectedCount == 0 || selectedBones.Contains(domA) || selectedBones.Contains(domB));
+                    if (!preserve && autoPairCount > 0)
+                        preserve = autoPairs.Contains(new int2(math.min(domA, domB), math.max(domA, domB)));
                     if (!preserve) continue;
                     flags.ElementAt(a) |= FaQemJointTransitionVertex;
                     flags.ElementAt(b) |= FaQemJointTransitionVertex;
@@ -534,9 +551,38 @@ namespace Meshia.MeshSimplification
             }
         }
 
+        readonly bool WouldDiscardExplicitlyProtectedVertex(int a, int b)
+        {
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(a))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (!math.any(t == b)) continue;
+                var third = t.x != a && t.x != b ? t.x : t.y != a && t.y != b ? t.y : t.z;
+                if (!IsExplicitlyProtected(third)) continue;
+                var hasSurvivingTriangle = false;
+                foreach (var pti in VertexContainingTriangles.GetValuesForKey(third))
+                {
+                    if (IsDiscardedTriangle(pti)) continue;
+                    var pt = Triangles[pti];
+                    if (!(math.any(pt == a) && math.any(pt == b)))
+                    {
+                        hasSurvivingTriangle = true;
+                        break;
+                    }
+                }
+                if (!hasSurvivingTriangle) return true;
+            }
+            return false;
+        }
+
         readonly bool IsFaQemProtected(int a, int b, NativeArray<byte> seamFlags, FaQemOptions settings)
         {
-            if (IsExplicitlyProtected(a) || IsExplicitlyProtected(b)) return true;
+            if (ProtectedVertices.Length != 0)
+            {
+                if (IsExplicitlyProtected(a) || IsExplicitlyProtected(b) || WouldDiscardExplicitlyProtectedVertex(a, b))
+                    return true;
+            }
             if (((seamFlags[a] | seamFlags[b]) & FaQemVisibilityBoundaryVertex) != 0) return true;
             if (Options.AllowUnsafeGeometry) return false;
             // Contact faces use a tighter local envelope, allowing safe in-surface reduction.
@@ -548,9 +594,26 @@ namespace Meshia.MeshSimplification
 
         readonly bool IsFaQemPreservedBoundary(int vertex)
         {
-            if (!Options.PreserveBorderEdges &&
-                (VertexBlendIndicesBuffer.Length == 0 || PreserveBorderEdgesBoneIndices.Length == 0)) return false;
-            var boundary = false;
+            if (!Options.PreserveBorderEdges)
+            {
+                if (VertexBlendIndicesBuffer.Length == 0 || PreserveBorderEdgesBoneIndices.Length == 0) return false;
+                var boneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
+                var hasWeights = VertexBlendWeightBuffer.Length == VertexBlendIndicesBuffer.Length;
+                var hasPreservedBone = false;
+                for (var i = 0; i < boneCount; i++)
+                {
+                    var offset = vertex * boneCount + i;
+                    if (hasWeights && !(VertexBlendWeightBuffer[offset] > 0f)) continue;
+                    var bone = (int)VertexBlendIndicesBuffer[offset];
+                    if ((uint)bone < (uint)PreserveBorderEdgesBoneIndices.Length && PreserveBorderEdgesBoneIndices.IsSet(bone))
+                    {
+                        hasPreservedBone = true;
+                        break;
+                    }
+                }
+                if (!hasPreservedBone) return false;
+            }
+
             foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
             {
                 if (IsDiscardedTriangle(ti)) continue;
@@ -559,17 +622,12 @@ namespace Meshia.MeshSimplification
                 {
                     if (t[j] != vertex) continue;
                     var edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 1) % 3]);
-                    if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1) boundary = true;
+                    if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1) return true;
                     edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 2) % 3]);
-                    if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1) boundary = true;
+                    if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1) return true;
+                    break;
                 }
             }
-            if (!boundary) return false;
-            if (Options.PreserveBorderEdges) return true;
-            if (VertexBlendIndicesBuffer.Length == 0 || PreserveBorderEdgesBoneIndices.Length == 0) return false;
-            var boneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
-            for (var i = 0; i < boneCount; i++)
-                if (PreserveBorderEdgesBoneIndices.IsSet((int)VertexBlendIndicesBuffer[vertex * boneCount + i])) return true;
             return false;
         }
 
@@ -578,17 +636,21 @@ namespace Meshia.MeshSimplification
             return seamFlags.Length == VertexPositionBuffer.Length && (seamFlags[vertex] & 1) != 0;
         }
 
-        void InitializeFaQemSeamFlags(NativeArray<byte> flags, bool enabled, double scale)
+        void InitializeFaQemSeamFlags(NativeArray<byte> flags, bool enabled, double3 center, double scale)
         {
             if (!enabled) return;
             var tolerance = math.max(1e-7d, scale * 1e-6d);
             using var buckets = new NativeParallelMultiHashMap<int3, int>(math.max(1, VertexPositionBuffer.Length), Allocator.Temp);
             for (var vertex = 0; vertex < VertexPositionBuffer.Length; vertex++)
-                buckets.Add((int3)math.floor((double3)VertexPositionBuffer[vertex] / tolerance), vertex);
+            {
+                if (IsDiscardedVertex(vertex)) continue;
+                buckets.Add((int3)math.floor(((double3)VertexPositionBuffer[vertex] - center) / tolerance), vertex);
+            }
             for (var vertex = 0; vertex < VertexPositionBuffer.Length; vertex++)
             {
+                if (IsDiscardedVertex(vertex)) continue;
                 var p = (double3)VertexPositionBuffer[vertex];
-                var key = (int3)math.floor(p / tolerance);
+                var key = (int3)math.floor((p - center) / tolerance);
                 for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) for (var dz = -1; dz <= 1; dz++)
                     foreach (var other in buckets.GetValuesForKey(key + new int3(dx, dy, dz)))
                     {
@@ -619,6 +681,13 @@ namespace Meshia.MeshSimplification
         readonly bool WillFaQemFlip(VertexMerge merge, int vertex, int opponent, float minNormalDot, double3 center, double scale,
             FaQemSurfaceEnvelope envelope, NativeArray<byte> seamFlags)
         {
+            // When the vertex itself does not move and the opponent does not tighten
+            // the local cut-overlap envelope, its surviving star is geometrically unchanged.
+            if (math.all(merge.Position == VertexPositionBuffer[vertex]) &&
+                (seamFlags[opponent] & FaQemCutOverlapVertex) == 0)
+            {
+                return false;
+            }
             foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
             {
                 if (IsDiscardedTriangle(ti)) continue;

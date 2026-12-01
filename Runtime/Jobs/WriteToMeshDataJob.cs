@@ -7,6 +7,7 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 using UnityEngine.Rendering;
+
 namespace Meshia.MeshSimplification
 {
     [BurstCompile]
@@ -41,425 +42,360 @@ namespace Meshia.MeshSimplification
         [ReadOnly]
         public NativeArray<uint> VertexBlendIndicesBuffer;
         [ReadOnly]
-
         public NativeArray<uint> VertexContainingSubMeshIndices;
         [ReadOnly]
-
-
         public NativeList<BlendShapeData> BlendShapes;
         [ReadOnly]
-
         public NativeArray<int3> Triangles;
         [ReadOnly]
-
         public NativeBitArray DiscardedVertex;
         [ReadOnly]
-
         public NativeBitArray DiscardedTriangle;
-        [ReadOnly]
 
         public Mesh.MeshData SourceMesh;
-
         public Mesh.MeshData DestinationMesh;
         public NativeList<BlendShapeData> DestinationBlendShapes;
         public AllocatorManager.AllocatorHandle Allocator;
+
         public void Execute()
         {
-            {
-                var sourceVertexCount = SourceMesh.vertexCount;
-                var destinationVertexCount = sourceVertexCount - (DiscardedVertex.Length == 0 ? 0 : DiscardedVertex.CountBits(0, DiscardedVertex.Length));
-                int destinationTriangleIndexCount = 0;
+            var sourceVertexCount = SourceMesh.vertexCount;
+            var destinationVertexCount = sourceVertexCount - (DiscardedVertex.Length == 0 ? 0 : DiscardedVertex.CountBits(0, DiscardedVertex.Length));
+            int destinationTriangleIndexCount = 0;
 
-                for (int subMeshIndex = 0, triangleIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            for (int subMeshIndex = 0, triangleIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            {
+                var sourceSubMeshDescriptor = SourceMesh.GetSubMesh(subMeshIndex);
+                if (sourceSubMeshDescriptor.topology is MeshTopology.Triangles)
+                {
+                    int triangleCount = sourceSubMeshDescriptor.indexCount / 3;
+                    destinationTriangleIndexCount += triangleCount - (triangleCount == 0 ? 0 : DiscardedTriangle.CountBits(triangleIndex, triangleCount));
+                    triangleIndex += triangleCount;
+                }
+            }
+
+            var destinationToSourceVertexIndex = new NativeArray<int>(destinationVertexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            var sourceToDestinationVertexIndex = new NativeArray<int>(sourceVertexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            var destinationToSourceTriangleIndex = new NativeArray<int>(destinationTriangleIndexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            var destinationSubMeshes = new NativeArray<SubMeshDescriptor>(SourceMesh.subMeshCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
+            using var _d2s = destinationToSourceVertexIndex;
+            using var _s2d = sourceToDestinationVertexIndex;
+            using var _d2st = destinationToSourceTriangleIndex;
+            using var _sub = destinationSubMeshes;
+
+            for (int sourceVertexIndex = 0, destinationVertexIndex = 0; sourceVertexIndex < sourceVertexCount; sourceVertexIndex++)
+            {
+                if (DiscardedVertex.IsSet(sourceVertexIndex))
+                {
+                    sourceToDestinationVertexIndex[sourceVertexIndex] = -1;
+                    continue;
+                }
+                destinationToSourceVertexIndex[destinationVertexIndex] = sourceVertexIndex;
+                sourceToDestinationVertexIndex[sourceVertexIndex] = destinationVertexIndex;
+                destinationVertexIndex++;
+            }
+
+            {
+                var destinationIndexBufferIndex = 0;
+                var destinationTriangleIndex = 0;
+                var sourceTriangleIndex = 0;
+                for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
                 {
                     var sourceSubMeshDescriptor = SourceMesh.GetSubMesh(subMeshIndex);
+                    var minVertex = int.MaxValue;
+                    var maxVertex = -1;
+                    var indexStart = destinationIndexBufferIndex;
+
                     if (sourceSubMeshDescriptor.topology is MeshTopology.Triangles)
                     {
-                        int triangleCount = sourceSubMeshDescriptor.indexCount / 3;
-                        destinationTriangleIndexCount += triangleCount - (triangleCount == 0 ? 0 : DiscardedTriangle.CountBits(triangleIndex, triangleCount));
-                        triangleIndex += triangleCount;
-                    }
-                }
-
-                var destinationToSourceVertexIndex = new NativeArray<int>(destinationVertexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-
-                var sourceToDestinationVertexIndex = new NativeArray<int>(sourceVertexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-
-                var destinationToSourceTriangleIndex = new NativeArray<int>(destinationTriangleIndexCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-
-                var destinationIndexFormat = IndexFormat.UInt16;
-
-                var destinationSubMeshes = new NativeArray<SubMeshDescriptor>(SourceMesh.subMeshCount, Unity.Collections.Allocator.Temp, NativeArrayOptions.UninitializedMemory);
-
-                {
-                    var destinationIndexBufferIndex = 0;
-                    var destinationTriangleIndex = 0;
-                    var sourceTriangleIndex = 0;
-                    for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
-                    {
-                        var sourceSubMeshDescriptor = SourceMesh.GetSubMesh(subMeshIndex);
-                        var destinationSubMesh = new SubMeshDescriptor
+                        var sourceSubMeshTriangleCount = sourceSubMeshDescriptor.indexCount / 3;
+                        var sourceSubMeshTriangleEnd = sourceTriangleIndex + sourceSubMeshTriangleCount;
+                        for (; sourceTriangleIndex < sourceSubMeshTriangleEnd; sourceTriangleIndex++)
                         {
-                            bounds = sourceSubMeshDescriptor.bounds,
-                            topology = sourceSubMeshDescriptor.topology,
-                            indexStart = destinationIndexBufferIndex,
-                            firstVertex = int.MaxValue,
-                            vertexCount = 0,
-                        };
-
-                        if (sourceSubMeshDescriptor.topology is MeshTopology.Triangles)
-                        {
-                            var sourceSubMeshTriangleCount = sourceSubMeshDescriptor.indexCount / 3;
-
-                            var sourceSubMeshTriangleEnd = sourceTriangleIndex + sourceSubMeshTriangleCount;
-                            for (; sourceTriangleIndex < sourceSubMeshTriangleEnd; sourceTriangleIndex++)
+                            if (!DiscardedTriangle.IsSet(sourceTriangleIndex))
                             {
-                                if (!DiscardedTriangle.IsSet(sourceTriangleIndex))
+                                destinationToSourceTriangleIndex[destinationTriangleIndex++] = sourceTriangleIndex;
+                                var t = Triangles[sourceTriangleIndex];
+                                var dx = sourceToDestinationVertexIndex[t.x];
+                                var dy = sourceToDestinationVertexIndex[t.y];
+                                var dz = sourceToDestinationVertexIndex[t.z];
+                                minVertex = math.min(minVertex, math.min(dx, math.min(dy, dz)));
+                                maxVertex = math.max(maxVertex, math.max(dx, math.max(dy, dz)));
+                                destinationIndexBufferIndex += 3;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (SourceMesh.indexFormat == IndexFormat.UInt16)
+                        {
+                            var sourceSubMeshIndices = SourceMesh.GetIndexData<ushort>().GetSubArray(sourceSubMeshDescriptor.indexStart, sourceSubMeshDescriptor.indexCount);
+                            for (var i = 0; i < sourceSubMeshIndices.Length; i++)
+                            {
+                                var dst = sourceToDestinationVertexIndex[sourceSubMeshIndices[i] + sourceSubMeshDescriptor.baseVertex];
+                                if (dst >= 0)
                                 {
-                                    destinationToSourceTriangleIndex[destinationTriangleIndex++] = sourceTriangleIndex;
-
-                                    destinationIndexBufferIndex += 3;
+                                    minVertex = math.min(minVertex, dst);
+                                    maxVertex = math.max(maxVertex, dst);
                                 }
                             }
                         }
                         else
                         {
-                            destinationIndexBufferIndex += sourceSubMeshDescriptor.indexCount;
+                            var sourceSubMeshIndices = SourceMesh.GetIndexData<int>().GetSubArray(sourceSubMeshDescriptor.indexStart, sourceSubMeshDescriptor.indexCount);
+                            for (var i = 0; i < sourceSubMeshIndices.Length; i++)
+                            {
+                                var dst = sourceToDestinationVertexIndex[sourceSubMeshIndices[i] + sourceSubMeshDescriptor.baseVertex];
+                                if (dst >= 0)
+                                {
+                                    minVertex = math.min(minVertex, dst);
+                                    maxVertex = math.max(maxVertex, dst);
+                                }
+                            }
                         }
-
-                        destinationSubMesh.indexCount = destinationIndexBufferIndex - destinationSubMesh.indexStart;
-
-                        // baseVertex is not set yet
-                        destinationSubMeshes[subMeshIndex] = destinationSubMesh;
+                        destinationIndexBufferIndex += sourceSubMeshDescriptor.indexCount;
                     }
+
+                    destinationSubMeshes[subMeshIndex] = new SubMeshDescriptor
+                    {
+                        bounds = sourceSubMeshDescriptor.bounds,
+                        topology = sourceSubMeshDescriptor.topology,
+                        indexStart = indexStart,
+                        indexCount = destinationIndexBufferIndex - indexStart,
+                        firstVertex = maxVertex >= minVertex ? minVertex : 0,
+                        vertexCount = maxVertex >= minVertex ? maxVertex - minVertex + 1 : 0,
+                    };
                 }
+            }
 
-                for (int sourceVertexIndex = 0, destinationVertexIndex = 0; sourceVertexIndex < sourceVertexCount; sourceVertexIndex++)
+            var destinationIndexFormat = IndexFormat.UInt16;
+            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            {
+                if (destinationSubMeshes[subMeshIndex].vertexCount >= ushort.MaxValue)
                 {
-                    if (DiscardedVertex.IsSet(sourceVertexIndex))
-                    {
-                        continue;
-                    }
-                    destinationToSourceVertexIndex[destinationVertexIndex] = sourceVertexIndex;
-                    sourceToDestinationVertexIndex[sourceVertexIndex] = destinationVertexIndex;
-
-                    for (uint indexMask = VertexContainingSubMeshIndices[sourceVertexIndex]; indexMask != 0u; indexMask &= indexMask - 1)
-                    {
-                        var subMeshIndex = math.tzcnt(indexMask);
-                        ref var destinationSubMesh = ref destinationSubMeshes.ElementAt(subMeshIndex);
-                        destinationSubMesh.firstVertex = math.min(
-                            destinationSubMesh.firstVertex,
-                            destinationVertexIndex
-                        );
-                        destinationSubMesh.vertexCount = math.max(
-                            destinationSubMesh.vertexCount,
-                            destinationVertexIndex - destinationSubMesh.firstVertex + 1
-                        );
-                    }
-                    destinationVertexIndex++;
+                    destinationIndexFormat = IndexFormat.UInt32;
+                    break;
                 }
+            }
 
-                for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            var maxIndexBufferValue = destinationIndexFormat == IndexFormat.UInt16 ? (long)ushort.MaxValue : uint.MaxValue;
+            var currentDestinationBaseVertex = 0;
+            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            {
+                ref var destinationSubMesh = ref destinationSubMeshes.ElementAt(subMeshIndex);
+                if (destinationSubMesh.vertexCount > 0)
                 {
-                    ref var destinationSubMesh = ref destinationSubMeshes.ElementAt(subMeshIndex);
-                    if (destinationSubMesh.vertexCount == 0)
-                    {
-                        destinationSubMesh.firstVertex = 0;
-                    }
-                    else if (destinationSubMesh.vertexCount >= ushort.MaxValue)
-                    {
-                        destinationIndexFormat = IndexFormat.UInt32;
-                    }
-                }
-
-                var maxIndexBufferValue = destinationIndexFormat switch
-                {
-                    IndexFormat.UInt16 => ushort.MaxValue,
-                    IndexFormat.UInt32 => uint.MaxValue,
-                    _ => throw new Exception($"Unexpected index format:{destinationIndexFormat}"),
-                };
-                var currentDestinationBaseVertex = 0;
-                for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
-                {
-                    ref var destinationSubMesh = ref destinationSubMeshes.ElementAt(subMeshIndex);
-
-                    if (destinationSubMesh.firstVertex + destinationSubMesh.vertexCount - currentDestinationBaseVertex >= maxIndexBufferValue)
+                    if (destinationSubMesh.firstVertex < currentDestinationBaseVertex ||
+                        (long)destinationSubMesh.firstVertex + destinationSubMesh.vertexCount - currentDestinationBaseVertex >= maxIndexBufferValue)
                     {
                         currentDestinationBaseVertex = destinationSubMesh.firstVertex;
                     }
                     destinationSubMesh.baseVertex = currentDestinationBaseVertex;
                 }
-
-                using var vertexAttributeDescriptors = SourceMesh.GetVertexAttributeDescriptors(Unity.Collections.Allocator.Temp);
-
-                DestinationMesh.SetVertexBufferParams(destinationVertexCount, vertexAttributeDescriptors.AsArray());
-
-                var destinationVertexPositions = DestinationMesh.GetVertexPositions();
-
-                for (int i = 0; i < destinationVertexPositions.Length; i++)
+                else
                 {
-                    destinationVertexPositions[i] = VertexPositionBuffer[destinationToSourceVertexIndex[i]];
+                    destinationSubMesh.baseVertex = 0;
                 }
+            }
 
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.Normal, VertexNormalBuffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.Tangent, VertexTangentBuffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.Color, VertexColorBuffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord0, VertexTexCoord0Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord1, VertexTexCoord1Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord2, VertexTexCoord2Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord3, VertexTexCoord3Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord4, VertexTexCoord4Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord5, VertexTexCoord5Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord6, VertexTexCoord6Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord7, VertexTexCoord7Buffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.BlendWeight, VertexBlendWeightBuffer, destinationToSourceVertexIndex);
-                SetVertexAttributeData(DestinationMesh, VertexAttribute.BlendIndices, VertexBlendIndicesBuffer.Reinterpret<int>(), destinationToSourceVertexIndex);
+            using var vertexAttributeDescriptors = SourceMesh.GetVertexAttributeDescriptors(Unity.Collections.Allocator.Temp);
+            DestinationMesh.SetVertexBufferParams(destinationVertexCount, vertexAttributeDescriptors.AsArray());
 
-                if (DestinationBlendShapes.Capacity < BlendShapes.Length)
+            var destinationVertexPositions = DestinationMesh.GetVertexPositions();
+            for (int i = 0; i < destinationVertexPositions.Length; i++)
+            {
+                destinationVertexPositions[i] = VertexPositionBuffer[destinationToSourceVertexIndex[i]];
+            }
+
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.Normal, VertexNormalBuffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.Tangent, VertexTangentBuffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.Color, VertexColorBuffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord0, VertexTexCoord0Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord1, VertexTexCoord1Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord2, VertexTexCoord2Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord3, VertexTexCoord3Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord4, VertexTexCoord4Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord5, VertexTexCoord5Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord6, VertexTexCoord6Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.TexCoord7, VertexTexCoord7Buffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.BlendWeight, VertexBlendWeightBuffer, destinationToSourceVertexIndex);
+            SetVertexAttributeData(DestinationMesh, VertexAttribute.BlendIndices, VertexBlendIndicesBuffer.Reinterpret<int>(), destinationToSourceVertexIndex);
+
+            if (DestinationBlendShapes.Capacity < BlendShapes.Length)
+            {
+                DestinationBlendShapes.Capacity = BlendShapes.Length;
+            }
+
+            for (int shapeIndex = 0; shapeIndex < BlendShapes.Length; shapeIndex++)
+            {
+                var sourceBlendShape = BlendShapes[shapeIndex];
+                var sourceFrames = sourceBlendShape.Frames;
+
+                UnsafeText destinationBlendShapeName = new(sourceBlendShape.Name.Length, Allocator);
+                destinationBlendShapeName.CopyFrom(sourceBlendShape.Name);
+                UnsafeList<BlendShapeFrameData> destinationFrames = new(sourceFrames.Length, Allocator);
+
+                for (int frameIndex = 0; frameIndex < sourceFrames.Length; frameIndex++)
                 {
-                    DestinationBlendShapes.Capacity = BlendShapes.Length;
-                }
+                    var sourceFrame = sourceFrames[frameIndex];
+                    var sourceDeltaVertices = sourceFrame.DeltaVertices;
+                    var sourceDeltaNormals = sourceFrame.DeltaNormals;
+                    var sourceDeltaTangents = sourceFrame.DeltaTangents;
 
-                for (int shapeIndex = 0; shapeIndex < BlendShapes.Length; shapeIndex++)
-                {
-                    var sourceBlendShape = BlendShapes[shapeIndex];
-                    var sourceFrames = sourceBlendShape.Frames;
+                    UnsafeList<float3> destinationDeltaVertices = new(destinationVertexCount, Allocator);
+                    UnsafeList<float3> destinationDeltaNormals = new(destinationVertexCount, Allocator);
+                    UnsafeList<float3> destinationDeltaTangents = new(destinationVertexCount, Allocator);
+                    destinationDeltaVertices.Resize(destinationVertexCount, NativeArrayOptions.UninitializedMemory);
+                    destinationDeltaNormals.Resize(destinationVertexCount, NativeArrayOptions.UninitializedMemory);
+                    destinationDeltaTangents.Resize(destinationVertexCount, NativeArrayOptions.UninitializedMemory);
 
-                    UnsafeText destinationBlendShapeName = new(sourceBlendShape.Name.Length, Allocator);
-                    destinationBlendShapeName.CopyFrom(sourceBlendShape.Name);
-                    UnsafeList<BlendShapeFrameData> destinationFrames = new(sourceFrames.Length, Allocator);
-
-                    for (int frameIndex = 0; frameIndex < sourceFrames.Length; frameIndex++)
+                    for (int destinationVertexIndex = 0; destinationVertexIndex < destinationVertexCount; destinationVertexIndex++)
                     {
-                        var sourceFrame = sourceFrames[frameIndex];
-                        var weight = sourceFrame.Weight;
-                        var sourceDeltaVertices = sourceFrame.DeltaVertices;
-                        var sourceDeltaNormals = sourceFrame.DeltaNormals;
-                        var sourceDeltaTangents = sourceFrame.DeltaTangents;
-
-                        UnsafeList<float3> destinationDeltaVertices = new(destinationVertexCount, Allocator);
-
-                        for (int destinationVertexIndex = 0; destinationVertexIndex < destinationVertexCount; destinationVertexIndex++)
-                        {
-                            var sourceVertexIndex = destinationToSourceVertexIndex[destinationVertexIndex];
-                            var deltaVertex = sourceDeltaVertices[sourceVertexIndex];
-                            destinationDeltaVertices.Add(deltaVertex);
-                        }
-                        UnsafeList<float3> destinationDeltaNormals = new(destinationVertexCount, Allocator);
-                        for (int destinationVertexIndex = 0; destinationVertexIndex < destinationVertexCount; destinationVertexIndex++)
-                        {
-                            var sourceVertexIndex = destinationToSourceVertexIndex[destinationVertexIndex];
-                            var deltaNormal = sourceDeltaNormals[sourceVertexIndex];
-                            destinationDeltaNormals.Add(deltaNormal);
-                        }
-                        UnsafeList<float3> destinationDeltaTangents = new(destinationVertexCount, Allocator);
-                        for (int destinationVertexIndex = 0; destinationVertexIndex < destinationVertexCount; destinationVertexIndex++)
-                        {
-                            var sourceVertexIndex = destinationToSourceVertexIndex[destinationVertexIndex];
-                            var deltaTangent = sourceDeltaTangents[sourceVertexIndex];
-                            destinationDeltaTangents.Add(deltaTangent);
-                        }
-                        destinationFrames.Add(new()
-                        {
-                            Weight = weight,
-                            DeltaVertices = destinationDeltaVertices,
-                            DeltaNormals = destinationDeltaNormals,
-                            DeltaTangents = destinationDeltaTangents,
-                        });
+                        var sourceVertexIndex = destinationToSourceVertexIndex[destinationVertexIndex];
+                        destinationDeltaVertices[destinationVertexIndex] = sourceDeltaVertices[sourceVertexIndex];
+                        destinationDeltaNormals[destinationVertexIndex] = sourceDeltaNormals[sourceVertexIndex];
+                        destinationDeltaTangents[destinationVertexIndex] = sourceDeltaTangents[sourceVertexIndex];
                     }
-                    DestinationBlendShapes.Add(new()
+
+                    destinationFrames.Add(new()
                     {
-                        Name = destinationBlendShapeName,
-                        Frames = destinationFrames,
+                        Weight = sourceFrame.Weight,
+                        DeltaVertices = destinationDeltaVertices,
+                        DeltaNormals = destinationDeltaNormals,
+                        DeltaTangents = destinationDeltaTangents,
                     });
                 }
-
-                var removedTriangles = DiscardedTriangle.Length == 0 ? 0 : DiscardedTriangle.CountBits(0, DiscardedTriangle.Length);
-                DestinationMesh.SetIndexBufferParams(SourceMesh.GetIndexCount() - removedTriangles * 3, destinationIndexFormat);
-
-                switch (destinationIndexFormat)
+                DestinationBlendShapes.Add(new()
                 {
-                    case IndexFormat.UInt16:
-                        {
-                            var destinationSubMeshTriangleStart = 0;
-                            var destinationIndices = DestinationMesh.GetIndexData<ushort>();
-                            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
-                            {
-                                var destinationSubMesh = destinationSubMeshes[subMeshIndex];
-                                var destinationSubMeshIndexEnd = destinationSubMesh.indexStart + destinationSubMesh.indexCount;
-
-                                if (destinationSubMesh.topology is MeshTopology.Triangles)
-                                {
-                                    var destinationSubMeshTriangleCount = destinationSubMesh.indexCount / 3;
-
-                                    var destinationSubMeshTriangleEnd = destinationSubMeshTriangleStart + destinationSubMeshTriangleCount;
-
-                                    for (int destinationSubMeshTriangleIndex = 0; destinationSubMeshTriangleIndex < destinationSubMeshTriangleCount; destinationSubMeshTriangleIndex++)
-                                    {
-                                        var destinationTriangleIndex = destinationSubMeshTriangleStart + destinationSubMeshTriangleIndex;
-
-
-                                        var sourceTriangleIndex = destinationToSourceTriangleIndex[destinationTriangleIndex];
-
-                                        var sourceTriangle = Triangles[sourceTriangleIndex];
-                                        int3 destinationTriangle = new()
-                                        {
-                                            x = sourceToDestinationVertexIndex[sourceTriangle.x],
-                                            y = sourceToDestinationVertexIndex[sourceTriangle.y],
-                                            z = sourceToDestinationVertexIndex[sourceTriangle.z],
-                                        };
-
-                                        destinationTriangle -= destinationSubMesh.baseVertex;
-
-                                        var destinationTriangleStart = destinationSubMeshTriangleIndex * 3 + destinationSubMesh.indexStart;
-
-                                        destinationIndices[destinationTriangleStart + 0] = (ushort)destinationTriangle.x;
-                                        destinationIndices[destinationTriangleStart + 1] = (ushort)destinationTriangle.y;
-                                        destinationIndices[destinationTriangleStart + 2] = (ushort)destinationTriangle.z;
-                                    }
-                                    destinationSubMeshTriangleStart += destinationSubMeshTriangleCount;
-                                }
-                                else
-                                {
-                                    var sourceSubMesh = SourceMesh.GetSubMesh(subMeshIndex);
-
-                                    var subMeshVertexIndexOffset = destinationSubMesh.firstVertex - sourceSubMesh.firstVertex;
-
-                                    var destinationSubMeshIndexBuffer = destinationIndices.GetSubArray(destinationSubMesh.indexStart, destinationSubMesh.indexCount);
-                                    switch (SourceMesh.indexFormat)
-                                    {
-                                        case IndexFormat.UInt16:
-                                            {
-                                                var sourceIndexBuffer = SourceMesh.GetIndexData<ushort>();
-
-                                                var sourceSubMeshIndexBuffer = sourceIndexBuffer.GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
-                                                for (int subMeshIndexBufferIndex = 0; subMeshIndexBufferIndex < destinationSubMesh.indexCount; subMeshIndexBufferIndex++)
-                                                {
-                                                    var sourceVertexIndex = sourceSubMeshIndexBuffer[subMeshIndexBufferIndex] + sourceSubMesh.baseVertex;
-                                                    var destinationVertexIndex = sourceVertexIndex + subMeshVertexIndexOffset;
-                                                    var destinationIndexBufferValue = destinationVertexIndex - destinationSubMesh.baseVertex;
-                                                    destinationSubMeshIndexBuffer[subMeshIndexBufferIndex] = (ushort)destinationIndexBufferValue;
-                                                }
-                                            }
-                                            break;
-                                        case IndexFormat.UInt32:
-                                            {
-                                                var sourceIndexBuffer = SourceMesh.GetIndexData<uint>();
-
-                                                var sourceSubMeshIndexBuffer = sourceIndexBuffer.GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
-                                                for (int subMeshIndexBufferIndex = 0; subMeshIndexBufferIndex < destinationSubMesh.indexCount; subMeshIndexBufferIndex++)
-                                                {
-                                                    var sourceVertexIndex = sourceSubMeshIndexBuffer[subMeshIndexBufferIndex] + sourceSubMesh.baseVertex;
-                                                    var destinationVertexIndex = sourceVertexIndex + subMeshVertexIndexOffset;
-                                                    var destinationIndexBufferValue = destinationVertexIndex - destinationSubMesh.baseVertex;
-                                                    destinationSubMeshIndexBuffer[subMeshIndexBufferIndex] = (ushort)destinationIndexBufferValue;
-                                                }
-                                            }
-                                            break;
-                                    }
-                                }
-                            }
-                        }
-                        break;
-                    case IndexFormat.UInt32:
-                        {
-                            var destinationSubMeshTriangleStart = 0;
-                            var destinationIndices = DestinationMesh.GetIndexData<int>();
-                            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
-                            {
-                                var destinationSubMesh = destinationSubMeshes[subMeshIndex];
-                                var destinationSubMeshIndexEnd = destinationSubMesh.indexStart + destinationSubMesh.indexCount;
-
-                                if (destinationSubMesh.topology is MeshTopology.Triangles)
-                                {
-                                    var destinationSubMeshTriangleCount = destinationSubMesh.indexCount / 3;
-
-                                    var destinationSubMeshTriangleEnd = destinationSubMeshTriangleStart + destinationSubMeshTriangleCount;
-
-                                    for (int destinationSubMeshTriangleIndex = 0; destinationSubMeshTriangleIndex < destinationSubMeshTriangleCount; destinationSubMeshTriangleIndex++)
-                                    {
-                                        var destinationTriangleIndex = destinationSubMeshTriangleStart + destinationSubMeshTriangleIndex;
-
-
-                                        var sourceTriangleIndex = destinationToSourceTriangleIndex[destinationTriangleIndex];
-
-                                        var sourceTriangle = Triangles[sourceTriangleIndex];
-                                        int3 destinationTriangle = new()
-                                        {
-                                            x = sourceToDestinationVertexIndex[sourceTriangle.x],
-                                            y = sourceToDestinationVertexIndex[sourceTriangle.y],
-                                            z = sourceToDestinationVertexIndex[sourceTriangle.z],
-                                        };
-
-                                        destinationTriangle -= destinationSubMesh.baseVertex;
-
-                                        var destinationTriangleStart = destinationSubMeshTriangleIndex * 3 + destinationSubMesh.indexStart;
-                                        destinationIndices[destinationTriangleStart + 0] = destinationTriangle.x;
-                                        destinationIndices[destinationTriangleStart + 1] = destinationTriangle.y;
-                                        destinationIndices[destinationTriangleStart + 2] = destinationTriangle.z;
-                                    }
-                                    destinationSubMeshTriangleStart += destinationSubMeshTriangleCount;
-                                }
-                                else
-                                {
-                                    var sourceSubMesh = SourceMesh.GetSubMesh(subMeshIndex);
-
-                                    var subMeshVertexIndexOffset = destinationSubMesh.firstVertex - sourceSubMesh.firstVertex;
-
-
-                                    var destinationSubMeshIndexBuffer = destinationIndices.GetSubArray(destinationSubMesh.indexStart, destinationSubMesh.indexCount);
-                                    switch (SourceMesh.indexFormat)
-                                    {
-                                        case IndexFormat.UInt16:
-                                            {
-                                                var sourceIndexBuffer = SourceMesh.GetIndexData<ushort>();
-                                                var sourceSubMeshIndexBuffer = sourceIndexBuffer.GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
-                                                for (int subMeshIndexBufferIndex = 0; subMeshIndexBufferIndex < destinationSubMesh.indexCount; subMeshIndexBufferIndex++)
-                                                {
-                                                    var sourceVertexIndex = sourceSubMeshIndexBuffer[subMeshIndexBufferIndex] + sourceSubMesh.baseVertex;
-                                                    var destinationVertexIndex = sourceVertexIndex + subMeshVertexIndexOffset;
-                                                    var destinationIndexBufferValue = destinationVertexIndex - destinationSubMesh.baseVertex;
-                                                    destinationSubMeshIndexBuffer[subMeshIndexBufferIndex] = destinationIndexBufferValue;
-                                                }
-                                            }
-                                            break;
-                                        case IndexFormat.UInt32:
-                                            {
-                                                var sourceIndexBuffer = SourceMesh.GetIndexData<int>();
-                                                var sourceSubMeshIndexBuffer = sourceIndexBuffer.GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
-                                                for (int subMeshIndexBufferIndex = 0; subMeshIndexBufferIndex < destinationSubMesh.indexCount; subMeshIndexBufferIndex++)
-                                                {
-                                                    var sourceVertexIndex = sourceSubMeshIndexBuffer[subMeshIndexBufferIndex] + sourceSubMesh.baseVertex;
-                                                    var destinationVertexIndex = sourceVertexIndex + subMeshVertexIndexOffset;
-                                                    var destinationIndexBufferValue = destinationVertexIndex - destinationSubMesh.baseVertex;
-                                                    destinationSubMeshIndexBuffer[subMeshIndexBufferIndex] = destinationIndexBufferValue;
-                                                }
-                                            }
-                                            break;
-                                    }
-                                }
-                            }
-                        }
-                        break;
-                }
-
-                DestinationMesh.subMeshCount = destinationSubMeshes.Length;
-                for (int subMeshIndex = 0; subMeshIndex < destinationSubMeshes.Length; subMeshIndex++)
-                {
-                    DestinationMesh.SetSubMesh(subMeshIndex, destinationSubMeshes[subMeshIndex]);
-                }
+                    Name = destinationBlendShapeName,
+                    Frames = destinationFrames,
+                });
             }
 
+            var removedTriangles = DiscardedTriangle.Length == 0 ? 0 : DiscardedTriangle.CountBits(0, DiscardedTriangle.Length);
+            DestinationMesh.SetIndexBufferParams(SourceMesh.GetIndexCount() - removedTriangles * 3, destinationIndexFormat);
+
+            if (destinationIndexFormat == IndexFormat.UInt16)
+            {
+                WriteIndices16(destinationSubMeshes, destinationToSourceTriangleIndex, sourceToDestinationVertexIndex);
+            }
+            else
+            {
+                WriteIndices32(destinationSubMeshes, destinationToSourceTriangleIndex, sourceToDestinationVertexIndex);
+            }
+
+            DestinationMesh.subMeshCount = destinationSubMeshes.Length;
+            for (int subMeshIndex = 0; subMeshIndex < destinationSubMeshes.Length; subMeshIndex++)
+            {
+                DestinationMesh.SetSubMesh(subMeshIndex, destinationSubMeshes[subMeshIndex]);
+            }
         }
+
+        void WriteIndices16(NativeArray<SubMeshDescriptor> destinationSubMeshes, NativeArray<int> destinationToSourceTriangleIndex, NativeArray<int> sourceToDestinationVertexIndex)
+        {
+            var destinationSubMeshTriangleStart = 0;
+            var destinationIndices = DestinationMesh.GetIndexData<ushort>();
+            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            {
+                var destinationSubMesh = destinationSubMeshes[subMeshIndex];
+                if (destinationSubMesh.topology is MeshTopology.Triangles)
+                {
+                    var destinationSubMeshTriangleCount = destinationSubMesh.indexCount / 3;
+                    for (int i = 0; i < destinationSubMeshTriangleCount; i++)
+                    {
+                        var sourceTriangle = Triangles[destinationToSourceTriangleIndex[destinationSubMeshTriangleStart + i]];
+                        var destinationTriangle = new int3(
+                            sourceToDestinationVertexIndex[sourceTriangle.x],
+                            sourceToDestinationVertexIndex[sourceTriangle.y],
+                            sourceToDestinationVertexIndex[sourceTriangle.z]) - destinationSubMesh.baseVertex;
+                        var start = i * 3 + destinationSubMesh.indexStart;
+                        destinationIndices[start + 0] = (ushort)destinationTriangle.x;
+                        destinationIndices[start + 1] = (ushort)destinationTriangle.y;
+                        destinationIndices[start + 2] = (ushort)destinationTriangle.z;
+                    }
+                    destinationSubMeshTriangleStart += destinationSubMeshTriangleCount;
+                }
+                else
+                {
+                    var sourceSubMesh = SourceMesh.GetSubMesh(subMeshIndex);
+                    var dstSlice = destinationIndices.GetSubArray(destinationSubMesh.indexStart, destinationSubMesh.indexCount);
+                    if (SourceMesh.indexFormat == IndexFormat.UInt16)
+                    {
+                        var srcSlice = SourceMesh.GetIndexData<ushort>().GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
+                        for (int i = 0; i < destinationSubMesh.indexCount; i++)
+                        {
+                            var dst = sourceToDestinationVertexIndex[srcSlice[i] + sourceSubMesh.baseVertex];
+                            dstSlice[i] = dst >= 0 ? (ushort)(dst - destinationSubMesh.baseVertex) : (ushort)0;
+                        }
+                    }
+                    else
+                    {
+                        var srcSlice = SourceMesh.GetIndexData<int>().GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
+                        for (int i = 0; i < destinationSubMesh.indexCount; i++)
+                        {
+                            var dst = sourceToDestinationVertexIndex[srcSlice[i] + sourceSubMesh.baseVertex];
+                            dstSlice[i] = dst >= 0 ? (ushort)(dst - destinationSubMesh.baseVertex) : (ushort)0;
+                        }
+                    }
+                }
+            }
+        }
+
+        void WriteIndices32(NativeArray<SubMeshDescriptor> destinationSubMeshes, NativeArray<int> destinationToSourceTriangleIndex, NativeArray<int> sourceToDestinationVertexIndex)
+        {
+            var destinationSubMeshTriangleStart = 0;
+            var destinationIndices = DestinationMesh.GetIndexData<int>();
+            for (int subMeshIndex = 0; subMeshIndex < SourceMesh.subMeshCount; subMeshIndex++)
+            {
+                var destinationSubMesh = destinationSubMeshes[subMeshIndex];
+                if (destinationSubMesh.topology is MeshTopology.Triangles)
+                {
+                    var destinationSubMeshTriangleCount = destinationSubMesh.indexCount / 3;
+                    for (int i = 0; i < destinationSubMeshTriangleCount; i++)
+                    {
+                        var sourceTriangle = Triangles[destinationToSourceTriangleIndex[destinationSubMeshTriangleStart + i]];
+                        var destinationTriangle = new int3(
+                            sourceToDestinationVertexIndex[sourceTriangle.x],
+                            sourceToDestinationVertexIndex[sourceTriangle.y],
+                            sourceToDestinationVertexIndex[sourceTriangle.z]) - destinationSubMesh.baseVertex;
+                        var start = i * 3 + destinationSubMesh.indexStart;
+                        destinationIndices[start + 0] = destinationTriangle.x;
+                        destinationIndices[start + 1] = destinationTriangle.y;
+                        destinationIndices[start + 2] = destinationTriangle.z;
+                    }
+                    destinationSubMeshTriangleStart += destinationSubMeshTriangleCount;
+                }
+                else
+                {
+                    var sourceSubMesh = SourceMesh.GetSubMesh(subMeshIndex);
+                    var dstSlice = destinationIndices.GetSubArray(destinationSubMesh.indexStart, destinationSubMesh.indexCount);
+                    if (SourceMesh.indexFormat == IndexFormat.UInt16)
+                    {
+                        var srcSlice = SourceMesh.GetIndexData<ushort>().GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
+                        for (int i = 0; i < destinationSubMesh.indexCount; i++)
+                        {
+                            var dst = sourceToDestinationVertexIndex[srcSlice[i] + sourceSubMesh.baseVertex];
+                            dstSlice[i] = dst >= 0 ? dst - destinationSubMesh.baseVertex : 0;
+                        }
+                    }
+                    else
+                    {
+                        var srcSlice = SourceMesh.GetIndexData<int>().GetSubArray(sourceSubMesh.indexStart, sourceSubMesh.indexCount);
+                        for (int i = 0; i < destinationSubMesh.indexCount; i++)
+                        {
+                            var dst = sourceToDestinationVertexIndex[srcSlice[i] + sourceSubMesh.baseVertex];
+                            dstSlice[i] = dst >= 0 ? dst - destinationSubMesh.baseVertex : 0;
+                        }
+                    }
+                }
+            }
+        }
+
         static void SetVertexAttributeData(Mesh.MeshData mesh, VertexAttribute vertexAttribute, NativeArray<float4> vertexAttributeData, NativeArray<int> destinationToSourceVertexIndex)
         {
-            if (!mesh.HasVertexAttribute(vertexAttribute))
-            {
-                return;
-            }
+            if (!mesh.HasVertexAttribute(vertexAttribute)) return;
             var format = mesh.GetVertexAttributeFormat(vertexAttribute);
             var dimension = mesh.GetVertexAttributeDimension(vertexAttribute);
-
             var streamIndex = mesh.GetVertexAttributeStream(vertexAttribute);
             var stream = mesh.GetVertexData<byte>(streamIndex);
             var offset = mesh.GetVertexAttributeOffset(vertexAttribute);
@@ -470,137 +406,46 @@ namespace Meshia.MeshSimplification
                 SetVertexAttributeDataElement(stream, stride, offset, format, dimension, i, vertexAttributeData[destinationToSourceVertexIndex[i]]);
             }
         }
+
         static void SetVertexAttributeData(Mesh.MeshData mesh, VertexAttribute vertexAttribute, ReadOnlySpan<float> vertexAttributeData, NativeArray<int> destinationToSourceVertexIndex)
         {
-            if (!mesh.HasVertexAttribute(vertexAttribute))
-            {
-                return;
-            }
+            if (!mesh.HasVertexAttribute(vertexAttribute)) return;
             var format = mesh.GetVertexAttributeFormat(vertexAttribute);
             var dimension = mesh.GetVertexAttributeDimension(vertexAttribute);
-
             var streamIndex = mesh.GetVertexAttributeStream(vertexAttribute);
             var stream = mesh.GetVertexData<byte>(streamIndex);
             var offset = mesh.GetVertexAttributeOffset(vertexAttribute);
             var stride = mesh.GetVertexBufferStride(streamIndex);
+
             for (int i = 0; i < mesh.vertexCount; i++)
             {
                 var sourceIndex = destinationToSourceVertexIndex[i];
                 SetVertexAttributeDataElement(stream, stride, offset, format, i, vertexAttributeData.Slice(dimension * sourceIndex, dimension));
             }
         }
+
         static void SetVertexAttributeData(Mesh.MeshData mesh, VertexAttribute vertexAttribute, ReadOnlySpan<int> vertexAttributeData, NativeArray<int> destinationToSourceVertexIndex)
         {
-            if (!mesh.HasVertexAttribute(vertexAttribute))
-            {
-                return;
-            }
+            if (!mesh.HasVertexAttribute(vertexAttribute)) return;
             var format = mesh.GetVertexAttributeFormat(vertexAttribute);
             var dimension = mesh.GetVertexAttributeDimension(vertexAttribute);
-
             var streamIndex = mesh.GetVertexAttributeStream(vertexAttribute);
             var stream = mesh.GetVertexData<byte>(streamIndex);
             var offset = mesh.GetVertexAttributeOffset(vertexAttribute);
             var stride = mesh.GetVertexBufferStride(streamIndex);
+
             for (int i = 0; i < mesh.vertexCount; i++)
             {
                 var sourceIndex = destinationToSourceVertexIndex[i];
                 SetVertexAttributeDataElement(stream, stride, offset, format, i, vertexAttributeData.Slice(dimension * sourceIndex, dimension));
             }
         }
+
         public static unsafe void SetVertexAttributeDataElement(NativeArray<byte> stream, int stride, int offset, VertexAttributeFormat format, int dimension, int vertexIndex, float4 value)
         {
-            var ptr = (byte*)stream.GetUnsafePtr() + (stride * vertexIndex + offset);
-            switch (format)
-            {
-                case VertexAttributeFormat.Float32:
-                    {
-                        var vertexComponents = (float*)ptr;
-
-                        for (int i = 0; i < dimension; i++)
-                        {
-                            // This loop is optimized away instead of vectorized
-                            vertexComponents[i] = value[i];
-                        }
-
-                    }
-                    break;
-                case VertexAttributeFormat.Float16:
-                    {
-                        var vertexComponents = (half*)ptr;
-
-                        for (int i = 0; i < dimension; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (half)value[i];
-                        }
-
-                    }
-                    break;
-                case VertexAttributeFormat.UNorm8:
-                    {
-                        var vertexComponents = ptr;
-
-                        for (int i = 0; i < dimension; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (byte)(value[i] * byte.MaxValue);
-                        }
-
-                    }
-                    break;
-                case VertexAttributeFormat.SNorm8:
-                    {
-                        var vertexComponents = (sbyte*)ptr;
-
-                        for (int i = 0; i < dimension; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (sbyte)(value[i] * sbyte.MaxValue);
-                        }
-
-                    }
-                    break;
-                case VertexAttributeFormat.UNorm16:
-                    {
-                        var vertexComponents = (ushort*)ptr;
-                        for (int i = 0; i < dimension; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (ushort)(value[i] * ushort.MaxValue);
-                        }
-                    }
-                    break;
-                case VertexAttributeFormat.SNorm16:
-                    {
-                        var vertexComponents = (short*)ptr;
-                        for (int i = 0; i < dimension; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (short)(value[i] * short.MaxValue);
-                        }
-
-                    }
-                    break;
-                default:
-                    throw new NotSupportedException($"The assigned {nameof(VertexAttributeFormat)} is not supported yet.");
-            }
+            SetVertexAttributeDataElement(stream, stride, offset, format, vertexIndex, new ReadOnlySpan<float>(&value, dimension));
         }
+
         public static unsafe void SetVertexAttributeDataElement(NativeArray<byte> stream, int stride, int offset, VertexAttributeFormat format, int vertexIndex, ReadOnlySpan<float> value)
         {
             var ptr = (byte*)stream.GetUnsafePtr() + (stride * vertexIndex + offset);
@@ -609,190 +454,88 @@ namespace Meshia.MeshSimplification
                 case VertexAttributeFormat.Float32:
                     {
                         var vertexComponents = (float*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = value[i];
-                        }
-
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = value[i];
                     }
                     break;
                 case VertexAttributeFormat.Float16:
                     {
                         var vertexComponents = (half*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (half)value[i];
-                        }
-
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (half)value[i];
                     }
                     break;
                 case VertexAttributeFormat.UNorm8:
                     {
                         var vertexComponents = ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (byte)(value[i] * byte.MaxValue);
-                        }
-
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (byte)math.round(math.saturate(value[i]) * byte.MaxValue);
                     }
                     break;
                 case VertexAttributeFormat.SNorm8:
                     {
                         var vertexComponents = (sbyte*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (sbyte)(value[i] * sbyte.MaxValue);
-                        }
-
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (sbyte)math.round(math.clamp(value[i], -1f, 1f) * sbyte.MaxValue);
                     }
                     break;
                 case VertexAttributeFormat.UNorm16:
                     {
                         var vertexComponents = (ushort*)ptr;
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (ushort)(value[i] * ushort.MaxValue);
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (ushort)math.round(math.saturate(value[i]) * ushort.MaxValue);
                     }
                     break;
                 case VertexAttributeFormat.SNorm16:
                     {
                         var vertexComponents = (short*)ptr;
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (short)(value[i] * short.MaxValue);
-                        }
-
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (short)math.round(math.clamp(value[i], -1f, 1f) * short.MaxValue);
                     }
                     break;
                 default:
                     throw new NotSupportedException($"The assigned {nameof(VertexAttributeFormat)} is not supported yet.");
             }
         }
+
         public static unsafe void SetVertexAttributeDataElement(NativeArray<byte> stream, int stride, int offset, VertexAttributeFormat format, int vertexIndex, ReadOnlySpan<int> value)
         {
             var ptr = (byte*)stream.GetUnsafePtr() + (stride * vertexIndex + offset);
-
             switch (format)
             {
                 case VertexAttributeFormat.UInt8:
                     {
-                        var vertexComponents = (byte*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (byte)value[i];
-                        }
+                        var vertexComponents = ptr;
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (byte)value[i];
                     }
                     break;
                 case VertexAttributeFormat.SInt8:
                     {
                         var vertexComponents = (sbyte*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (sbyte)value[i];
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (sbyte)value[i];
                     }
                     break;
                 case VertexAttributeFormat.UInt16:
                     {
                         var vertexComponents = (ushort*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (ushort)value[i];
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (ushort)value[i];
                     }
                     break;
                 case VertexAttributeFormat.SInt16:
                     {
                         var vertexComponents = (short*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (short)value[i];
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (short)value[i];
                     }
                     break;
                 case VertexAttributeFormat.UInt32:
                     {
                         var vertexComponents = (uint*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (uint)value[i];
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = (uint)value[i];
                     }
                     break;
                 case VertexAttributeFormat.SInt32:
                     {
                         var vertexComponents = (int*)ptr;
-
-                        for (int i = 0; i < value.Length; i++)
-                        {
-#if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
-                            Loop.ExpectVectorized();
-#endif
-
-                            vertexComponents[i] = (int)value[i];
-                        }
+                        for (int i = 0; i < value.Length; i++) vertexComponents[i] = value[i];
                     }
                     break;
                 default:
                     throw new NotSupportedException($"The assigned {nameof(VertexAttributeFormat)} is not supported yet.");
             }
         }
-
     }
 }
-
-

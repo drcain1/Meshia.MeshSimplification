@@ -30,7 +30,9 @@ namespace Meshia.MeshSimplification
         [ReadOnly]
         public NativeArray<float4> VertexTexCoord7Buffer;
 
-        public MeshSimplifierOptions Options;
+        public float VertexLinkMinNormalDot;
+        public float VertexLinkColorDistance;
+        public float VertexLinkUvDistance;
 
         public NativeArray<UnsafeList<int2>> SubMeshSmartLinkLists;
 
@@ -39,14 +41,14 @@ namespace Meshia.MeshSimplification
             ref var subMeshSmartLinkList = ref SubMeshSmartLinkLists.ElementAt(subMeshIndex);
             var subMeshSmartLinkIndex = 0;
 
-            var squaredMaxColorDistance = Options.VertexLinkColorDistance * Options.VertexLinkColorDistance;
-            var squaredMaxUvDistance = Options.VertexLinkUvDistance * Options.VertexLinkUvDistance;
+            var squaredMaxColorDistance = VertexLinkColorDistance * VertexLinkColorDistance;
+            var squaredMaxUvDistance = VertexLinkUvDistance * VertexLinkUvDistance;
 
             while (subMeshSmartLinkIndex < subMeshSmartLinkList.Length)
             {
                 var link = subMeshSmartLinkList[subMeshSmartLinkIndex];
                 if (
-                       (VertexNormalBuffer.Length == 0 || Options.VertexLinkMinNormalDot <= NormalDot(link))
+                       (VertexNormalBuffer.Length == 0 || VertexLinkMinNormalDot <= NormalDot(link))
                     && (VertexColorBuffer.Length == 0 || SquaredDistance(VertexColorBuffer, link) < squaredMaxColorDistance)
                     && (VertexTexCoord0Buffer.Length == 0 || SquaredDistance(VertexTexCoord0Buffer, link) < squaredMaxUvDistance)
                     && (VertexTexCoord1Buffer.Length == 0 || SquaredDistance(VertexTexCoord1Buffer, link) < squaredMaxUvDistance)

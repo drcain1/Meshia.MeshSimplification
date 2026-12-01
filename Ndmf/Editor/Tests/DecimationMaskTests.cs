@@ -4,6 +4,7 @@ using System.Linq;
 using Meshia.MeshSimplification.Ndmf.Editor;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
 namespace Meshia.MeshSimplification.Ndmf.Tests
@@ -358,6 +359,117 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(source);
                 Object.DestroyImmediate(texture);
                 DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void ClampMaskAtU1OrV1_DoesNotWrapToOppositeBorder()
+        {
+            var mesh = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 },
+                uv = new[] { new Vector2(0.5f, 0.5f), new Vector2(1.0f, 0.5f), new Vector2(1.0f, 1.0f) },
+            };
+            var texture = new Texture2D(16, 16, TextureFormat.RGBA32, false, true) { wrapMode = TextureWrapMode.Clamp };
+            try
+            {
+                var pixels = Enumerable.Repeat(Color.black, 256).ToArray();
+                for (var y = 0; y < 16; y++) pixels[y * 16] = Color.white; // left border x=0
+                for (var x = 0; x < 16; x++) pixels[x] = Color.white;      // bottom border y=0
+                texture.SetPixels(pixels);
+                texture.Apply();
+                var selection = DecimationMasks.Select(mesh, new[] { new DecimationMask { Texture = texture } });
+                Assert.AreEqual(0, selection.Count, "Clamp UV at u=1/v=1 must not wrap onto u=0/v=0.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(texture);
+            }
+        }
+
+        [Test]
+        public void NaNUvInFirstVertex_FailsClosedAndProtectsTriangle()
+        {
+            var mesh = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 },
+                uv = new[] { new Vector2(float.NaN, 0.5f), new Vector2(0.75f, 0.75f), new Vector2(0.8f, 0.8f) },
+            };
+            var texture = new Texture2D(16, 16, TextureFormat.RGBA32, false, true) { wrapMode = TextureWrapMode.Clamp };
+            try
+            {
+                var pixels = Enumerable.Repeat(Color.black, 256).ToArray();
+                pixels[0] = Color.white;
+                texture.SetPixels(pixels);
+                texture.Apply();
+                var selection = DecimationMasks.Select(mesh, new[] { new DecimationMask { Texture = texture } });
+                Assert.AreEqual(3, selection.Count, "A triangle with NaN UV in vertex A must fail closed.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(texture);
+            }
+        }
+
+        [Test]
+        public void Resolve_WithExplicitMasksAndNonTriangleSubMesh_Succeeds()
+        {
+            var go = new GameObject("NonTriMaskTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var mesh = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                uv = new[] { new Vector2(float.NaN, 0f), new Vector2(0.5f, 0.5f), new Vector2(0.6f, 0.6f) },
+                subMeshCount = 2,
+            };
+            mesh.SetIndices(new[] { 0, 1, 2 }, MeshTopology.Triangles, 0);
+            mesh.SetIndices(new[] { 0, 1 }, MeshTopology.Lines, 1);
+            var texture = new Texture2D(4, 4, TextureFormat.RGBA32, false, true) { wrapMode = TextureWrapMode.Clamp };
+            try
+            {
+                texture.SetPixels(Enumerable.Repeat(Color.black, 16).ToArray());
+                texture.Apply();
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var mask = new DecimationMask { Enabled = true, MaterialSlot = 0, Texture = texture, SourceMesh = mesh };
+                var selection = DecimationMasks.Resolve(go.GetComponent<Renderer>(), mesh, new[] { mask });
+                Assert.IsNotNull(selection);
+                Assert.AreEqual(0, selection!.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(texture);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator StandaloneInspector_TranslatesProtectedAreasLabelInJapanese()
+        {
+            var locale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var go = new GameObject("StandaloneMaskLocale", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var inspector = UnityEditor.Editor.CreateEditor(go.GetComponent<MeshiaMeshSimplifier>());
+            var window = ScriptableObject.CreateInstance<InspectorLocalizationTests.TestWindow>();
+            try
+            {
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "ja";
+                var root = inspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(root);
+                window.Show();
+                for (var i = 0; i < 5; i++) yield return null;
+                var field = root.Query<UnityEditor.UIElements.PropertyField>().Where(f => f.bindingPath == "ProtectedAreas").First();
+                Assert.AreEqual("保護する領域（実験的）", field.label);
+            }
+            finally
+            {
+                window.Close();
+                Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(go);
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = locale;
             }
         }
     }

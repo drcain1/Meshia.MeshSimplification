@@ -48,7 +48,7 @@ namespace Meshia.MeshSimplification
         public static int GetVertexAttributeSize(this Mesh.MeshData mesh, VertexAttribute vertexAttribute) => GetVertexAttributeSize(mesh.GetVertexAttributeFormat(vertexAttribute), mesh.GetVertexAttributeDimension(vertexAttribute));
 
 
-        [return: AssumeRange(1, 4)]
+        [return: AssumeRange(0, 4 * 4)]
         unsafe static int GetVertexAttributeSize(VertexAttributeFormat format, int dimension)
         {
             var componentSize = format switch
@@ -200,7 +200,7 @@ namespace Meshia.MeshSimplification
                                 Loop.ExpectVectorized();
 #endif
 
-                                value[i] = math.saturate(sourceElement[i] / (float)sbyte.MaxValue);
+                                value[i] = math.max(-1f, sourceElement[i] / (float)sbyte.MaxValue);
                             }
                             vertexAttributeData[vertexIndex] = value;
                         }
@@ -234,7 +234,7 @@ namespace Meshia.MeshSimplification
                                 Loop.ExpectVectorized();
 #endif
 
-                                value[i] = math.saturate(sourceElement[i] / (float)short.MaxValue);
+                                value[i] = math.max(-1f, sourceElement[i] / (float)short.MaxValue);
                             }
                             vertexAttributeData[vertexIndex] = value;
                         }
@@ -321,7 +321,7 @@ namespace Meshia.MeshSimplification
                                     Loop.ExpectVectorized();
 #endif
 
-                                    destinationElement[i] = math.saturate(sourceElement[i] / (float)sbyte.MaxValue);
+                                    destinationElement[i] = math.max(-1f, sourceElement[i] / (float)sbyte.MaxValue);
                                 }
                             }
                         }
@@ -354,7 +354,7 @@ namespace Meshia.MeshSimplification
 #if UNITY_BURST_EXPERIMENTAL_LOOP_INTRINSICS
                                     Loop.ExpectVectorized();
 #endif
-                                    destinationElement[i] = math.saturate(sourceElement[i] / (float)short.MaxValue);
+                                    destinationElement[i] = math.max(-1f, sourceElement[i] / (float)short.MaxValue);
                                 }
                             }
                         }

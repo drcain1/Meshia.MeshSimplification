@@ -48,11 +48,14 @@ namespace Meshia.MeshSimplification
         }
 
         internal static async Task<FaQemReplay> PrepareFaQemReplayAsync(Mesh source,
-            MeshSimplifierOptions options, BitArray? bones = null, ProtectedVertexSelection? protection = null)
+            MeshSimplifierOptions options, BitArray? bones = null, ProtectedVertexSelection? protection = null,
+            CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var preserved = bones == null ? null : (BitArray)bones.Clone();
             using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection);
             while (!measurement.Pending.IsCompleted) await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
             return new FaQemReplay(source, options, preserved, measurement.CompleteReplay(), measurement.Complete(), protection);
         }
     }

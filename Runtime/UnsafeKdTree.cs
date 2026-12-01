@@ -53,7 +53,7 @@ namespace Meshia.MeshSimplification
             }
             else
             {
-                first = new(list.Ptr, mid - 1);
+                first = new(list.Ptr, mid);
 
                 second = new(list.Ptr + mid + 1, list.Length - mid - 1);
             }

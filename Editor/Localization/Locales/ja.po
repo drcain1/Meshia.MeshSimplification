@@ -36,9 +36,6 @@ msgstr "近くの頂点同士をマージ候補に含める(SmartLink)"
 msgid "Meshia.MeshSimplification.MeshSimplifierOptions.EnableSmartLink.tooltip"
 msgstr "同一のポリゴンに含まれている頂点に加えて、近くにある頂点同士も初期のマージ候補に含めるようにします。"
 
-msgid "Meshia.MeshSimplification.MeshSimplifierOptions.SmartLinkOptions"
-msgstr "SmartLink設定"
-
 msgid "Meshia.MeshSimplification.MeshSimplifierOptions.VertexLinkDistance.label"
 msgstr "マージ候補に含める頂点同士の距離"
 
@@ -72,9 +69,6 @@ msgstr "日本語"
 msgid "locale:en"
 msgstr "English"
 
-msgid "Meshia.MeshSimplification.MeshSimplifierOptions.FaQemOptions"
-msgstr "FA-QEM設定"
-
 msgid "Language"
 msgstr "言語"
 
@@ -86,12 +80,6 @@ msgstr "FA-QEM設定"
 
 msgid "Skinning Protection"
 msgstr "ボーンによる変形の保護"
-
-msgid "Automatically protect detected body mesh"
-msgstr "検出したボディメッシュを自動保護"
-
-msgid "Selects protection only when exactly one humanoid body candidate is detected during the build."
-msgstr "ビルド時にヒューマノイドのボディ候補が1つだけ検出された場合に、自動で保護を有効にします。"
 
 msgid "Protect joint deformation"
 msgstr "関節を動かしたときの形状を保護"
@@ -183,12 +171,6 @@ msgstr "目標三角形数"
 msgid "Adjust"
 msgstr "調整"
 
-msgid "Enable Auto Adjust"
-msgstr "自動調整を有効化"
-
-msgid "Analyze NDMF Build"
-msgstr "NDMFビルドを解析"
-
 msgid "Builds a temporary avatar clone through the complete NDMF pipeline. With Auto Adjust enabled, fits and verifies allocations using up to four builds; otherwise analyzes once."
 msgstr "アバターの一時コピーをNDMFの全工程でビルドします。自動調整が有効なら最大4回のビルドで配分を調整・検証し、無効なら1回だけ解析します。"
 
@@ -249,9 +231,6 @@ msgstr "安全に処理できる四角形ループを再構築し、UVの継ぎ�
 msgid "FA-QEM simplifies geometry while retaining the existing UV layout, materials, and textures."
 msgstr "FA-QEMは既存のUV配置、マテリアル、テクスチャを維持しながら形状を軽量化します。"
 
-msgid "Not supported by this algorithm."
-msgstr "このアルゴリズムでは使用できません。"
-
 msgid "No meshes"
 msgstr "メッシュなし"
 
@@ -291,44 +270,8 @@ msgstr "モバイル：Good"
 msgid "Mobile-Excellent"
 msgstr "モバイル：Excellent"
 
-msgid "Meshia output (before downstream tools): {0:N0} / {1:N0}"
-msgstr "Meshia出力（後続ツールの処理前）：{0:N0} / {1:N0}"
-
-msgid "AAO estimate: {0:N0} / {1:N0}"
-msgstr "AAOの推定値：{0:N0} / {1:N0}"
-
-msgid "Calibrated estimate: {0:N0} / {1:N0}"
-msgstr "補正後の推定値：{0:N0} / {1:N0}"
-
-msgid "Analyzed NDMF build: {0:N0} / {1:N0}"
-msgstr "NDMFビルドの解析結果：{0:N0} / {1:N0}"
-
-msgid "Analyzed NDMF build: {0:N0} / {1:N0} - {2}"
-msgstr "NDMFビルドの解析結果：{0:N0} / {1:N0} - {2}"
-
 msgid "NDMF analysis failed: {0}"
 msgstr "NDMFの解析に失敗しました：{0}"
-
-msgid "Analyzed NDMF build: not run"
-msgstr "NDMFビルドの解析：未実行"
-
-msgid " - Potential overflow"
-msgstr " - 目標超過の可能性あり"
-
-msgid " - Stale calibration"
-msgstr " - 補正情報が古くなっています"
-
-msgid " - Stale"
-msgstr " - 再解析が必要です"
-
-msgid " - Overflow!"
-msgstr " - 目標を超過しています！"
-
-msgid "Run Analyze NDMF Build to improve the final-count estimate. Estimates do not change the allocation budget."
-msgstr "NDMFビルド解析で最終三角形数の推定を改善できます。推定値によって配分予算が変わることはありません。"
-
-msgid "AAO estimate unavailable; use Analyze NDMF Build for an exact count."
-msgstr "AAOの推定値を取得できません。正確な数を確認するには「NDMFビルドを解析」を実行してください。"
 
 msgid "Could not find the avatar root."
 msgstr "アバターのルートが見つかりません。"
@@ -338,9 +281,6 @@ msgstr "ビルドでエラーが発生したため、三角形数が不完全な
 
 msgid "Analyzing..."
 msgstr "解析中…"
-
-msgid "Analyzing the complete NDMF avatar build..."
-msgstr "NDMFによるアバタービルド全体を解析しています…"
 
 msgid "Meshia inspector UI asset could not be loaded."
 msgstr "Meshiaのインスペクター用UIアセットを読み込めませんでした。"
@@ -603,9 +543,6 @@ msgstr "関節付近の頂点を保持"
 msgid "Joint Protection Bones"
 msgstr "関節を保護するボーン"
 
-msgid "Select bones for Preserve Vertices Near Joints. This selection is independent of border preservation. No selected bones means no joint-transition protection."
-msgstr "「関節付近の頂点を保持」の対象ボーンを選択します。境界エッジの保護とは別の選択です。何も選択しない場合、この関節保護は適用されません。"
-
 msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction."
 msgstr "最も強く影響するボーンが切り替わる部分と、そのすぐ周囲の頂点を保持し、関節を曲げたときの形状の崩れを抑えます。削減できる三角形数が少なくなる場合があります。"
 
@@ -621,20 +558,8 @@ msgstr "この保存済みメッシュは、身体のみを対象とする従来
 msgid "Apply Conservative Defaults to All Meshes"
 msgstr "全メッシュにプリセット「弱」を適用"
 
-msgid "Replaces mesh protection options and joint-bone selections with conservative defaults. Keeps algorithms, triangle targets, and enabled/fixed choices. Undo is supported."
-msgstr "各メッシュの保護設定と関節を保護するボーンの選択を、保守的な初期設定に置き換えます。アルゴリズム、目標三角形数、有効・固定の選択は維持されます。元に戻す操作に対応しています。"
-
-msgid "Some meshes may stay above their targets to preserve their shape. Auto Adjust keeps your protection settings. Click Analyze Build to check your avatar's final triangle count."
-msgstr "形状を保つため、一部のメッシュは目標の三角形数を超えることがあります。自動調整でも保護設定は維持されます。「ビルド解析」でアバターの最終的な三角形数を確認してください。"
-
-msgid "{0}: {1:N0} triangles in last preview; requested {2:N0}."
-msgstr "{0}：直近のプレビューは {1:N0} 三角形、目標は {2:N0}。"
-
-msgid "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze NDMF Build to check the current total."
-msgstr "直近のプレビューで {0} 個のメッシュが配分された目標数を超えています。最終的なアバター全体が目標数を超えているとは限りません。NDMFビルド解析で現在の合計を確認してください。"
-
-msgid "Show preview allocation details"
-msgstr "プレビューの配分結果を表示"
+msgid "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze Build to check the current total."
+msgstr "直近のプレビューで {0} 個のメッシュが配分された目標数を超えています。最終的なアバター全体が目標数を超えているとは限りません。「ビルド解析」で現在の合計を確認してください。"
 
 msgid "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically."
 msgstr "Meshia:「{0}」は目標 {2:N0} に対して {1:N0} 三角形を保持しました。保護と接続構造の制約を目標より優先します。他のメッシュの配分か、このメッシュの保護設定を見直してください。保護を自動で解除することはありません。"
@@ -648,17 +573,8 @@ msgstr "配分の目標であり、最終的な数の上限を保証するもの
 msgid "Redistribute the budget across unlocked meshes. This can raise targets you lowered manually. It does not guarantee the final count."
 msgstr "ロックされていないメッシュに予算を再配分します。手動で下げた目標数が上がる場合があります。最終的な三角形数は保証されません。"
 
-msgid "Changing a mesh target redistributes the remaining allocation across other unlocked meshes. The edited target stays fixed. Analyze Build fits and verifies the final budget using up to four builds. Protection is never relaxed."
-msgstr "メッシュの目標を変更すると、残りの配分を他の固定されていないメッシュに再配分します。編集中の目標は維持します。ビルド解析は最大4回で最終予算に調整・検証します。保護は緩めません。"
-
 msgid "Find ways to reduce"
 msgstr "削減方法を確認"
-
-msgid "Estimates and build details"
-msgstr "推定値とビルドの詳細"
-
-msgid "Budget notes"
-msgstr "目標数についての補足"
 
 msgid "Mesh budget breakdown and next steps"
 msgstr "メッシュごとの配分と削減方法"
@@ -672,47 +588,14 @@ msgstr "AAOの削除ガイド"
 msgid "Shape Changer guide"
 msgstr "Shape Changerのガイド"
 
-msgid "These counts are from the original meshes or the last preview. Use Analyze Build to check the final total."
-msgstr "ここに表示する数は、元のメッシュまたは前回のプレビューの三角形数です。最終的な合計は「ビルド解析」で確認してください。"
-
-msgid "Start with meshes furthest above their targets. If lowering a target has no effect, review that mesh's protection settings and check its shape in motion."
-msgstr "まず、目標数を大きく超えているメッシュから見直してください。目標を下げても数が変わらない場合は、そのメッシュの保護設定を確認し、変更後はアバターを動かして形状を確かめてください。"
-
 msgid "Meshes listed as Not being simplified have reduction turned off. Enable it in mesh settings to include them. Unlock targets you want Auto Adjust to change."
 msgstr "「軽量化対象外」のメッシュは削減がオフになっています。対象にするにはメッシュ設定で有効にしてください。自動調整に任せたい目標はロックを解除してください。"
-
-msgid "Requested budget: {0:N0} triangles. Final count not analyzed yet. Analyze NDMF Build to measure it, or find ways to reduce below."
-msgstr "目標：{0:N0} 三角形。最終的な数は未解析です。NDMFビルド解析で計測するか、下のボタンから削減方法を確認してください。"
-
-msgid "Build analysis failed or was incomplete: {0}. Analyze again before judging the budget."
-msgstr "ビルド解析が失敗したか、完了していません：{0}。目標を達成したか判断する前に再解析してください。"
-
-msgid "Requested budget: {0:N0}. Previous analyzed result: {1:N0} triangles (out of date). Analyze again to check the current result."
-msgstr "目標：{0:N0}。前回の解析結果：{1:N0} 三角形（古い結果）。現在の結果を確認するには再解析してください。"
-
-msgid "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - {2:N0} over budget. Review mesh allocations, excluded meshes, and hidden geometry below. Protection and downstream processing can affect the final count."
-msgstr "目標：{0:N0}。解析結果：{1:N0} 三角形 — {2:N0} 超過。以下で各メッシュの配分、軽量化対象外のメッシュ、隠れた部分を見直してください。保護や後続の処理によって最終的な数は変わります。"
-
-msgid "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - within budget ({2:N0} remaining)."
-msgstr "目標：{0:N0}。解析結果：{1:N0} 三角形 — 目標以内（残り {2:N0}）。"
 
 msgid "{0}: not being simplified; {1:N0} source triangles."
 msgstr "{0}：軽量化対象外。元のメッシュは {1:N0} 三角形。"
 
-msgid "{0}: last preview {1:N0}; allocation {2:N0}; {3:N0} above allocation."
-msgstr "{0}：直近のプレビュー {1:N0}、配分 {2:N0}、超過 {3:N0}。"
-
-msgid "{0}: {1:N0} source triangles; allocation {2:N0}; no preview measurement yet."
-msgstr "{0}：元のメッシュ {1:N0} 三角形、配分 {2:N0}。プレビューは未計測。"
-
-msgid " Fixed allocation."
-msgstr " 固定配分。"
-
 msgid "No eligible meshes in this component."
 msgstr "このコンポーネントに有効なメッシュはありません。"
-
-msgid "Above allocation (last preview)"
-msgstr "配分超過（直近のプレビュー）"
 
 msgid "Not being simplified"
 msgstr "軽量化対象外"
@@ -722,27 +605,6 @@ msgstr "その他のメッシュ"
 
 msgid "Open mesh settings"
 msgstr "メッシュ設定を開く"
-
-msgid "Deformation protection: not applicable"
-msgstr "変形の保護：対象外"
-
-msgid "Deformation protection: mesh excluded"
-msgstr "変形の保護：軽量化対象外"
-
-msgid "Deformation protection: partial"
-msgstr "変形の保護：一部有効"
-
-msgid "Deformation protection: on"
-msgstr "変形の保護：有効"
-
-msgid "Deformation protection: off"
-msgstr "変形の保護：無効"
-
-msgid "Click to enable deformation protection."
-msgstr "クリックすると変形の保護を有効にします。"
-
-msgid "Click to disable deformation protection."
-msgstr "クリックすると変形の保護を無効にします。"
 
 msgid "Automatic bone-weight selection is enabled."
 msgstr "ボーンウェイト保護の自動判定が有効です。"
@@ -768,9 +630,6 @@ msgstr "見た目の保持を優先して削減します。アルゴリズム・
 msgid "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 msgstr "見た目の保持と削減量のバランスを取ります。検出した手・髪・顔のメッシュの追加保護を維持します。適用後は曲げたポーズと服の見た目を確認してください。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
 
-msgid "Allocated triangles (including excluded meshes): {0:N0} / {1:N0}"
-msgstr "配分三角形数（対象外メッシュを含む）: {0:N0} / {1:N0}"
-
 msgid "Triangle budget"
 msgstr "三角形数予算"
 
@@ -779,9 +638,6 @@ msgstr "計算の詳細"
 
 msgid "Analyze Build"
 msgstr "ビルド解析"
-
-msgid "The triangle counts requested by your sliders, including meshes excluded from reduction. Geometry protection can make the actual result higher."
-msgstr "スライダーで指定した三角形数と、軽量化の対象外メッシュの三角形数の合計です。形状の保護によって、実際の結果はこれより多くなる場合があります。"
 
 msgid "Allocated: {0:N0} / {1:N0}"
 msgstr "配分: {0:N0} / {1:N0}"
@@ -803,9 +659,6 @@ msgstr "ビルド結果: {0:N0}"
 
 msgid "{0:N0} triangles over budget"
 msgstr "予算を {0:N0} 三角形超過"
-
-msgid "Within budget - {0:N0} triangles remaining"
-msgstr "予算内 - 残り {0:N0} 三角形"
 
 msgid "Last preview estimate: {0:N0}"
 msgstr "前回のプレビューからの推定: {0:N0}"
@@ -894,27 +747,6 @@ msgstr "解析したビルド数: {0}。"
 msgid "Analysis interrupted. Restored the starting allocations; analyze again if their result is out of date."
 msgstr "解析が中断されました。開始時の配分に戻しました。結果が古い場合は再解析してください。"
 
-msgid "Allocation change since build: {0:+#,##0;-#,##0;0} triangles"
-msgstr "ビルド時からの配分変化: {0:+#,##0;-#,##0;0} 三角形"
-
-msgid "{0:N0} removed from some meshes; {1:N0} added to others."
-msgstr "一部のメッシュで {0:N0} 減り、他で {1:N0} 増えています。"
-
-msgid "Allocation-only estimate: {0:N0} triangles; {1:N0} still over budget."
-msgstr "配分変化のみからの推定: {0:N0} 三角形、あと {1:N0} 超過。"
-
-msgid "Allocation-only estimate: {0:N0} triangles; {1:N0} below budget."
-msgstr "配分変化のみからの推定: {0:N0} 三角形、予算まで {1:N0} の余裕。"
-
-msgid "Assumes each allocated triangle changes the build by one. Geometry protection and other build changes can differ. Analyze Build verifies the actual result."
-msgstr "配分の変化が同じ数だけビルドに反映されると仮定した推定です。形状保護や他のビルド設定によって実際の数は異なります。ビルド解析で確認してください。"
-
-msgid "Allocated: {0:N0} / {1:N0} (est. {2:N0} over)"
-msgstr "配分: {0:N0} / {1:N0}（推定 {2:N0} 超過）"
-
-msgid "Allocated: {0:N0} / {1:N0} (est. {2:N0} spare)"
-msgstr "配分: {0:N0} / {1:N0}（推定 {2:N0} の余裕）"
-
 msgid "Measuring mesh responses..."
 msgstr "各メッシュの変化を計測中..."
 
@@ -936,32 +768,14 @@ msgstr "推定出力数: 約 {0:N0} / {1:N0}（残り {2:N0}）"
 msgid "Uses measured changes from individual meshes and the last complete build. Later build steps may respond differently. Analyze Build verifies the final result."
 msgstr "各メッシュの実測変化と直近の完全なビルド結果から推定します。後続のビルド処理によって結果が異なる場合があります。ビルド解析で最終結果を確認してください。"
 
-msgid "Requested triangles. Geometry protection may keep the actual output above this value."
-msgstr "三角形数の目標です。形状の保護により、実際の出力数がこの値を超える場合があります。"
-
-msgid "Requested: {0:N0}. Last measured Meshia output: {1:N0}, before later build steps."
-msgstr "目標: {0:N0}。直近の Meshia 実測出力数: {1:N0}（後続のビルド処理前）。"
-
 msgid "Auto Adjust"
 msgstr "自動調整"
-
-msgid "Changing one mesh's target rebalances the other unlocked meshes."
-msgstr "1つのメッシュの目標を変更すると、他のロックされていないメッシュの配分を調整します。"
 
 msgid "Within budget · {0:N0} below limit"
 msgstr "予算内 · 上限まで {0:N0}"
 
 msgid "Auto Adjust accepts results up to {0:N0} triangles below this limit to avoid repeated builds for tiny differences."
 msgstr "わずかな差のためにビルドを繰り返さないよう、自動調整は上限より {0:N0} 三角形少ない範囲までを目標達成とします。"
-
-msgid "Requested triangle count. Analyze Build measures the output with your current protection settings."
-msgstr "目標の三角形数です。「ビルド解析」で現在の保護設定による出力数を確認できます。"
-
-msgid "Target: {0:N0}\nOutput: {1:N0}\nBefore other build tools run."
-msgstr "目標: {0:N0}\n出力: {1:N0}\n他のビルドツールで処理する前の三角形数です。"
-
-msgid "Your target change has not changed its output."
-msgstr "目標を変更しても出力数は変わっていません。"
 
 msgid "Output: {0:N0}"
 msgstr "出力: {0:N0}"
@@ -982,13 +796,10 @@ msgid "Mesh output"
 msgstr "メッシュの出力"
 
 msgid "Analyze Build to refresh this mesh's measurements, then reopen this panel."
-msgstr "「ビルドを解析」でこのメッシュの測定結果を更新してから、このパネルを開き直してください。"
-
-msgid "Target: {0:N0}"
-msgstr "目標: {0:N0}"
+msgstr "「ビルド解析」でこのメッシュの測定結果を更新してから、このパネルを開き直してください。"
 
 msgid "Before other build tools run. Analyze Build verifies the avatar total."
-msgstr "他のビルドツールで処理する前の値です。アバター全体の三角形数は「ビルドを解析」で確認できます。"
+msgstr "他のビルドツールで処理する前の値です。アバター全体の三角形数は「ビルド解析」で確認できます。"
 
 msgid "Reduce output by"
 msgstr "減らす三角形数"
@@ -1005,9 +816,6 @@ msgstr "削減を適用"
 msgid "Keeps this saving instead of redistributing it. Undo restores the previous targets."
 msgstr "減らした分は他のメッシュに再配分しません。「元に戻す」で適用前の目標値に戻せます。"
 
-msgid "{0:N0} fewer triangles · target {1:N0}"
-msgstr "{0:N0} 三角形削減 · 目標 {1:N0}"
-
 msgid "No suitable reduction found with these settings. Your target is unchanged."
 msgstr "現在の設定では指定量に収まる削減が見つかりませんでした。目標値は変更していません。"
 
@@ -1021,16 +829,16 @@ msgid "Output / Original"
 msgstr "出力 / 元の三角形数"
 
 msgid "Measured mesh triangles before later build tools run. Edit an output count to request a change; Analyze Build verifies the avatar total."
-msgstr "後続のビルドツールで処理する前の実測三角形数です。出力数を編集すると変更を試みます。アバター全体の数は「ビルドを解析」で確認してください。"
+msgstr "後続のビルドツールで処理する前の実測三角形数です。出力数を編集すると変更を試みます。アバター全体の数は「ビルド解析」で確認してください。"
 
 msgid "Analyze Build to measure this mesh before editing its output."
-msgstr "出力数を編集する前に、「ビルドを解析」でこのメッシュを測定してください。"
+msgstr "出力数を編集する前に、「ビルド解析」でこのメッシュを測定してください。"
 
 msgid "Output: {0:N0}\nBefore other build tools run."
 msgstr "出力: {0:N0}\n他のビルドツールで処理する前の値です。"
 
 msgid "Analyze Build to refresh measurements before editing output."
-msgstr "出力数を編集する前に、「ビルドを解析」で測定結果を更新してください。"
+msgstr "出力数を編集する前に、「ビルド解析」で測定結果を更新してください。"
 
 msgid "Measuring the requested output. The count will update when ready."
 msgstr "指定された出力数を測定中です。完了すると実測値に更新します。"
@@ -1051,10 +859,10 @@ msgid "Changing one mesh's output rebalances the other unlocked meshes."
 msgstr "1つのメッシュの出力を変更すると、他の固定されていないメッシュに再配分します。"
 
 msgid "Shape protection can limit how far a mesh can be reduced. Analyze Build checks your avatar's final triangle count."
-msgstr "形状の保護によって削減できる量に制限があります。「ビルドを解析」でアバター全体の最終三角形数を確認できます。"
+msgstr "形状の保護によって削減できる量に制限があります。「ビルド解析」でアバター全体の最終三角形数を確認できます。"
 
 msgid "Mesh outputs are measured before later build tools run. Preview counts are labeled separately. Analyze Build checks the final total."
-msgstr "メッシュの出力は後続のビルドツールで処理する前の実測値です。プレビューの数値にはその旨を表示します。最終合計は「ビルドを解析」で確認してください。"
+msgstr "メッシュの出力は後続のビルドツールで処理する前の実測値です。プレビューの数値にはその旨を表示します。最終合計は「ビルド解析」で確認してください。"
 
 msgid "Start with the largest meshes. If an output edit has no effect, review that mesh's protection settings and check its shape in motion."
 msgstr "三角形数が多いメッシュから確認してください。出力を編集しても変化がなければ、そのメッシュの保護設定を確認し、動かしたときの形状も確認してください。"
@@ -1109,25 +917,6 @@ msgstr "クリックすると、形状の保護のみ有効にします。"
 
 msgid "Click to turn off all protections for this mesh."
 msgstr "クリックすると、このメッシュの保護をすべて無効にします。"
-
-msgid "Preserve texture mapping (experimental)"
-msgstr "テクスチャの歪みを抑える（実験的）"
-
-msgid "UV protection strength"
-msgstr "UV保護の強さ"
-
-msgid "Helps retain texture patterns while reducing triangles. May trade some shape accuracy for less UV distortion. Does not change texture images. Turn off to compare with the usual result."
-msgstr "三角形を減らす際に、テクスチャの模様を保ちやすくします。UVの歪みを抑える代わりに、形状の変化が増える場合があります。テクスチャ画像自体は変更しません。オフにすると通常の結果と比較できます。"
-
-msgid "Start at 1000. Try 100 for a gentler effect or 10000 for stronger texture protection. Check the shape and movement after changing it. This experimental scale is specific to FA-QEM. Analyze Build verifies the final result."
-msgstr "まずは1000で試してください。効果を弱めるなら100、テクスチャの保護を強めるなら10000を目安に調整し、形状や動きを確認してください。この実験的な数値はFA-QEM専用です。ビルド解析で最終結果を確認できます。"
-
-
-msgid "Optimize shape and UV together (experimental)"
-msgstr "形状とUVを同時に最適化（実験的）"
-
-msgid "Tries a joint vertex and UV placement. Keeps existing protections and falls back to the current method when the result is invalid. Rebuilds tangents for the changed mapping. Compare textures, normal maps and movement before using the result."
-msgstr "頂点位置とUVを同時に計算します。既存の保護設定を維持し、結果が不適切な場合は従来の方法を使います。変更したUVに合わせて接線を再計算します。使用前にテクスチャ、ノーマルマップ、動きを比較してください。"
 
 msgid "Preserve texture mapping"
 msgstr "テクスチャの歪みを抑える"
@@ -1189,6 +978,9 @@ msgstr "塗った領域を保護"
 msgid "Material slot"
 msgstr "マテリアルスロット"
 
+msgid "Missing material"
+msgstr "マテリアルなし"
+
 msgid "Mask texture"
 msgstr "マスクテクスチャ"
 
@@ -1215,3 +1007,9 @@ msgstr "FA-QEM専用。他のアルゴリズムではこのメッシュを削減
 
 msgid "Assign a mask or remove this entry. This mesh is kept unchanged."
 msgstr "マスクを指定するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "Painted protection masks remain active; disable them in Protected areas."
+msgstr "塗った領域の保護は有効のままです。解除するには保護する領域でオフにしてください。"
+
+msgid "Meshia options UI asset could not be loaded."
+msgstr "MeshiaオプションのUIアセットを読み込めませんでした。"

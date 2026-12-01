@@ -38,9 +38,6 @@ msgstr "Enable Smart Link"
 msgid "Meshia.MeshSimplification.MeshSimplifierOptions.EnableSmartLink.tooltip"
 msgstr "If this option is enabled, vertices that are not originally connected but are close to each other will be included in the first merge candidates. Increases the processing time."
 
-msgid "Meshia.MeshSimplification.MeshSimplifierOptions.SmartLinkOptions"
-msgstr "Smart Link Options"
-
 msgid "Meshia.MeshSimplification.MeshSimplifierOptions.VertexLinkDistance.label"
 msgstr "Vertex Link Distance"
 
@@ -77,9 +74,6 @@ msgstr "English"
 msgid "locale:ja"
 msgstr "日本語"
 
-msgid "Meshia.MeshSimplification.MeshSimplifierOptions.FaQemOptions"
-msgstr "FA-QEM Options"
-
 msgid "Language"
 msgstr "Language"
 
@@ -91,12 +85,6 @@ msgstr "FA-QEM Options"
 
 msgid "Skinning Protection"
 msgstr "Skinning Protection"
-
-msgid "Automatically protect detected body mesh"
-msgstr "Automatically protect detected body mesh"
-
-msgid "Selects protection only when exactly one humanoid body candidate is detected during the build."
-msgstr "Selects protection only when exactly one humanoid body candidate is detected during the build."
 
 msgid "Protect joint deformation"
 msgstr "Protect joint deformation"
@@ -188,12 +176,6 @@ msgstr "Target Triangle Count"
 msgid "Adjust"
 msgstr "Adjust"
 
-msgid "Enable Auto Adjust"
-msgstr "Enable Auto Adjust"
-
-msgid "Analyze NDMF Build"
-msgstr "Analyze NDMF Build"
-
 msgid "Builds a temporary avatar clone through the complete NDMF pipeline. With Auto Adjust enabled, fits and verifies allocations using up to four builds; otherwise analyzes once."
 msgstr "Builds a temporary avatar clone through the complete NDMF pipeline. With Auto Adjust enabled, fits and verifies allocations using up to four builds; otherwise analyzes once."
 
@@ -254,9 +236,6 @@ msgstr "Reconstructs conservative quad loops, protects UV seams and boundaries, 
 msgid "FA-QEM simplifies geometry while retaining the existing UV layout, materials, and textures."
 msgstr "FA-QEM simplifies geometry while retaining the existing UV layout, materials, and textures."
 
-msgid "Not supported by this algorithm."
-msgstr "Not supported by this algorithm."
-
 msgid "No meshes"
 msgstr "No meshes"
 
@@ -273,7 +252,7 @@ msgid "Meshia"
 msgstr "Meshia"
 
 msgid "Uv Loop Dissolve"
-msgstr "Uv Loop Dissolve"
+msgstr "UV Loop Dissolve"
 
 msgid "Fa Qem"
 msgstr "FA-QEM"
@@ -296,44 +275,8 @@ msgstr "Mobile-Good"
 msgid "Mobile-Excellent"
 msgstr "Mobile-Excellent"
 
-msgid "Meshia output (before downstream tools): {0:N0} / {1:N0}"
-msgstr "Meshia output (before downstream tools): {0:N0} / {1:N0}"
-
-msgid "AAO estimate: {0:N0} / {1:N0}"
-msgstr "AAO estimate: {0:N0} / {1:N0}"
-
-msgid "Calibrated estimate: {0:N0} / {1:N0}"
-msgstr "Calibrated estimate: {0:N0} / {1:N0}"
-
-msgid "Analyzed NDMF build: {0:N0} / {1:N0}"
-msgstr "Analyzed NDMF build: {0:N0} / {1:N0}"
-
-msgid "Analyzed NDMF build: {0:N0} / {1:N0} - {2}"
-msgstr "Analyzed NDMF build: {0:N0} / {1:N0} - {2}"
-
 msgid "NDMF analysis failed: {0}"
 msgstr "NDMF analysis failed: {0}"
-
-msgid "Analyzed NDMF build: not run"
-msgstr "Analyzed NDMF build: not run"
-
-msgid " - Potential overflow"
-msgstr " - Potential overflow"
-
-msgid " - Stale calibration"
-msgstr " - Stale calibration"
-
-msgid " - Stale"
-msgstr " - Stale"
-
-msgid " - Overflow!"
-msgstr " - Overflow!"
-
-msgid "Run Analyze NDMF Build to improve the final-count estimate. Estimates do not change the allocation budget."
-msgstr "Run Analyze NDMF Build to improve the final-count estimate. Estimates do not change the allocation budget."
-
-msgid "AAO estimate unavailable; use Analyze NDMF Build for an exact count."
-msgstr "AAO estimate unavailable; use Analyze NDMF Build for an exact count."
 
 msgid "Could not find the avatar root."
 msgstr "Could not find the avatar root."
@@ -343,9 +286,6 @@ msgstr "Build reported errors; count may be incomplete."
 
 msgid "Analyzing..."
 msgstr "Analyzing..."
-
-msgid "Analyzing the complete NDMF avatar build..."
-msgstr "Analyzing the complete NDMF avatar build..."
 
 msgid "Meshia inspector UI asset could not be loaded."
 msgstr "Meshia inspector UI asset could not be loaded."
@@ -608,9 +548,6 @@ msgstr "Preserve Vertices Near Joints"
 msgid "Joint Protection Bones"
 msgstr "Joint Protection Bones"
 
-msgid "Select bones for Preserve Vertices Near Joints. This selection is independent of border preservation. No selected bones means no joint-transition protection."
-msgstr "Select bones for Preserve Vertices Near Joints. This selection is independent of border preservation. No selected bones means no joint-transition protection."
-
 msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction."
 msgstr "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction."
 
@@ -626,20 +563,8 @@ msgstr "This saved mesh uses legacy body-only Auto. Toggle Auto off and on to us
 msgid "Apply Conservative Defaults to All Meshes"
 msgstr "Apply Conservative Defaults to All Meshes"
 
-msgid "Replaces mesh protection options and joint-bone selections with conservative defaults. Keeps algorithms, triangle targets, and enabled/fixed choices. Undo is supported."
-msgstr "Replaces mesh protection options and joint-bone selections with conservative defaults. Keeps algorithms, triangle targets, and enabled/fixed choices. Undo is supported."
-
-msgid "Some meshes may stay above their targets to preserve their shape. Auto Adjust keeps your protection settings. Click Analyze Build to check your avatar's final triangle count."
-msgstr "Some meshes may stay above their targets to preserve their shape. Auto Adjust keeps your protection settings. Click Analyze Build to check your avatar's final triangle count."
-
-msgid "{0}: {1:N0} triangles in last preview; requested {2:N0}."
-msgstr "{0}: {1:N0} triangles in last preview; requested {2:N0}."
-
-msgid "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze NDMF Build to check the current total."
-msgstr "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze NDMF Build to check the current total."
-
-msgid "Show preview allocation details"
-msgstr "Show preview allocation details"
+msgid "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze Build to check the current total."
+msgstr "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze Build to check the current total."
 
 msgid "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically."
 msgstr "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically."
@@ -653,17 +578,8 @@ msgstr "An allocation goal, not a hard cap. Protection can stop reduction above 
 msgid "Redistribute the budget across unlocked meshes. This can raise targets you lowered manually. It does not guarantee the final count."
 msgstr "Redistribute the budget across unlocked meshes. This can raise targets you lowered manually. It does not guarantee the final count."
 
-msgid "Changing a mesh target redistributes the remaining allocation across other unlocked meshes. The edited target stays fixed. Analyze Build fits and verifies the final budget using up to four builds. Protection is never relaxed."
-msgstr "Changing a mesh target redistributes the remaining allocation across other unlocked meshes. The edited target stays fixed. Analyze Build fits and verifies the final budget using up to four builds. Protection is never relaxed."
-
 msgid "Find ways to reduce"
 msgstr "Find ways to reduce"
-
-msgid "Estimates and build details"
-msgstr "Estimates and build details"
-
-msgid "Budget notes"
-msgstr "Budget notes"
 
 msgid "Mesh budget breakdown and next steps"
 msgstr "Mesh budget breakdown and next steps"
@@ -677,47 +593,14 @@ msgstr "AAO removal guide"
 msgid "Shape Changer guide"
 msgstr "Shape Changer guide"
 
-msgid "These counts are from the original meshes or the last preview. Use Analyze Build to check the final total."
-msgstr "These counts are from the original meshes or the last preview. Use Analyze Build to check the final total."
-
-msgid "Start with meshes furthest above their targets. If lowering a target has no effect, review that mesh's protection settings and check its shape in motion."
-msgstr "Start with meshes furthest above their targets. If lowering a target has no effect, review that mesh's protection settings and check its shape in motion."
-
 msgid "Meshes listed as Not being simplified have reduction turned off. Enable it in mesh settings to include them. Unlock targets you want Auto Adjust to change."
 msgstr "Meshes listed as Not being simplified have reduction turned off. Enable it in mesh settings to include them. Unlock targets you want Auto Adjust to change."
-
-msgid "Requested budget: {0:N0} triangles. Final count not analyzed yet. Analyze NDMF Build to measure it, or find ways to reduce below."
-msgstr "Requested budget: {0:N0} triangles. Final count not analyzed yet. Analyze NDMF Build to measure it, or find ways to reduce below."
-
-msgid "Build analysis failed or was incomplete: {0}. Analyze again before judging the budget."
-msgstr "Build analysis failed or was incomplete: {0}. Analyze again before judging the budget."
-
-msgid "Requested budget: {0:N0}. Previous analyzed result: {1:N0} triangles (out of date). Analyze again to check the current result."
-msgstr "Requested budget: {0:N0}. Previous analyzed result: {1:N0} triangles (out of date). Analyze again to check the current result."
-
-msgid "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - {2:N0} over budget. Review mesh allocations, excluded meshes, and hidden geometry below. Protection and downstream processing can affect the final count."
-msgstr "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - {2:N0} over budget. Review mesh allocations, excluded meshes, and hidden geometry below. Protection and downstream processing can affect the final count."
-
-msgid "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - within budget ({2:N0} remaining)."
-msgstr "Requested budget: {0:N0}. Analyzed result: {1:N0} triangles - within budget ({2:N0} remaining)."
 
 msgid "{0}: not being simplified; {1:N0} source triangles."
 msgstr "{0}: not being simplified; {1:N0} source triangles."
 
-msgid "{0}: last preview {1:N0}; allocation {2:N0}; {3:N0} above allocation."
-msgstr "{0}: last preview {1:N0}; allocation {2:N0}; {3:N0} above allocation."
-
-msgid "{0}: {1:N0} source triangles; allocation {2:N0}; no preview measurement yet."
-msgstr "{0}: {1:N0} source triangles; allocation {2:N0}; no preview measurement yet."
-
-msgid " Fixed allocation."
-msgstr " Fixed allocation."
-
 msgid "No eligible meshes in this component."
 msgstr "No eligible meshes in this component."
-
-msgid "Above allocation (last preview)"
-msgstr "Above allocation (last preview)"
 
 msgid "Not being simplified"
 msgstr "Not being simplified"
@@ -727,27 +610,6 @@ msgstr "Other meshes"
 
 msgid "Open mesh settings"
 msgstr "Open mesh settings"
-
-msgid "Deformation protection: not applicable"
-msgstr "Deformation protection: not applicable"
-
-msgid "Deformation protection: mesh excluded"
-msgstr "Deformation protection: mesh excluded"
-
-msgid "Deformation protection: partial"
-msgstr "Deformation protection: partial"
-
-msgid "Deformation protection: on"
-msgstr "Deformation protection: on"
-
-msgid "Deformation protection: off"
-msgstr "Deformation protection: off"
-
-msgid "Click to enable deformation protection."
-msgstr "Click to enable deformation protection."
-
-msgid "Click to disable deformation protection."
-msgstr "Click to disable deformation protection."
 
 msgid "Automatic bone-weight selection is enabled."
 msgstr "Automatic bone-weight selection is enabled."
@@ -773,9 +635,6 @@ msgstr "Apply conservative protection to all meshes. Keeps algorithms, targets, 
 msgid "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 msgstr "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 
-msgid "Allocated triangles (including excluded meshes): {0:N0} / {1:N0}"
-msgstr "Allocated triangles (including excluded meshes): {0:N0} / {1:N0}"
-
 msgid "Triangle budget"
 msgstr "Triangle budget"
 
@@ -784,9 +643,6 @@ msgstr "Calculation details"
 
 msgid "Analyze Build"
 msgstr "Analyze Build"
-
-msgid "The triangle counts requested by your sliders, including meshes excluded from reduction. Geometry protection can make the actual result higher."
-msgstr "The triangle counts requested by your sliders, including meshes excluded from reduction. Geometry protection can make the actual result higher."
 
 msgid "Allocated: {0:N0} / {1:N0}"
 msgstr "Allocated: {0:N0} / {1:N0}"
@@ -808,9 +664,6 @@ msgstr "Build result: {0:N0}"
 
 msgid "{0:N0} triangles over budget"
 msgstr "{0:N0} triangles over budget"
-
-msgid "Within budget - {0:N0} triangles remaining"
-msgstr "Within budget - {0:N0} triangles remaining"
 
 msgid "Last preview estimate: {0:N0}"
 msgstr "Last preview estimate: {0:N0}"
@@ -899,27 +752,6 @@ msgstr "Builds analyzed: {0}."
 msgid "Analysis interrupted. Restored the starting allocations; analyze again if their result is out of date."
 msgstr "Analysis interrupted. Restored the starting allocations; analyze again if their result is out of date."
 
-msgid "Allocation change since build: {0:+#,##0;-#,##0;0} triangles"
-msgstr "Allocation change since build: {0:+#,##0;-#,##0;0} triangles"
-
-msgid "{0:N0} removed from some meshes; {1:N0} added to others."
-msgstr "{0:N0} removed from some meshes; {1:N0} added to others."
-
-msgid "Allocation-only estimate: {0:N0} triangles; {1:N0} still over budget."
-msgstr "Allocation-only estimate: {0:N0} triangles; {1:N0} still over budget."
-
-msgid "Allocation-only estimate: {0:N0} triangles; {1:N0} below budget."
-msgstr "Allocation-only estimate: {0:N0} triangles; {1:N0} below budget."
-
-msgid "Assumes each allocated triangle changes the build by one. Geometry protection and other build changes can differ. Analyze Build verifies the actual result."
-msgstr "Assumes each allocated triangle changes the build by one. Geometry protection and other build changes can differ. Analyze Build verifies the actual result."
-
-msgid "Allocated: {0:N0} / {1:N0} (est. {2:N0} over)"
-msgstr "Allocated: {0:N0} / {1:N0} (est. {2:N0} over)"
-
-msgid "Allocated: {0:N0} / {1:N0} (est. {2:N0} spare)"
-msgstr "Allocated: {0:N0} / {1:N0} (est. {2:N0} spare)"
-
 msgid "Measuring mesh responses..."
 msgstr "Measuring mesh responses..."
 
@@ -941,32 +773,14 @@ msgstr "Estimated output: ~{0:N0} / {1:N0} ({2:N0} spare)"
 msgid "Uses measured changes from individual meshes and the last complete build. Later build steps may respond differently. Analyze Build verifies the final result."
 msgstr "Uses measured changes from individual meshes and the last complete build. Later build steps may respond differently. Analyze Build verifies the final result."
 
-msgid "Requested triangles. Geometry protection may keep the actual output above this value."
-msgstr "Requested triangles. Geometry protection may keep the actual output above this value."
-
-msgid "Requested: {0:N0}. Last measured Meshia output: {1:N0}, before later build steps."
-msgstr "Requested: {0:N0}. Last measured Meshia output: {1:N0}, before later build steps."
-
 msgid "Auto Adjust"
 msgstr "Auto Adjust"
-
-msgid "Changing one mesh's target rebalances the other unlocked meshes."
-msgstr "Changing one mesh's target rebalances the other unlocked meshes."
 
 msgid "Within budget · {0:N0} below limit"
 msgstr "Within budget · {0:N0} below limit"
 
 msgid "Auto Adjust accepts results up to {0:N0} triangles below this limit to avoid repeated builds for tiny differences."
 msgstr "Auto Adjust accepts results up to {0:N0} triangles below this limit to avoid repeated builds for tiny differences."
-
-msgid "Requested triangle count. Analyze Build measures the output with your current protection settings."
-msgstr "Requested triangle count. Analyze Build measures the output with your current protection settings."
-
-msgid "Target: {0:N0}\nOutput: {1:N0}\nBefore other build tools run."
-msgstr "Target: {0:N0}\nOutput: {1:N0}\nBefore other build tools run."
-
-msgid "Your target change has not changed its output."
-msgstr "Your target change has not changed its output."
 
 msgid "Output: {0:N0}"
 msgstr "Output: {0:N0}"
@@ -989,9 +803,6 @@ msgstr "Mesh output"
 msgid "Analyze Build to refresh this mesh's measurements, then reopen this panel."
 msgstr "Analyze Build to refresh this mesh's measurements, then reopen this panel."
 
-msgid "Target: {0:N0}"
-msgstr "Target: {0:N0}"
-
 msgid "Before other build tools run. Analyze Build verifies the avatar total."
 msgstr "Before other build tools run. Analyze Build verifies the avatar total."
 
@@ -1009,9 +820,6 @@ msgstr "Apply reduction"
 
 msgid "Keeps this saving instead of redistributing it. Undo restores the previous targets."
 msgstr "Keeps this saving instead of redistributing it. Undo restores the previous targets."
-
-msgid "{0:N0} fewer triangles · target {1:N0}"
-msgstr "{0:N0} fewer triangles · target {1:N0}"
 
 msgid "No suitable reduction found with these settings. Your target is unchanged."
 msgstr "No suitable reduction found with these settings. Your target is unchanged."
@@ -1115,25 +923,6 @@ msgstr "Click to keep geometry protection only."
 msgid "Click to turn off all protections for this mesh."
 msgstr "Click to turn off all protections for this mesh."
 
-msgid "Preserve texture mapping (experimental)"
-msgstr "Preserve texture mapping (experimental)"
-
-msgid "UV protection strength"
-msgstr "UV protection strength"
-
-msgid "Helps retain texture patterns while reducing triangles. May trade some shape accuracy for less UV distortion. Does not change texture images. Turn off to compare with the usual result."
-msgstr "Helps retain texture patterns while reducing triangles. May trade some shape accuracy for less UV distortion. Does not change texture images. Turn off to compare with the usual result."
-
-msgid "Start at 1000. Try 100 for a gentler effect or 10000 for stronger texture protection. Check the shape and movement after changing it. This experimental scale is specific to FA-QEM. Analyze Build verifies the final result."
-msgstr "Start at 1000. Try 100 for a gentler effect or 10000 for stronger texture protection. Check the shape and movement after changing it. This experimental scale is specific to FA-QEM. Analyze Build verifies the final result."
-
-
-msgid "Optimize shape and UV together (experimental)"
-msgstr "Optimize shape and UV together (experimental)"
-
-msgid "Tries a joint vertex and UV placement. Keeps existing protections and falls back to the current method when the result is invalid. Rebuilds tangents for the changed mapping. Compare textures, normal maps and movement before using the result."
-msgstr "Tries a joint vertex and UV placement. Keeps existing protections and falls back to the current method when the result is invalid. Rebuilds tangents for the changed mapping. Compare textures, normal maps and movement before using the result."
-
 msgid "Preserve texture mapping"
 msgstr "Preserve texture mapping"
 
@@ -1194,6 +983,9 @@ msgstr "Protect painted area"
 msgid "Material slot"
 msgstr "Material slot"
 
+msgid "Missing material"
+msgstr "Missing material"
+
 msgid "Mask texture"
 msgstr "Mask texture"
 
@@ -1220,3 +1012,9 @@ msgstr "FA-QEM only. Other algorithms keep this mesh unchanged."
 
 msgid "Assign a mask or remove this entry. This mesh is kept unchanged."
 msgstr "Assign a mask or remove this entry. This mesh is kept unchanged."
+
+msgid "Painted protection masks remain active; disable them in Protected areas."
+msgstr "Painted protection masks remain active; disable them in Protected areas."
+
+msgid "Meshia options UI asset could not be loaded."
+msgstr "Meshia options UI asset could not be loaded."

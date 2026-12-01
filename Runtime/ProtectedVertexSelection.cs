@@ -20,6 +20,7 @@ namespace Meshia.MeshSimplification
         /// <summary>Copies the input selection so later caller edits cannot affect pending work.</summary>
         public ProtectedVertexSelection(IEnumerable<bool> vertices)
         {
+            if (vertices == null) throw new ArgumentNullException(nameof(vertices));
             this.vertices = vertices.ToArray();
             unchecked
             {

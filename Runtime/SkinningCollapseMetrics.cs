@@ -64,6 +64,7 @@ namespace Meshia.MeshSimplification
             if (indicesA.Length != weightsA.Length || indicesB.Length != weightsB.Length || mergedIndices.Length != mergedWeights.Length)
                 throw new ArgumentException("Bone index and weight dimensions must match.");
             if (float.IsNaN(lerpFactor) || float.IsInfinity(lerpFactor)) { discardedWeight = 0f; return false; }
+            var t = Clamp01(lerpFactor);
             var count = indicesA.Length + indicesB.Length;
             // Unity skinning uses a small fixed influence width. Refuse an
             // oversized contract rather than allocating in a Burst/job path.
@@ -72,8 +73,8 @@ namespace Meshia.MeshSimplification
             Span<uint> unionIndices = stackalloc uint[count];
             Span<float> unionWeights = stackalloc float[count];
             var unionCount = 0;
-            for (var i = 0; i < indicesA.Length; i++) Add(unionIndices, unionWeights, ref unionCount, indicesA[i], weightsA[i] * (1f - lerpFactor));
-            for (var i = 0; i < indicesB.Length; i++) Add(unionIndices, unionWeights, ref unionCount, indicesB[i], weightsB[i] * lerpFactor);
+            for (var i = 0; i < indicesA.Length; i++) Add(unionIndices, unionWeights, ref unionCount, indicesA[i], weightsA[i] * (1f - t));
+            for (var i = 0; i < indicesB.Length; i++) Add(unionIndices, unionWeights, ref unionCount, indicesB[i], weightsB[i] * t);
 
             var totalPositive = 0f;
             for (var i = 0; i < unionCount; i++) totalPositive += MathF.Max(0f, unionWeights[i]);

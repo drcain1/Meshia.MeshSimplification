@@ -25,7 +25,15 @@ namespace Meshia.MeshSimplification
 
             var xy = y - x;
             var xz = z - x;
-            var plane = new Plane(math.cross(xy, xz), x);
+            var cross = math.cross(xy, xz);
+            var crossLengthSq = math.lengthsq(cross);
+            if (!math.isfinite(crossLengthSq) || crossLengthSq <= 1e-20f)
+            {
+                TriangleNormals[triangleIndex] = float3.zero;
+                TriangleErrorQuadrics[triangleIndex] = default;
+                return;
+            }
+            var plane = new Plane(cross, x);
 
             TriangleNormals[triangleIndex] = plane.Normal;
 

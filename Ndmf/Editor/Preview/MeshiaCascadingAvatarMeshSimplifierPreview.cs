@@ -39,17 +39,34 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             return true;
         }
 
+        private static bool SameEntry(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry a,
+            string aMasks,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry b,
+            string bMasks)
+            => aMasks == bMasks && (a with { ProtectedAreas = null! }).Equals(b with { ProtectedAreas = null! });
+
         protected override SliderMeasurementPublisher? CaptureMeasurementPublisher(
             ComputeContext context, RenderGroup group, Renderer original)
         {
             var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
             if (index < 0) (component, index) = FindGroupedTarget(context, original);
-            if (component == null || index < 0 || component.Entries[index].Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem) return null;
-            var snapshot = component.Entries[index] with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false };
-            bool Current() => component != null && original != null && !context.IsInvalidated &&
-                component.gameObject.activeInHierarchy && index < component.Entries.Count &&
-                component.Entries[index].GetTargetRenderer(component) == original &&
-                snapshot.Equals(component.Entries[index] with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false });
+            if (component == null || index < 0 || index >= component.Entries.Count ||
+                component.Entries[index].Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem) return null;
+            var entry = component.Entries[index];
+            var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! };
+            var snapshotMasks = DecimationMasks.ContentSignature(entry.ProtectedAreas);
+            bool Current()
+            {
+                if (component == null || original == null || context.IsInvalidated ||
+                    !component.gameObject.activeInHierarchy || index >= component.Entries.Count)
+                    return false;
+                var current = component.Entries[index];
+                return current.GetTargetRenderer(component) == original &&
+                    SameEntry(snapshot, snapshotMasks,
+                        current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false },
+                        DecimationMasks.ContentSignature(current.ProtectedAreas));
+            }
             return (profile, measureAsync, source, requested, produced) =>
             {
                 if (!Current()) return null;
@@ -83,20 +100,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             {
                 if (root == null || context.ActiveInHierarchy(root) is false) continue;
                 var components = context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true)
-                    .Where(c => context.Observe(c.gameObject, g => g.activeInHierarchy)).ToArray();
+                    .Where(c => context.Observe(c.gameObject, g => g != null && g.activeInHierarchy)).ToArray();
+                if (components.Length == 0) continue;
+
                 var renderers = context.GetComponentsInChildren<Renderer>(root, true)
-                    .Where(r => r is MeshRenderer or SkinnedMeshRenderer && RendererUtility.GetMesh(r) != null).ToArray();
+                    .Where(r => r is MeshRenderer or SkinnedMeshRenderer &&
+                        !context.Observe(r.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g)) &&
+                        RendererUtility.GetMesh(r) is { } m && m.GetTriangleCount() > 0).ToArray();
                 var hasCuts = false;
                 foreach (var renderer in renderers)
                 {
                     var mesh = RendererUtility.GetRequiredMesh(renderer);
                     context.Observe(renderer); context.Observe(mesh);
-                    using var prepared = CutMeshPreparation.Prepare(renderer, mesh,
+                    if (CutMeshPreparation.HasCuts(renderer, mesh,
                         new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = mesh.GetTriangleCount() },
-                        MeshSimplifierOptions.Default, context);
-                    hasCuts |= prepared.Changed;
+                        MeshSimplifierOptions.Default, context))
+                    {
+                        hasCuts = true;
+                        break;
+                    }
                 }
-                if (hasCuts && components.Length > 0)
+                if (hasCuts)
                 {
 #if ENABLE_NDMF_EXPLICIT_RENDER_GROUP_EQUALITY
                     groups.Add(RenderGroup.For(renderers).WithData((components[0], -1),
@@ -106,16 +130,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
 #endif
                     continue;
                 }
-                foreach (var component in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
+                foreach (var component in components)
                 {
-                    var componentEnabled = context.Observe(component.gameObject, g => g.activeInHierarchy);
-                    if (!componentEnabled) continue;
-
-                    var targetCount = context.Observe(component, c => c.Entries.Count());
+                    var targetCount = context.Observe(component, c => c != null ? c.Entries.Count : 0);
                     for (int i = 0; i < targetCount; i++)
                     {
                         var index = i;
-                        var targetEnabled = context.Observe(component, c => c.Entries[index].IsValid(c) && c.Entries[index].Enabled);
+                        var targetEnabled = context.Observe(component, c => c != null && index < c.Entries.Count && c.Entries[index].IsValid(c) && c.Entries[index].Enabled);
                         if (!targetEnabled) continue;
 
                         var renderer = component.Entries[index].GetTargetRenderer(component)!;
@@ -128,10 +149,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
 
         private static (MeshiaCascadingAvatarMeshSimplifier?, int) FindGroupedTarget(ComputeContext context, Renderer renderer)
         {
+            if (renderer == null) return (null, -1);
             var root = context.GetAvatarRoot(renderer.gameObject);
+            if (root == null) return (null, -1);
             foreach (var component in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
             {
-                if (!context.Observe(component.gameObject, g => g.activeInHierarchy)) continue;
+                if (!context.Observe(component.gameObject, g => g != null && g.activeInHierarchy)) continue;
                 context.Observe(component);
                 var index = component.Entries.FindIndex(e => e.Enabled && e.IsValid(component) && e.GetTargetRenderer(component) == renderer);
                 if (index >= 0) return (component, index);
@@ -141,7 +164,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
 
         protected override bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original)
             => group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>().Item2 >= 0 || FindGroupedTarget(context, original).Item2 >= 0;
-        
+
+        protected override IReadOnlyList<DecimationMask>? QueryMasks(ComputeContext context, RenderGroup group, Renderer original)
+        {
+            var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+            if (index < 0) (component, index) = FindGroupedTarget(context, original);
+            if (component == null || index < 0) return null;
+            context.Observe(component, c => c != null && index < c.Entries.Count ? DecimationMasks.Configuration(c.Entries[index].ProtectedAreas) : "");
+            return index < component.Entries.Count ? component.Entries[index].ProtectedAreas : null;
+        }
+
         protected override (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?) QueryTarget(ComputeContext context, RenderGroup group, Renderer original, Renderer proxy)
         {
             var data = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
@@ -153,24 +185,42 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 component = resolved.Item1!; index = resolved.Item2;
             }
 
-            var cascadingTarget = context.Observe(component, c => c.Entries[index] with { }, (a, b) => a.Equals(b));
+            var observed = context.Observe(component,
+                c => c != null && index < c.Entries.Count
+                    ? ((MeshiaCascadingAvatarMeshSimplifierRendererEntry?)(c.Entries[index] with { ProtectedAreas = null! }), DecimationMasks.Configuration(c.Entries[index].ProtectedAreas))
+                    : ((MeshiaCascadingAvatarMeshSimplifierRendererEntry?)null, ""),
+                (a, b) => a.Item2 == b.Item2 && (ReferenceEquals(a.Item1, b.Item1) || (a.Item1 != null && a.Item1.Equals(b.Item1))));
+            var cascadingTarget = observed.Item1;
             var proxyMesh = RendererUtility.GetRequiredMesh(proxy);
+            if (cascadingTarget == null)
+            {
+                return (new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = proxyMesh.GetTriangleCount()
+                }, MeshSimplifierOptions.Default, null);
+            }
             var target = cascadingTarget.CreateTarget(proxyMesh.GetTriangleCount());
 
             var avatarRoot = context.GetAvatarRoot(original.gameObject);
-            var preserveBorderEdgeBoneIndices = MeshiaCascadingAvatarMeshSimplifier.GetPreserveBorderEdgesBoneIndices(avatarRoot, component, cascadingTarget);
+            Transform[]? mappedBones = null;
             if (original is SkinnedMeshRenderer skinned)
-                context.Observe(skinned, r => r.bones, (a, b) => a.SequenceEqual(b));
-            var animator = context.GetComponent<Animator>(avatarRoot);
-            if (animator != null)
             {
-                context.Observe(animator);
-                if (animator.avatar != null) context.Observe(animator.avatar);
+                context.Observe(skinned, r => r.bones, (a, b) => a.SequenceEqual(b));
+                mappedBones = AutomaticJointProtection.MapClothingBones(avatarRoot, skinned.bones, context);
             }
-            return (target, MeshiaCascadingAvatarMeshSimplifier.GetJointProtectionOptions(avatarRoot, component, cascadingTarget), preserveBorderEdgeBoneIndices);
+            if (avatarRoot != null)
+            {
+                var animator = context.GetComponent<Animator>(avatarRoot);
+                if (animator != null)
+                {
+                    context.Observe(animator);
+                    if (animator.avatar != null) context.Observe(animator.avatar);
+                }
+            }
+            var preserveBorderEdgeBoneIndices = MeshiaCascadingAvatarMeshSimplifier.GetPreserveBorderEdgesBoneIndices(avatarRoot, component, cascadingTarget, mappedBones);
+            return (target, MeshiaCascadingAvatarMeshSimplifier.GetJointProtectionOptions(avatarRoot, component, cascadingTarget, mappedBones), preserveBorderEdgeBoneIndices);
         }
-
-        
     }
 }
 

@@ -7,5 +7,5 @@
     </ui:Foldout>
     <uie:PropertyField name="Options" binding-path="options" label="Options" />
     <ui:Button text="Preview UVs" name="PreviewUvsButton" />
-    <ui:IMGUIContainer name="BakeMeshButtonContainer" />
+    <ui:Button text="Bake mesh" name="BakeMeshButton" />
 </ui:UXML>

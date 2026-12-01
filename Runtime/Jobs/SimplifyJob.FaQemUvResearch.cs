@@ -52,61 +52,172 @@ namespace Meshia.MeshSimplification
         unsafe void RebuildFaQemUvTangents()
         {
             if (VertexTangentBuffer.Length == 0 || VertexNormalBuffer.Length == 0) return;
-            using var tangents = new NativeArray<double3>(VertexPositionBuffer.Length, Allocator.Temp);
-            using var bitangents = new NativeArray<double3>(VertexPositionBuffer.Length, Allocator.Temp);
-            using var originalTangents = new NativeArray<float4>(VertexTangentBuffer, Allocator.Temp);
-            RebuildFaQemUvTangentFrame(tangents, bitangents, originalTangents, default, false);
-            for (var s = 0; s < BlendShapes.Length; s++)
-            {
-                var frames = BlendShapes[s].Frames;
-                for (var f = 0; f < frames.Length; f++)
-                    RebuildFaQemUvTangentFrame(tangents, bitangents, originalTangents, frames[f], true);
-            }
-        }
+            var vertexCount = VertexPositionBuffer.Length;
+            var baseTangents = new NativeArray<double3>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            var baseBitangents = new NativeArray<double3>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            var originalTangents = new NativeArray<float4>(VertexTangentBuffer, Allocator.Temp);
+            var baseValid = new NativeArray<byte>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var _bt = baseTangents;
+            using var _bb = baseBitangents;
+            using var _ot = originalTangents;
+            using var _bv = baseValid;
 
-        unsafe void RebuildFaQemUvTangentFrame(NativeArray<double3> tangents, NativeArray<double3> bitangents,
-            NativeArray<float4> originalTangents, BlendShapeFrameData frame, bool deformed)
-        {
-            for (var i = 0; i < tangents.Length; i++) { tangents[i] = 0; bitangents[i] = 0; }
             for (var ti = 0; ti < Triangles.Length; ti++)
             {
                 if (IsDiscardedTriangle(ti)) continue;
                 var t = Triangles[ti];
-                var p0 = (double3)VertexPositionBuffer[t.x];
-                var p1 = (double3)VertexPositionBuffer[t.y];
-                var p2 = (double3)VertexPositionBuffer[t.z];
-                if (deformed) { p0 += (double3)frame.DeltaVertices[t.x]; p1 += (double3)frame.DeltaVertices[t.y]; p2 += (double3)frame.DeltaVertices[t.z]; }
-                var uv0 = (double2)VertexTexCoord0Buffer[t.x].xy;
-                var d1 = (double2)VertexTexCoord0Buffer[t.y].xy - uv0;
-                var d2 = (double2)VertexTexCoord0Buffer[t.z].xy - uv0;
-                var determinant = d1.x * d2.y - d1.y * d2.x;
-                if (math.abs(determinant) < 1e-14d) continue;
-                var tangent = ((p1 - p0) * d2.y - (p2 - p0) * d1.y) / determinant;
-                var bitangent = ((p2 - p0) * d1.x - (p1 - p0) * d2.x) / determinant;
-                if (!math.all(math.isfinite(tangent)) || !math.all(math.isfinite(bitangent))) continue;
-                for (var j = 0; j < 3; j++) { tangents[t[j]] += tangent; bitangents[t[j]] += bitangent; }
+                if (TryComputeTriangleTangent(
+                        (double3)VertexPositionBuffer[t.x],
+                        (double3)VertexPositionBuffer[t.y],
+                        (double3)VertexPositionBuffer[t.z],
+                        t, out var tangent, out var bitangent))
+                {
+                    baseTangents[t.x] += tangent; baseBitangents[t.x] += bitangent;
+                    baseTangents[t.y] += tangent; baseBitangents[t.y] += bitangent;
+                    baseTangents[t.z] += tangent; baseBitangents[t.z] += bitangent;
+                }
             }
-            for (var i = 0; i < VertexPositionBuffer.Length; i++)
+
+            for (var i = 0; i < vertexCount; i++)
             {
                 if (IsDiscardedVertex(i) || IsExplicitlyProtected(i)) continue;
-                var normal = (double3)VertexNormalBuffer[i].xyz;
-                if (deformed) normal += (double3)frame.DeltaNormals[i];
-                normal = math.normalizesafe(normal);
-                var projected = tangents[i] - normal * math.dot(normal, tangents[i]);
-                if (!math.all(math.isfinite(projected)) || math.lengthsq(projected) < 1e-24d)
-                {
-                    // If this pose has no usable UV tangent, retain its previous
-                    // absolute direction even if the base tangent was rebuilt.
-                    if (deformed) frame.DeltaTangents[i] += originalTangents[i].xyz - VertexTangentBuffer[i].xyz;
-                    continue;
-                }
+                var normal = math.normalizesafe((double3)VertexNormalBuffer[i].xyz);
+                var projected = baseTangents[i] - normal * math.dot(normal, baseTangents[i]);
+                if (!math.all(math.isfinite(projected)) || math.lengthsq(projected) < 1e-24d) continue;
                 var tangent = (float3)math.normalize(projected);
-                if (deformed) frame.DeltaTangents[i] = tangent - VertexTangentBuffer[i].xyz;
-                else
+                var sign = math.dot(math.cross(normal, (double3)tangent), baseBitangents[i]) < 0d ? -1f : 1f;
+                VertexTangentBuffer[i] = new float4(tangent, sign);
+                baseValid[i] = 1;
+            }
+
+            if (BlendShapes.Length == 0) return;
+
+            using var deltaTangents = new NativeArray<double3>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var dirtyVertices = new NativeList<int>(256, Allocator.Temp);
+            using var dirtyVertexFlags = new NativeArray<byte>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var affectedTriangles = new NativeHashSet<int>(256, Allocator.Temp);
+
+            for (var s = 0; s < BlendShapes.Length; s++)
+            {
+                var frames = BlendShapes[s].Frames;
+                for (var f = 0; f < frames.Length; f++)
+                    RebuildFaQemUvBlendShapeFrame(baseTangents, baseValid, originalTangents, frames[f],
+                        deltaTangents, dirtyVertices, dirtyVertexFlags, affectedTriangles);
+            }
+        }
+
+        readonly bool TryComputeTriangleTangent(double3 p0, double3 p1, double3 p2, int3 t,
+            out double3 tangent, out double3 bitangent)
+        {
+            var uv0 = (double2)VertexTexCoord0Buffer[t.x].xy;
+            var d1 = (double2)VertexTexCoord0Buffer[t.y].xy - uv0;
+            var d2 = (double2)VertexTexCoord0Buffer[t.z].xy - uv0;
+            var determinant = d1.x * d2.y - d1.y * d2.x;
+            if (math.abs(determinant) < 1e-14d)
+            {
+                tangent = default;
+                bitangent = default;
+                return false;
+            }
+            tangent = ((p1 - p0) * d2.y - (p2 - p0) * d1.y) / determinant;
+            bitangent = ((p2 - p0) * d1.x - (p1 - p0) * d2.x) / determinant;
+            return math.all(math.isfinite(tangent)) && math.all(math.isfinite(bitangent));
+        }
+
+        unsafe void RebuildFaQemUvBlendShapeFrame(
+            NativeArray<double3> baseTangents,
+            NativeArray<byte> baseValid,
+            NativeArray<float4> originalTangents,
+            BlendShapeFrameData frame,
+            NativeArray<double3> deltaTangents,
+            NativeList<int> dirtyVertices,
+            NativeArray<byte> dirtyVertexFlags,
+            NativeHashSet<int> affectedTriangles)
+        {
+            var vertexCount = VertexPositionBuffer.Length;
+            dirtyVertices.Clear();
+            affectedTriangles.Clear();
+
+            for (var i = 0; i < vertexCount; i++)
+            {
+                if (IsDiscardedVertex(i)) continue;
+                var dv = frame.DeltaVertices[i];
+                var dn = frame.DeltaNormals[i];
+                var hasDv = dv.x != 0f || dv.y != 0f || dv.z != 0f;
+                var hasDn = dn.x != 0f || dn.y != 0f || dn.z != 0f;
+                if (hasDv)
                 {
-                    var sign = math.dot(math.cross(normal, (double3)tangent), bitangents[i]) < 0d ? -1f : 1f;
-                    VertexTangentBuffer[i] = new float4(tangent, sign);
+                    foreach (var ti in VertexContainingTriangles.GetValuesForKey(i))
+                    {
+                        if (!IsDiscardedTriangle(ti)) affectedTriangles.Add(ti);
+                    }
                 }
+                if (hasDv || hasDn)
+                {
+                    if (dirtyVertexFlags[i] == 0)
+                    {
+                        dirtyVertexFlags[i] = 1;
+                        dirtyVertices.Add(i);
+                    }
+                }
+            }
+
+            foreach (var ti in affectedTriangles)
+            {
+                var t = Triangles[ti];
+                var bp0 = (double3)VertexPositionBuffer[t.x];
+                var bp1 = (double3)VertexPositionBuffer[t.y];
+                var bp2 = (double3)VertexPositionBuffer[t.z];
+                var hadBase = TryComputeTriangleTangent(bp0, bp1, bp2, t, out var oldT, out _);
+                var hasNew = TryComputeTriangleTangent(
+                    bp0 + (double3)frame.DeltaVertices[t.x],
+                    bp1 + (double3)frame.DeltaVertices[t.y],
+                    bp2 + (double3)frame.DeltaVertices[t.z],
+                    t, out var newT, out _);
+                var diff = (hasNew ? newT : double3.zero) - (hadBase ? oldT : double3.zero);
+                for (var j = 0; j < 3; j++)
+                {
+                    var v = t[j];
+                    deltaTangents[v] += diff;
+                    if (dirtyVertexFlags[v] == 0)
+                    {
+                        dirtyVertexFlags[v] = 1;
+                        dirtyVertices.Add(v);
+                    }
+                }
+            }
+
+            // Vertices unaffected by this frame's position/normal deltas keep the rebuilt base tangent (delta = 0).
+            for (var i = 0; i < vertexCount; i++)
+            {
+                if (dirtyVertexFlags[i] == 0 && baseValid[i] != 0 && !IsDiscardedVertex(i) && !IsExplicitlyProtected(i))
+                {
+                    frame.DeltaTangents[i] = float3.zero;
+                }
+            }
+
+            for (var idx = 0; idx < dirtyVertices.Length; idx++)
+            {
+                var i = dirtyVertices[idx];
+                if (!IsExplicitlyProtected(i))
+                {
+                    var totalTangent = baseTangents[i] + deltaTangents[i];
+                    var normal = math.normalizesafe((double3)VertexNormalBuffer[i].xyz + (double3)frame.DeltaNormals[i]);
+                    var projected = totalTangent - normal * math.dot(normal, totalTangent);
+                    if (!math.all(math.isfinite(projected)) || math.lengthsq(projected) < 1e-24d)
+                    {
+                        // If this pose has no usable UV tangent, retain its previous
+                        // absolute direction even if the base tangent was rebuilt.
+                        frame.DeltaTangents[i] += originalTangents[i].xyz - VertexTangentBuffer[i].xyz;
+                    }
+                    else
+                    {
+                        var tangent = (float3)math.normalize(projected);
+                        frame.DeltaTangents[i] = tangent - VertexTangentBuffer[i].xyz;
+                    }
+                }
+                deltaTangents[i] = double3.zero;
+                dirtyVertexFlags[i] = 0;
             }
         }
 
@@ -138,6 +249,7 @@ namespace Meshia.MeshSimplification
                 // Keep the same triangle traversal and interpolation as MergeVertexAttributeData.
                 foreach (var ti in VertexContainingTriangles.GetValuesForKey(a))
                 {
+                    if (IsDiscardedTriangle(ti)) continue;
                     var t = Triangles[ti];
                     if (!math.any(t == b)) continue;
                     var weights = ComputeBarycentricCoordinate(new float3x3(

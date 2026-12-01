@@ -22,6 +22,8 @@ namespace Meshia.MeshSimplification
         [ReadOnly]
         public NativeArray<int2> Edges;
         [ReadOnly]
+        public NativeArray<float> VertexBlendWeightBuffer;
+        [ReadOnly]
         public NativeArray<uint> VertexBlendIndicesBuffer;
 
         [ReadOnly]
@@ -36,6 +38,7 @@ namespace Meshia.MeshSimplification
             {
                 VertexPositionBuffer = VertexPositionBuffer,
                 VertexNormalBuffer = VertexNormalBuffer,
+                VertexBlendWeightBuffer = VertexBlendWeightBuffer,
                 VertexErrorQuadrics = VertexErrorQuadrics,
                 VertexContainingTriangles = VertexContainingTriangles,
                 VertexIsBorderEdgeBits = VertexIsBorderEdgeBits,

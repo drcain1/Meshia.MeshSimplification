@@ -20,8 +20,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
         private static readonly ConditionalWeakTable<GameObject, Mapping> Mappings = new();
 
-        private static Transform[] MapClothingBones(GameObject root, Transform[] bones, ComputeContext? context)
+        internal static Transform[] MapClothingBones(GameObject? root, Transform[] bones, ComputeContext? context = null)
         {
+            if (root == null || bones.Length == 0) return bones;
             // A build uses its current transient hierarchy directly. Only preview/UI
             // calls cache mappings, with dependencies on MA settings and both rigs.
             Mapping mapping;
@@ -29,7 +30,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 mapping = cached;
             else
             {
-                if (context != null) Mappings.Remove(root);
+                if (context != null && Mappings.TryGetValue(root, out var stale))
+                {
+                    stale.Context.Invalidate();
+                    Mappings.Remove(root);
+                }
                 mapping = new Mapping();
                 var observed = new HashSet<Transform>();
                 var merges = mapping.Context.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(root, true);
@@ -50,6 +55,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (context != null) Mappings.Add(root, mapping);
             }
             if (context != null) mapping.Context.Invalidates(context);
+            if (mapping.Bones.Count == 0)
+            {
+                if (context == null) mapping.Context.Invalidate();
+                return bones;
+            }
             var mapped = (Transform[])bones.Clone();
             for (var i = 0; i < mapped.Length; i++)
             {
@@ -72,8 +82,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm),
         };
 
-        internal static MeshSimplifierOptions Resolve(GameObject root, Renderer renderer,
-            MeshSimplifierOptions options, ComputeContext? context = null)
+        internal static MeshSimplifierOptions Resolve(GameObject? root, Renderer renderer,
+            MeshSimplifierOptions options, ComputeContext? context = null, Transform[]? mappedBones = null)
         {
             options.SkinningProtection.AutomaticJointBonePairs.Clear();
             if (options.AllowUnsafeGeometry || options.SkinningProtection.Policy != SkinningProtectionPolicy.AutoDeforming ||
@@ -83,21 +93,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             context?.Observe(animator);
             if (animator.avatar != null) context?.Observe(animator.avatar);
             if (!animator.isHuman) return options;
-            var bones = skin.bones;
+            var bones = mappedBones ?? skin.bones;
 #if ENABLE_MODULAR_AVATAR
-            bones = MapClothingBones(root, bones, context);
+            if (mappedBones == null) bones = MapClothingBones(root, bones, context);
 #endif
             foreach (var joint in Joints)
             {
                 var upper = animator.GetBoneTransform(joint.upper);
                 var lower = animator.GetBoneTransform(joint.lower);
                 if (upper == null || lower == null || upper == lower) continue;
-                AddPair(ref options.SkinningProtection, bones, upper, lower);
+                AddPair(ref options.SkinningProtection, bones, upper, lower, renderer);
             }
             return options;
         }
 
-        internal static void AddPair(ref SkinningProtectionOptions protection, Transform[] bones, Transform upper, Transform lower)
+        internal static void AddPair(ref SkinningProtectionOptions protection, Transform[] bones, Transform upper, Transform lower, Renderer? renderer = null)
         {
             // Keep duplicate palette slots: the mesh may use any of them.
             for (var a = 0; a < bones.Length; a++)
@@ -106,7 +116,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         if (bones[b] == lower)
                         {
                             if (protection.AutomaticJointBonePairs.Length == protection.AutomaticJointBonePairs.Capacity)
-                                throw new InvalidOperationException("Too many duplicate bone slots for automatic joint protection.");
+                            {
+                                Debug.LogWarning($"Meshia: '{(renderer != null ? renderer.name : "renderer")}' exceeded the {protection.AutomaticJointBonePairs.Capacity}-pair automatic joint protection limit; keeping the first {protection.AutomaticJointBonePairs.Capacity} pairs.", renderer);
+                                return;
+                            }
                             protection.AutomaticJointBonePairs.Add(new int2(a, b));
                         }
         }

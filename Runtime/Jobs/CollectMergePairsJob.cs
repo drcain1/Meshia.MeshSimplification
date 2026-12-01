@@ -11,12 +11,13 @@ namespace Meshia.MeshSimplification
         public NativeHashSet<int2> Edges;
         [ReadOnly]
         public NativeHashSet<int2> SmartLinks;
+        public bool UseSmartLinks;
         public NativeList<int2> MergePairs;
 
         public void Execute()
         {
 
-            var maxPairCount = Edges.Count + SmartLinks.Count;
+            var maxPairCount = Edges.Count + (UseSmartLinks ? SmartLinks.Count : 0);
 
 
             MergePairs.Clear();
@@ -25,19 +26,24 @@ namespace Meshia.MeshSimplification
                 MergePairs.Capacity = maxPairCount;
             }
 
-            foreach (var link in SmartLinks)
+            if (UseSmartLinks)
             {
-                if (!(Edges.Contains(link) || Edges.Contains(link.yx)))
+                foreach (var link in SmartLinks)
                 {
-                    MergePairs.AddNoResize(link);
+                    if (!(Edges.Contains(link) || Edges.Contains(link.yx)))
+                    {
+                        MergePairs.AddNoResize(link);
+                    }
                 }
             }
 
             foreach (var pair in Edges)
             {
-                var x = pair.x;
-                var y = pair.y;
-                if (pair.x <= pair.y)
+                if (pair.x == pair.y)
+                {
+                    continue;
+                }
+                if (pair.x < pair.y)
                 {
                     MergePairs.AddNoResize(pair);
                 }
@@ -47,8 +53,6 @@ namespace Meshia.MeshSimplification
                     {
                         MergePairs.AddNoResize(pair.yx);
                     }
-
-
                 }
             }
         }

@@ -42,12 +42,17 @@ namespace Meshia.MeshSimplification
         /// <param name="blendShapes">The blend shapes to set.</param>
         public static void SetBlendShapes(Mesh mesh, ReadOnlySpan<BlendShapeData> blendShapes)
         {
+            mesh.ClearBlendShapes();
+            if (blendShapes.IsEmpty)
+            {
+                return;
+            }
+
             var vertexCount = mesh.vertexCount;
             var deltaVerticesBuffer = new Vector3[vertexCount];
             var deltaNormalsBuffer = new Vector3[vertexCount];
             var deltaTangentsBuffer = new Vector3[vertexCount];
 
-            mesh.ClearBlendShapes();
             for (int shapeIndex = 0; shapeIndex < blendShapes.Length; shapeIndex++)
             {
                 var blendShape = blendShapes[shapeIndex];

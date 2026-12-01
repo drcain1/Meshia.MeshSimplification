@@ -28,8 +28,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             EditorApplication.hierarchyChanged += Clear;
         }
 
-        internal static void Clear() => Cache.Clear();
-        private static string Configuration(IEnumerable<DecimationMask>? masks) => masks == null ? "" : string.Join(";", masks.Where(m => m != null).Select(m => $"{m.Enabled}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.SourceMesh?.GetInstanceID()}"));
+        internal static void Clear()
+        {
+            for (var i = 0; i < Cache.Count; i++)
+                Cache[i].Geometry.Invalidate();
+            Cache.Clear();
+        }
+
+        internal static string Configuration(IEnumerable<DecimationMask>? masks) => masks == null
+            ? ""
+            : string.Join(";", masks.Where(m => m != null).Select(m =>
+                $"{m.Enabled}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.SourceMesh?.GetInstanceID()}"));
+
+        internal static string ContentSignature(IEnumerable<DecimationMask>? masks) => masks == null
+            ? ""
+            : string.Join(";", masks.Where(m => m != null && m.Enabled).Select(m =>
+                $"{m.MaterialSlot}:{m.SourceMesh?.GetInstanceID()}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}"));
+
         internal static List<DecimationMask>? Find(Renderer renderer, ComputeContext? context = null)
         {
             var single = renderer.GetComponent<MeshiaMeshSimplifier>();
@@ -57,23 +72,41 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         internal static ProtectedVertexSelection? Resolve(Renderer renderer, Mesh input, ComputeContext? context = null)
+            => Resolve(renderer, input, Find(renderer, context), context);
+
+        internal static ProtectedVertexSelection? Resolve(
+            Renderer renderer,
+            Mesh input,
+            IReadOnlyList<DecimationMask>? explicitMasks,
+            ComputeContext? context = null)
         {
-            var masks = Find(renderer, context)?.Where(m => m != null && m.Enabled).ToArray();
+            var masks = explicitMasks?.Where(m => m != null && m.Enabled).ToArray();
             if (masks == null || masks.Length == 0)
                 return null;
+            context?.Observe(renderer);
             context?.Observe(input);
+            var authoring = RendererUtility.GetMesh(renderer);
+            if (authoring != null)
+                context?.Observe(authoring);
             foreach (var mask in masks)
+            {
+                if (mask.SourceMesh != null)
+                    context?.Observe(mask.SourceMesh);
                 if (mask.Texture != null)
-                    context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount));
-            var key = string.Join(";", masks.Select(m => $"{m.SourceMesh?.GetInstanceID()}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}"));
+                    context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount, t.width, t.height, t.wrapModeU, t.wrapModeV));
+            }
+            var key = $"{authoring?.GetInstanceID()}|" + string.Join(";", masks.Select(m =>
+                $"{m.SourceMesh?.GetInstanceID()}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}"));
             var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
             if (cached != null)
                 return cached.Selection;
             ProtectedVertexSelection selection;
             try
             {
-                var authoring = RendererUtility.GetRequiredMesh(renderer);
-                if (masks.Any(m => m.SourceMesh != null && !SameLayout(m.SourceMesh, input)) || authoring != input && !SameLayout(authoring, input))
+                if (authoring == null)
+                    throw new InvalidOperationException("The renderer has no source mesh.");
+                if (masks.Any(m => m.SourceMesh != null && !SameLayout(m.SourceMesh, input)) ||
+                    (!ReferenceEquals(authoring, input) && !SameLayout(authoring, input)))
                     throw new InvalidOperationException("An earlier build step changed this mesh's UV layout or material slots.");
                 selection = Select(input, masks);
             }
@@ -84,11 +117,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             if (Cache.Count >= 64)
+            {
+                Cache[0].Geometry.Invalidate();
                 Cache.RemoveAt(0);
-            var entry = new CacheEntry{Mesh = input, Key = key, Selection = selection};
+            }
+            var entry = new CacheEntry { Mesh = input, Key = key, Selection = selection };
             entry.Geometry.Observe(input);
+            if (authoring != null && !ReferenceEquals(authoring, input))
+                entry.Geometry.Observe(authoring);
             foreach (var mask in masks)
-                if (mask.SourceMesh != null)
+                if (mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
                     entry.Geometry.Observe(mask.SourceMesh);
             Cache.Add(entry);
             return selection;
@@ -97,18 +135,34 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal static MeshSimplificationTarget SupportedTarget(MeshSimplificationTarget target, Mesh mesh, ProtectedVertexSelection? selection)
         {
             if (selection != null && selection.Count > 0 && target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount)
-                return new MeshSimplificationTarget{Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = mesh.GetTriangleCount()};
+                return new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = mesh.GetTriangleCount() };
             return target;
         }
 
         private static bool SameLayout(Mesh source, Mesh input)
         {
-            if (source.vertexCount != input.vertexCount || source.subMeshCount != input.subMeshCount || !source.uv.SequenceEqual(input.uv))
+            if (ReferenceEquals(source, input))
+                return true;
+            if (source.vertexCount != input.vertexCount || source.subMeshCount != input.subMeshCount)
                 return false;
+            var sourceUv = source.uv;
+            var inputUv = input.uv;
+            if (sourceUv.Length != inputUv.Length)
+                return false;
+            for (var i = 0; i < sourceUv.Length; i++)
+            {
+                if (!sourceUv[i].x.Equals(inputUv[i].x) || !sourceUv[i].y.Equals(inputUv[i].y))
+                    return false;
+            }
             for (var slot = 0; slot < source.subMeshCount; slot++)
             {
+                var topology = source.GetTopology(slot);
+                if (topology != input.GetTopology(slot))
+                    return false;
+                if (topology != MeshTopology.Triangles)
+                    continue;
                 var original = source.GetTriangles(slot);
-                var faces = new HashSet<(int, int, int)>();
+                var faces = new HashSet<(int, int, int)>(original.Length / 3);
                 for (var i = 0; i < original.Length; i += 3)
                     faces.Add((original[i], original[i + 1], original[i + 2]));
                 var prepared = input.GetTriangles(slot);
@@ -126,12 +180,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (uv.Length != mesh.vertexCount)
                 throw new InvalidOperationException("UV0 is missing.");
             var selected = new bool[mesh.vertexCount];
-            foreach (var mask in masks.Where(m => m.Enabled))
+            foreach (var mask in masks.Where(m => m != null && m.Enabled))
             {
                 if (mask.Texture == null)
                     throw new InvalidOperationException("Assign a mask texture or remove the empty mask entry.");
                 if (mask.MaterialSlot < 0 || mask.MaterialSlot >= mesh.subMeshCount)
                     throw new InvalidOperationException("The mask material slot is missing.");
+                if (mesh.GetTopology(mask.MaterialSlot) != MeshTopology.Triangles)
+                    throw new InvalidOperationException("The mask material slot does not contain triangle geometry.");
                 var image = ReadMask(mask.Texture);
                 var sampler = new Coverage(image, mask.Texture.width, mask.Texture.height, mask.Texture.wrapModeU, mask.Texture.wrapModeV);
                 var triangles = mesh.GetTriangles(mask.MaterialSlot);
@@ -163,22 +219,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return texture.GetPixels32(0);
             var previous = RenderTexture.active;
             var filter = texture.filterMode;
-            var rt = RenderTexture.GetTemporary(texture.width, texture.height, 0, RenderTextureFormat.ARGB32, texture.isDataSRGB ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
-            var copy = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false, false);
+            var changedFilter = filter != FilterMode.Point;
+            var rt = RenderTexture.GetTemporary(texture.width, texture.height, 0, RenderTextureFormat.ARGB32,
+                texture.isDataSRGB ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+            var copy = new Texture2D(texture.width, texture.height, TextureFormat.RGBA32, false, !texture.isDataSRGB);
             var srgb = GL.sRGBWrite;
             try
             {
-                texture.filterMode = FilterMode.Point;
+                if (changedFilter) texture.filterMode = FilterMode.Point;
                 GL.sRGBWrite = texture.isDataSRGB && QualitySettings.activeColorSpace == ColorSpace.Linear;
                 Graphics.Blit(texture, rt);
                 RenderTexture.active = rt;
                 copy.ReadPixels(new Rect(0, 0, texture.width, texture.height), 0, 0);
-                copy.Apply();
                 return copy.GetPixels32();
             }
             finally
             {
-                texture.filterMode = filter;
+                if (changedFilter) texture.filterMode = filter;
                 GL.sRGBWrite = srgb;
                 RenderTexture.active = previous;
                 RenderTexture.ReleaseTemporary(rt);
@@ -202,25 +259,39 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 sums = new int[(width + 1) * (height + 1)];
                 for (var y = 0; y < height; y++)
                     for (var x = 0; x < width; x++)
-                        sums[(y + 1) * (width + 1) + x + 1] = (pixels[y * width + x].r >= 128 ? 1 : 0) + sums[y * (width + 1) + x + 1] + sums[(y + 1) * (width + 1) + x] - sums[y * (width + 1) + x];
+                        sums[(y + 1) * (width + 1) + x + 1] = (pixels[y * width + x].r >= 128 ? 1 : 0)
+                            + sums[y * (width + 1) + x + 1]
+                            + sums[(y + 1) * (width + 1) + x]
+                            - sums[y * (width + 1) + x];
             }
 
-            private int Sum(int x0, int y0, int x1, int y1) => sums[y1 * (width + 1) + x1] - sums[y0 * (width + 1) + x1] - sums[y1 * (width + 1) + x0] + sums[y0 * (width + 1) + x0];
+            private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+            private int Sum(int x0, int y0, int x1, int y1) =>
+                sums[y1 * (width + 1) + x1] - sums[y0 * (width + 1) + x1] - sums[y1 * (width + 1) + x0] + sums[y0 * (width + 1) + x0];
+
             internal bool Intersects(Vector2 a, Vector2 b, Vector2 c)
             {
                 if (Sum(0, 0, width, height) == 0)
                     return false;
+                // Check every coordinate explicitly before Vector2.Min/Max, which silently drop NaN.
+                if (!IsFinite(a.x) || !IsFinite(a.y) || !IsFinite(b.x) || !IsFinite(b.y) || !IsFinite(c.x) || !IsFinite(c.y))
+                    return true;
                 var min = Vector2.Min(a, Vector2.Min(b, c));
                 var max = Vector2.Max(a, Vector2.Max(b, c));
-                if (float.IsNaN(min.x) || float.IsNaN(min.y) || float.IsInfinity(min.x) || float.IsInfinity(min.y) || float.IsInfinity(max.x) || float.IsInfinity(max.y))
-                    return true;
+                var repeatU = wrapU == TextureWrapMode.Repeat || wrapU == TextureWrapMode.Mirror;
+                var repeatV = wrapV == TextureWrapMode.Repeat || wrapV == TextureWrapMode.Mirror;
                 // Clamp outside the tile conservatively covers the projected bounding region.
-                if ((wrapU != TextureWrapMode.Repeat && wrapU != TextureWrapMode.Mirror && (min.x < 0 || max.x > 1)) || (wrapV != TextureWrapMode.Repeat && wrapV != TextureWrapMode.Mirror && (min.y < 0 || max.y > 1)))
+                if ((!repeatU && (min.x < 0 || max.x > 1)) || (!repeatV && (min.y < 0 || max.y > 1)))
                     return true;
                 if (max.x - min.x > 8 || max.y - min.y > 8 || Mathf.Abs(min.x) > 100000 || Mathf.Abs(min.y) > 100000)
                     return true;
-                for (var ty = Mathf.FloorToInt(min.y); ty <= Mathf.FloorToInt(max.y); ty++)
-                    for (var tx = Mathf.FloorToInt(min.x); tx <= Mathf.FloorToInt(max.x); tx++)
+                var txMin = repeatU ? Mathf.FloorToInt(min.x) : 0;
+                var txMax = repeatU ? (max.x > min.x ? Mathf.CeilToInt(max.x) - 1 : txMin) : 0;
+                var tyMin = repeatV ? Mathf.FloorToInt(min.y) : 0;
+                var tyMax = repeatV ? (max.y > min.y ? Mathf.CeilToInt(max.y) - 1 : tyMin) : 0;
+                for (var ty = tyMin; ty <= tyMax; ty++)
+                    for (var tx = txMin; tx <= txMax; tx++)
                     {
                         Vector2 Local(Vector2 p)
                         {

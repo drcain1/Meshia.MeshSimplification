@@ -63,6 +63,8 @@ namespace Meshia.MeshSimplification
         bool RecordFaQemCounts;
         NativeList<FaQemReplayStep> FaQemReplaySteps;
         bool RecordFaQemReplay, ReplayFaQem;
+        bool HasSourceBlendShapes;
+        bool SkipOutputOnlyWork;
         NativeArray<ulong> BlenderTraceLineage;
         NativeList<BlenderCollapseTraceRecord> BlenderTraceRecords;
         NativeArray<int> BlenderTraceState;
@@ -76,7 +78,11 @@ namespace Meshia.MeshSimplification
 
         void SetProtection(ProtectedVertexSelection? protection)
         {
-            if (protection == null || protection.Count == 0) return;
+            if (protection == null || protection.Count == 0)
+            {
+                ProtectedVertices.Clear();
+                return;
+            }
             ProtectedVertices.ResizeUninitialized(protection.Length);
             for (var i = 0; i < protection.Length; i++) ProtectedVertices[i] = protection[i] ? (byte)1 : (byte)0;
         }
@@ -112,6 +118,14 @@ namespace Meshia.MeshSimplification
         public static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination)
             => _ = SimplifyWithReport(mesh, target, options, preserveBorderEdgesBoneIndices, destination);
 
+        /// <summary>Simplifies a mesh while leaving explicitly selected source vertices unchanged.</summary>
+        public static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, Mesh destination, ProtectedVertexSelection? protection)
+            => _ = SimplifyWithReport(mesh, target, options, null, destination, protection);
+
+        /// <summary>Simplifies a mesh while leaving explicitly selected source vertices unchanged.</summary>
+        public static void Simplify(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection)
+            => _ = SimplifyWithReport(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection);
+
         /// <summary>
         /// Simplifies a mesh and reports which UV loop-dissolve and fallback stages contributed.
         /// </summary>
@@ -136,6 +150,29 @@ namespace Meshia.MeshSimplification
         /// <param name="preserveBorderEdgesBoneIndices">Bones whose border vertices should be preserved.</param>
         /// <param name="destination">The destination mesh.</param>
         /// <returns>A report describing UV loop and Blender fallback usage.</returns>
+        static NativeBitArray CopyPreserveBones(BitArray? preserveBorderEdgesBoneIndices, AllocatorManager.AllocatorHandle allocator)
+        {
+            var result = new NativeBitArray(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.ClearMemory);
+            if (preserveBorderEdgesBoneIndices is not null)
+            {
+                for (int i = 0; i < preserveBorderEdgesBoneIndices.Length; i++)
+                {
+                    result.Set(i, preserveBorderEdgesBoneIndices[i]);
+                }
+            }
+            return result;
+        }
+
+        static void DisposeBlendShapes(NativeList<BlendShapeData> blendShapes)
+        {
+            if (!blendShapes.IsCreated) return;
+            foreach (var blendShape in blendShapes)
+            {
+                blendShape.Dispose();
+            }
+            blendShapes.Dispose();
+        }
+
         public static MeshSimplificationReport SimplifyWithReport(Mesh mesh, MeshSimplificationTarget target,
             MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination)
             => SimplifyWithReport(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null);
@@ -152,68 +189,55 @@ namespace Meshia.MeshSimplification
             protection?.Validate(target, mesh.vertexCount);
             Allocator allocator = Unity.Collections.Allocator.TempJob;
             var inputTriangleCount = mesh.GetTriangleCount();
-            var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
             var originalMeshData = originalMeshDataArray[0];
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
-
             var meshSimplifier = new MeshSimplifier(allocator);
             meshSimplifier.SetProtection(protection);
-
-            NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
-            if (preserveBorderEdgesBoneIndices is not null)
-            {
-                for (int i = 0; i < preserveBorderEdgesBoneIndices.Length; i++)
-                {
-                    nativePreserveBorderEdgesBoneIndices.Set(i, preserveBorderEdgesBoneIndices[i]);
-                }
-            }
-
-            var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options);
-
+            var nativePreserveBorderEdgesBoneIndices = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
-            NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
-            NativeArray<int> uvLoopDiagnostics = new(
-                UvLoopDissolveDiagnostics.Length,
-                allocator,
-                NativeArrayOptions.ClearMemory);
-            var simplify = meshSimplifier.ScheduleSimplifyWithDiagnostics(
-                originalMeshData,
-                blendShapes,
-                target,
-                nativePreserveBorderEdgesBoneIndices,
-                uvLoopDiagnostics,
-                load);
-            nativePreserveBorderEdgesBoneIndices.Dispose(simplify);
-            var write = meshSimplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[0], simplifiedBlendShapes, simplify);
-            meshSimplifier.Dispose(write);
-            JobHandle.ScheduleBatchedJobs();
-            write.Complete();
-
-            var report = new MeshSimplificationReport(
-                uvLoopDiagnostics[UvLoopDissolveDiagnostics.PassCount],
-                uvLoopDiagnostics[UvLoopDissolveDiagnostics.DissolvedTriangleCount],
-                uvLoopDiagnostics[UvLoopDissolveDiagnostics.UsedBlenderFallback] != 0);
-            uvLoopDiagnostics.Dispose();
-
-            originalMeshDataArray.Dispose();
-
-            foreach (var blendShape in blendShapes)
+            var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
+            var uvLoopDiagnostics = new NativeArray<int>(UvLoopDissolveDiagnostics.Length, allocator, NativeArrayOptions.ClearMemory);
+            var applied = false;
+            JobHandle pending = default;
+            try
             {
-                blendShape.Dispose();
+                pending = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
+                    target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
+                pending = meshSimplifier.ScheduleSimplifyWithDiagnostics(
+                    originalMeshData,
+                    blendShapes,
+                    target,
+                    nativePreserveBorderEdgesBoneIndices,
+                    uvLoopDiagnostics,
+                    pending);
+                pending = meshSimplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[0], simplifiedBlendShapes, pending);
+                JobHandle.ScheduleBatchedJobs();
+                pending.Complete();
+
+                var report = new MeshSimplificationReport(
+                    uvLoopDiagnostics[UvLoopDissolveDiagnostics.PassCount],
+                    uvLoopDiagnostics[UvLoopDissolveDiagnostics.DissolvedTriangleCount],
+                    uvLoopDiagnostics[UvLoopDissolveDiagnostics.UsedBlenderFallback] != 0);
+
+                ApplySimplifiedMesh(mesh, simplifiedMeshDataArray, simplifiedBlendShapes.AsArray(), destination);
+                applied = true;
+
+                return new MeshSimplificationReport(report.UvLoopDissolvePassCount, report.UvLoopDissolvedTriangleCount,
+                    report.UsedBlenderFallback, target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
+                    inputTriangleCount, destination.GetTriangleCount(),
+                    target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount ? (int)target.Value : 0);
             }
-            blendShapes.Dispose();
-
-            ApplySimplifiedMesh(mesh, simplifiedMeshDataArray, simplifiedBlendShapes.AsArray(), destination);
-
-            foreach (var simplifiedBlendShape in simplifiedBlendShapes)
+            finally
             {
-                simplifiedBlendShape.Dispose();
+                pending.Complete();
+                if (!applied) simplifiedMeshDataArray.Dispose();
+                uvLoopDiagnostics.Dispose();
+                DisposeBlendShapes(simplifiedBlendShapes);
+                DisposeBlendShapes(blendShapes);
+                nativePreserveBorderEdgesBoneIndices.Dispose();
+                meshSimplifier.Dispose();
             }
-            simplifiedBlendShapes.Dispose();
-            return new MeshSimplificationReport(report.UvLoopDissolvePassCount, report.UvLoopDissolvedTriangleCount,
-                report.UsedBlenderFallback, target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
-                inputTriangleCount, destination.GetTriangleCount(),
-                target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount ? (int)target.Value : 0);
         }
         public static void SimplifyBatch(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, Mesh Destination)> parameters)
             => SimplifyBatch(parameters.Select<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, Mesh Destination), (Mesh, MeshSimplificationTarget, MeshSimplifierOptions, BitArray?, Mesh)>(p => (p.Mesh, p.Target, p.Options, null, p.Destination)).ToList());
@@ -237,16 +261,14 @@ namespace Meshia.MeshSimplification
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var simplifier = new MeshSimplifier(allocator) { RecordFaQemHistory = true };
             simplifier.SetProtection(protection);
-            var preserve = new NativeBitArray(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.ClearMemory);
+            var preserve = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var output = Mesh.AllocateWritableMeshData(1);
             var outputBlendShapes = new NativeList<BlendShapeData>(allocator);
             var applied = false;
             JobHandle pending = default;
             try
             {
-                if (preserveBorderEdgesBoneIndices != null)
-                    for (var i = 0; i < preserveBorderEdgesBoneIndices.Length; i++) preserve.Set(i, preserveBorderEdgesBoneIndices[i]);
-                pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve);
+                pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve, false);
                 pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, pending);
                 pending = simplifier.ScheduleWriteMeshData(original[0], blendShapes, output[0], outputBlendShapes, pending);
                 pending.Complete();
@@ -258,22 +280,16 @@ namespace Meshia.MeshSimplification
                     if (!simplifier.TriangleIsDiscardedBits.IsSet(i)) triangles.Add(i);
                 var history = new FaQemHistory(simplifier.FaQemCollapseHistory.AsArray().ToArray(),
                     simplifier.FaQemAffectedFaces.AsArray().ToArray(), vertices.ToArray(), triangles.ToArray());
-                // ApplyAndDispose consumes output before copying additional deformation metadata.
-                Mesh.ApplyAndDisposeWritableMeshData(output, destination, MeshUpdateFlags.DontValidateIndices);
+                ApplySimplifiedMesh(mesh, output, outputBlendShapes.AsArray(), destination);
                 applied = true;
-                CopyBoundsAndBindposes(mesh, destination);
-                if (destination.vertexCount > 0) BlendShapeData.SetBlendShapes(destination, outputBlendShapes.AsArray());
-                else destination.ClearBlendShapes();
                 return history;
             }
             finally
             {
                 pending.Complete();
                 if (!applied) output.Dispose();
-                foreach (var frame in outputBlendShapes) frame.Dispose();
-                outputBlendShapes.Dispose();
-                foreach (var frame in blendShapes) frame.Dispose();
-                blendShapes.Dispose();
+                DisposeBlendShapes(outputBlendShapes);
+                DisposeBlendShapes(blendShapes);
                 preserve.Dispose();
                 simplifier.Dispose();
             }
@@ -313,7 +329,7 @@ namespace Meshia.MeshSimplification
             using var original = Mesh.AcquireReadOnlyMeshData(mesh);
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var simplifier = new MeshSimplifier(allocator);
-            var preserve = new NativeBitArray(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.ClearMemory);
+            var preserve = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var output = Mesh.AllocateWritableMeshData(1);
             var outputBlendShapes = new NativeList<BlendShapeData>(allocator);
             var applied = false;
@@ -328,8 +344,6 @@ namespace Meshia.MeshSimplification
                 simplifier.BlenderTraceState = new NativeArray<int>(2, allocator, NativeArrayOptions.ClearMemory);
                 simplifier.BlenderTraceEnabled = true;
                 for (var i = 0; i < sourceVertexIds.Count; i++) simplifier.BlenderTraceLineage[sourceVertexIds[i]] = 1UL << i;
-                if (preserveBorderEdgesBoneIndices != null)
-                    for (var i = 0; i < preserveBorderEdgesBoneIndices.Length; i++) preserve.Set(i, preserveBorderEdgesBoneIndices[i]);
                 pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve);
                 pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, pending);
                 pending = simplifier.ScheduleWriteMeshData(original[0], blendShapes, output[0], outputBlendShapes, pending);
@@ -340,21 +354,16 @@ namespace Meshia.MeshSimplification
                     records = simplifier.BlenderTraceRecords.AsArray().ToArray(),
                     truncated = simplifier.BlenderTraceState[1] != 0,
                 };
-                Mesh.ApplyAndDisposeWritableMeshData(output, destination, MeshUpdateFlags.DontValidateIndices);
+                ApplySimplifiedMesh(mesh, output, outputBlendShapes.AsArray(), destination);
                 applied = true;
-                CopyBoundsAndBindposes(mesh, destination);
-                if (destination.vertexCount > 0) BlendShapeData.SetBlendShapes(destination, outputBlendShapes.AsArray());
-                else destination.ClearBlendShapes();
                 return result;
             }
             finally
             {
                 pending.Complete();
                 if (!applied) output.Dispose();
-                foreach (var frame in outputBlendShapes) frame.Dispose();
-                outputBlendShapes.Dispose();
-                foreach (var frame in blendShapes) frame.Dispose();
-                blendShapes.Dispose();
+                DisposeBlendShapes(outputBlendShapes);
+                DisposeBlendShapes(blendShapes);
                 preserve.Dispose();
                 simplifier.Dispose();
             }
@@ -378,87 +387,80 @@ namespace Meshia.MeshSimplification
                 for (var i = 0; i < parameters.Count; i++) protections[i]?.Validate(parameters[i].Target, parameters[i].Mesh.vertexCount);
             }
             countProfiles?.Clear();
+            if (parameters.Count == 0) return;
             foreach (var parameter in parameters) ValidateFaQemTarget(parameter.Target, parameter.Options);
             Allocator allocator = Unity.Collections.Allocator.TempJob;
 
             using (ListPool<Mesh>.Get(out var meshes))
             using (ListPool<Mesh>.Get(out var destinations))
             {
-                Span<NativeList<BlendShapeData>> blendShapesList = stackalloc NativeList<BlendShapeData>[parameters.Count];
-                Span<NativeList<BlendShapeData>> simplifiedBlendShapesList = stackalloc NativeList<BlendShapeData>[parameters.Count];
-                Span<MeshSimplifier> meshSimplifiers = stackalloc MeshSimplifier[parameters.Count];
-                Span<JobHandle> jobHandles = stackalloc JobHandle[parameters.Count];
+                var count = parameters.Count;
+                var blendShapesList = new NativeList<BlendShapeData>[count];
+                var simplifiedBlendShapesList = new NativeList<BlendShapeData>[count];
+                var preserveBonesList = new NativeBitArray[count];
+                var meshSimplifiers = new MeshSimplifier[count];
+                var hasSimplifier = new bool[count];
+                var jobHandles = new JobHandle[count];
                 foreach (var parameter in parameters)
                 {
                     meshes.Add(parameter.Mesh);
                     destinations.Add(parameter.Destination);
                 }
 
-                var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(meshes);
+                using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(meshes);
                 var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(originalMeshDataArray.Length);
-
-                for (int i = 0; i < parameters.Count; i++)
+                var applied = false;
+                var scheduledCount = 0;
+                try
                 {
-                    var (mesh, target, options, preserveBorderEdgesBoneIndices, destination) = parameters[i];
-                    var originalMeshData = originalMeshDataArray[i];
-                    var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
-                    blendShapesList[i] = blendShapes;
-                    var meshSimplifier = new MeshSimplifier(allocator);
-                    meshSimplifier.SetProtection(protections?[i]);
-                    meshSimplifier.RecordFaQemCounts = countProfiles != null && target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
-                    meshSimplifiers[i] = meshSimplifier;
-                    NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
-                    if (preserveBorderEdgesBoneIndices is not null)
+                    for (int i = 0; i < count; i++)
                     {
-                        for (int boneIndex = 0; boneIndex < preserveBorderEdgesBoneIndices.Length; boneIndex++)
+                        var (mesh, target, options, preserveBorderEdgesBoneIndices, destination) = parameters[i];
+                        var originalMeshData = originalMeshDataArray[i];
+                        var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
+                        blendShapesList[i] = blendShapes;
+                        meshSimplifiers[i] = new MeshSimplifier(allocator)
                         {
-                            nativePreserveBorderEdgesBoneIndices.Set(boneIndex, preserveBorderEdgesBoneIndices[boneIndex]);
-                        }
+                            RecordFaQemCounts = countProfiles != null && target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
+                        };
+                        hasSimplifier[i] = true;
+                        meshSimplifiers[i].SetProtection(protections?[i]);
+                        preserveBonesList[i] = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
+                        var load = meshSimplifiers[i].ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[i],
+                            target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
+                        var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
+                        simplifiedBlendShapesList[i] = simplifiedBlendShapes;
+
+                        var simplify = meshSimplifiers[i].ScheduleSimplify(originalMeshData, blendShapes, target, preserveBonesList[i], load);
+                        var write = meshSimplifiers[i].ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[i], simplifiedBlendShapes, simplify);
+                        jobHandles[i] = write;
+                        scheduledCount = i + 1;
                     }
-                    var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options);
-                    NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
-                    simplifiedBlendShapesList[i] = simplifiedBlendShapes;
-
-                    var simplify = meshSimplifier.ScheduleSimplify(originalMeshData, blendShapes, target, nativePreserveBorderEdgesBoneIndices, load);
-                    nativePreserveBorderEdgesBoneIndices.Dispose(simplify);
-                    var write = meshSimplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[i], simplifiedBlendShapes, simplify);
-                    if (countProfiles == null) meshSimplifier.Dispose(write);
-                    jobHandles[i] = write;
-
-                }
-                JobHandle.ScheduleBatchedJobs();
-                jobHandles.CombineDependencies().Complete();
-                if (countProfiles != null)
-                {
-                    try
+                    JobHandle.ScheduleBatchedJobs();
+                    jobHandles.AsSpan().CombineDependencies().Complete();
+                    if (countProfiles != null)
                     {
-                        for (var i = 0; i < parameters.Count; i++)
+                        for (var i = 0; i < count; i++)
                             countProfiles.Add(meshSimplifiers[i].RecordFaQemCounts
                                 ? new FaQemCountProfile((int)parameters[i].Target.Value, meshSimplifiers[i].FaQemTriangleCounts.AsArray().ToArray()) : null);
                     }
-                    finally { foreach (var simplifier in meshSimplifiers) simplifier.Dispose(); }
+                    ApplySimplifiedMeshes(meshes, simplifiedMeshDataArray, simplifiedBlendShapesList, destinations);
+                    applied = true;
                 }
-                originalMeshDataArray.Dispose();
-                foreach (var blendShapes in blendShapesList)
+                finally
                 {
-                    foreach (var blendShape in blendShapes)
+                    if (scheduledCount > 0)
+                        jobHandles.AsSpan(0, scheduledCount).CombineDependencies().Complete();
+                    if (!applied) simplifiedMeshDataArray.Dispose();
+                    for (int i = 0; i < count; i++)
                     {
-                        blendShape.Dispose();
+                        DisposeBlendShapes(simplifiedBlendShapesList[i]);
+                        DisposeBlendShapes(blendShapesList[i]);
+                        if (preserveBonesList[i].IsCreated) preserveBonesList[i].Dispose();
+                        if (hasSimplifier[i]) meshSimplifiers[i].Dispose();
                     }
-                    blendShapes.Dispose();
-                }
-                ApplySimplifiedMeshes(meshes, simplifiedMeshDataArray, simplifiedBlendShapesList, destinations);
-                foreach (var simplifiedBlendShapes in simplifiedBlendShapesList)
-                {
-                    foreach (var simplifiedBlendShape in simplifiedBlendShapes)
-                    {
-                        simplifiedBlendShape.Dispose();
-                    }
-                    simplifiedBlendShapes.Dispose();
                 }
             }
-
-
         }
         /// <summary>
         /// Asynchronously simplifies the given <paramref name="mesh"/> and writes the result to <paramref name="destination"/>.
@@ -495,69 +497,51 @@ namespace Meshia.MeshSimplification
             cancellationToken.ThrowIfCancellationRequested();
             protection?.Validate(target, mesh.vertexCount);
             Allocator allocator = Unity.Collections.Allocator.Persistent;
-            var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
             var originalMeshData = originalMeshDataArray[0];
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
-
             var meshSimplifier = new MeshSimplifier(allocator);
             meshSimplifier.SetProtection(protection);
-            if (replay != null)
-            {
-                meshSimplifier.ReplayFaQem = true;
-                foreach (var step in replay) meshSimplifier.FaQemReplaySteps.Add(step);
-            }
-
-
-            NativeBitArray nativePreserveBorderEdgesBoneIndices = new(preserveBorderEdgesBoneIndices?.Length ?? 0, allocator, NativeArrayOptions.UninitializedMemory);
-            if(preserveBorderEdgesBoneIndices is not null)
-            {
-                for (int i = 0; i < preserveBorderEdgesBoneIndices.Length; i++)
-                {
-                    nativePreserveBorderEdgesBoneIndices.Set(i, preserveBorderEdgesBoneIndices[i]);
-                }
-            }
-
-            var load = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
-                target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
-
+            var nativePreserveBorderEdgesBoneIndices = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
-            NativeList<BlendShapeData> simplifiedBlendShapes = new(allocator);
-            var simplify = meshSimplifier.ScheduleSimplify(originalMeshData, blendShapes, target, nativePreserveBorderEdgesBoneIndices, load);
-            nativePreserveBorderEdgesBoneIndices.Dispose(simplify);
-            var write = meshSimplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[0], simplifiedBlendShapes, simplify);
-            meshSimplifier.Dispose(write);
-            JobHandle.ScheduleBatchedJobs();
-            while (!write.IsCompleted)
-            {
-                await Task.Yield();
-            }
-            write.Complete();
-
-            originalMeshDataArray.Dispose();
-
-            foreach (var blendShape in blendShapes)
-            {
-                blendShape.Dispose();
-            }
-            blendShapes.Dispose();
-
+            var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
+            var applied = false;
+            JobHandle pending = default;
             try
             {
+                if (replay != null)
+                {
+                    meshSimplifier.ReplayFaQem = true;
+                    foreach (var step in replay) meshSimplifier.FaQemReplaySteps.Add(step);
+                }
+
+                pending = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
+                    target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
+                pending = meshSimplifier.ScheduleSimplify(originalMeshData, blendShapes, target, nativePreserveBorderEdgesBoneIndices, pending);
+                pending = meshSimplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[0], simplifiedBlendShapes, pending);
+                JobHandle.ScheduleBatchedJobs();
+                while (!pending.IsCompleted)
+                {
+                    await Task.Yield();
+                }
+                pending.Complete();
+
                 cancellationToken.ThrowIfCancellationRequested();
+                if (mesh == null || destination == null)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
                 ApplySimplifiedMesh(mesh, simplifiedMeshDataArray, simplifiedBlendShapes.AsArray(), destination);
-            }
-            catch (OperationCanceledException)
-            {
-                simplifiedMeshDataArray.Dispose();
-                throw;
+                applied = true;
             }
             finally
             {
-                foreach (var simplifiedBlendShape in simplifiedBlendShapes)
-                {
-                    simplifiedBlendShape.Dispose();
-                }
-                simplifiedBlendShapes.Dispose();
+                pending.Complete();
+                if (!applied) simplifiedMeshDataArray.Dispose();
+                DisposeBlendShapes(simplifiedBlendShapes);
+                DisposeBlendShapes(blendShapes);
+                nativePreserveBorderEdgesBoneIndices.Dispose();
+                meshSimplifier.Dispose();
             }
         }
 
@@ -608,7 +592,16 @@ namespace Meshia.MeshSimplification
                 var destination = destinations[i];
                 var simplifiedBlendShapes = simplifiedBlendShapesList[i];
                 CopyBoundsAndBindposes(mesh, destination);
-                BlendShapeData.SetBlendShapes(destination, simplifiedBlendShapes.AsArray());
+                // https://github.com/RamType0/Meshia.MeshSimplification/issues/23
+                // Setting blend shapes on a mesh with no vertices possibly causes crash.
+                if (destination.vertexCount != 0)
+                {
+                    BlendShapeData.SetBlendShapes(destination, simplifiedBlendShapes.AsArray());
+                }
+                else
+                {
+                    destination.ClearBlendShapes();
+                }
             }
         }
 
@@ -664,9 +657,12 @@ namespace Meshia.MeshSimplification
             RecordFaQemCounts = false;
             FaQemReplaySteps = new(allocator);
             RecordFaQemReplay = ReplayFaQem = false;
-            BlenderTraceLineage = new(0, Unity.Collections.Allocator.Persistent);
+            HasSourceBlendShapes = false;
+            SkipOutputOnlyWork = false;
+            var arrayAllocator = allocator.ToAllocator;
+            BlenderTraceLineage = new(0, arrayAllocator);
             BlenderTraceRecords = new NativeList<BlenderCollapseTraceRecord>(allocator);
-            BlenderTraceState = new(0, Unity.Collections.Allocator.Persistent);
+            BlenderTraceState = new(0, arrayAllocator);
             BlenderTraceEnabled = false;
             Options = default;
             ProtectedVertices = new(allocator);
@@ -687,8 +683,7 @@ namespace Meshia.MeshSimplification
             NativeBitArray preserveBorderEdgesBoneIndices = new(0, Allocator);
             var jobHandle = ScheduleLoadMeshData(meshData, options, preserveBorderEdgesBoneIndices, dependency);
 
-            preserveBorderEdgesBoneIndices.Dispose(jobHandle);
-            return jobHandle;
+            return preserveBorderEdgesBoneIndices.Dispose(jobHandle);
         }
 
         /// <summary>
@@ -774,24 +769,27 @@ namespace Meshia.MeshSimplification
             JobHandle constructVertexErrorQuadrics = default;
             JobHandle constructTriangleNormalsAndErrorQuadrics = default;
             JobHandle constructVertexMerges = default;
+            JobHandle edgesDispose;
+            JobHandle triangleErrorQuadricsDispose = default;
+            JobHandle mergePairsDispose = default;
             if (prepareLegacyCandidates)
             {
-                var constructMergePairs = ScheduleConstructMergePairs(out var mergePairs, edges, SmartLinks, JobHandle.CombineDependencies(constructEdges, collectSmartLinks), Allocator);
+                var constructMergePairs = ScheduleConstructMergePairs(out var mergePairs, edges, SmartLinks, options.EnableSmartLink, JobHandle.CombineDependencies(constructEdges, collectSmartLinks), Allocator);
 
                 NativeList<ErrorQuadric> triangleErrorQuadrics = new(Allocator);
                 constructTriangleNormalsAndErrorQuadrics = ScheduleInitializeTriangleNormalsAndTriangleErrorQuadrics(meshData, triangleErrorQuadrics, dependency, constructVertexPositionBuffer, constructTriangles);
 
                 constructVertexErrorQuadrics = ScheduleInitializeVertexErrorQuadrics(meshData, edges, triangleErrorQuadrics, dependency, constructVertexPositionBuffer, constructTriangles, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructEdges, constructTriangleNormalsAndErrorQuadrics);
 
-                edges.Dispose(JobHandle.CombineDependencies(constructMergePairs, constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics));
+                edgesDispose = edges.Dispose(JobHandle.CombineDependencies(constructMergePairs, constructVertexIsBorderEdgeBits, constructVertexErrorQuadrics));
 
-                triangleErrorQuadrics.Dispose(constructVertexErrorQuadrics);
+                triangleErrorQuadricsDispose = triangleErrorQuadrics.Dispose(constructVertexErrorQuadrics);
 
-                constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexNormalBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs);
+                constructVertexMerges = ScheduleInitializeVertexMerges(mergePairs, preserveBorderEdgesBoneIndices, constructVertexPositionBuffer, constructVertexNormalBuffer, constructVertexBlendWeightBuffer, constructVertexBlendIndicesBuffer, constructVertexErrorQuadrics, constructTriangleNormalsAndErrorQuadrics, constructVertexContainingTrianglesAndTriangleDiscardedBits, constructVertexIsBorderEdgeBits, constructMergePairs);
 
-                mergePairs.Dispose(constructVertexMerges);
+                mergePairsDispose = mergePairs.Dispose(constructVertexMerges);
             }
-            else edges.Dispose(constructVertexIsBorderEdgeBits);
+            else edgesDispose = edges.Dispose(constructVertexIsBorderEdgeBits);
 
             return stackalloc[]
             {
@@ -832,6 +830,9 @@ namespace Meshia.MeshSimplification
 
                 collectSmartLinks,
                 constructVertexMerges,
+                edgesDispose,
+                triangleErrorQuadricsDispose,
+                mergePairsDispose,
 
             }.CombineDependencies();
 
@@ -853,9 +854,7 @@ namespace Meshia.MeshSimplification
             NativeBitArray preserveBorderEdgesBoneIndices = new(0, Allocator);
             var jobHandle = ScheduleSimplify(meshData, blendShapes, target, preserveBorderEdgesBoneIndices, dependency);
 
-            preserveBorderEdgesBoneIndices.Dispose(jobHandle);
-
-            return jobHandle;
+            return preserveBorderEdgesBoneIndices.Dispose(jobHandle);
         }/// <summary>
          /// Creates and schedules a job that will simplify the mesh data.
          /// </summary>
@@ -872,7 +871,7 @@ namespace Meshia.MeshSimplification
             ValidateFaQemTarget(target, Options);
             NativeArray<int> uvLoopDiagnostics = new(
                 UvLoopDissolveDiagnostics.Length,
-                Unity.Collections.Allocator.Persistent,
+                Allocator.ToAllocator,
                 NativeArrayOptions.ClearMemory);
             var simplify = ScheduleSimplifyWithDiagnostics(
                 meshData,
@@ -892,9 +891,10 @@ namespace Meshia.MeshSimplification
             NativeArray<int> uvLoopDiagnostics,
             JobHandle dependency)
         {
+            var arrayAllocator = Allocator.ToAllocator;
             if (target.Kind != MeshSimplificationTargetKind.UvLoopDissolveTriangleCount || Options.AllowUnsafeGeometry)
             {
-                NativeArray<int> noMappings = new(0, Unity.Collections.Allocator.Persistent);
+                NativeArray<int> noMappings = new(0, arrayAllocator);
                 var simplify = CreateSimplifyJob(
                     meshData,
                     blendShapes,
@@ -911,7 +911,7 @@ namespace Meshia.MeshSimplification
             {
                 NativeArray<int> uvLoopSourceToTarget = new(
                     meshData.vertexCount,
-                    Unity.Collections.Allocator.Persistent,
+                    arrayAllocator,
                     NativeArrayOptions.UninitializedMemory);
                 var reconstruct = new UvLoopDissolveJob
                 {
@@ -943,7 +943,7 @@ namespace Meshia.MeshSimplification
                 simplifyDependency = uvLoopSourceToTarget.Dispose(applyLoopDissolve);
             }
 
-            NativeArray<int> finalMappings = new(0, Unity.Collections.Allocator.Persistent);
+            NativeArray<int> finalMappings = new(0, arrayAllocator);
             var applyFallback = CreateSimplifyJob(
                 meshData,
                 blendShapes,
@@ -1004,6 +1004,8 @@ namespace Meshia.MeshSimplification
                 FaQemReplaySteps = FaQemReplaySteps,
                 RecordFaQemReplay = RecordFaQemReplay,
                 ReplayFaQem = ReplayFaQem,
+                HasSourceBlendShapes = HasSourceBlendShapes,
+                SkipOutputOnlyWork = SkipOutputOnlyWork,
                 BlenderTraceLineage = BlenderTraceLineage,
                 BlenderTraceRecords = BlenderTraceRecords,
                 BlenderTraceState = BlenderTraceState,
@@ -1297,7 +1299,7 @@ namespace Meshia.MeshSimplification
                 Mesh = mesh,
                 VertexPositionBuffer = vertexPositionBuffer.AsDeferredJobArray(),
                 VertexIsDiscardedBits = vertexIsDiscardedBits,
-                Options = options,
+                VertexLinkDistance = options.VertexLinkDistance,
                 SubMeshSmartLinkListAllocator = allocator,
                 SubMeshSmartLinkLists = subMeshSmartLinkLists.AsDeferredJobArray(),
             }.Schedule(subMeshSmartLinkLists, 1, JobHandle.CombineDependencies(initializeSubMeshSmartLinkLists, vertexPositionBufferDependency, vertexIsDiscardedBitsDependency));
@@ -1314,7 +1316,9 @@ namespace Meshia.MeshSimplification
                 VertexTexCoord6Buffer = vertexTexcoord6Buffer.AsDeferredJobArray(),
                 VertexTexCoord7Buffer = vertexTexcoord7Buffer.AsDeferredJobArray(),
 
-                Options = options,
+                VertexLinkMinNormalDot = options.VertexLinkMinNormalDot,
+                VertexLinkColorDistance = options.VertexLinkColorDistance,
+                VertexLinkUvDistance = options.VertexLinkUvDistance,
                 SubMeshSmartLinkLists = subMeshSmartLinkLists.AsDeferredJobArray(),
             }.Schedule(subMeshSmartLinkLists, 1, JobHandle.CombineDependencies(collectNeighborVertexPairs, otherVertexAttributeBufferDependency));
 
@@ -1323,16 +1327,16 @@ namespace Meshia.MeshSimplification
                 SubMeshSmartLinkLists = subMeshSmartLinkLists.AsDeferredJobArray(),
                 SmartLinks = smartLinks,
             }.Schedule(removeHighCostSmartLinks);
-            subMeshSmartLinkLists.Dispose(collectSmartLinks);
-            return collectSmartLinks;
+            return subMeshSmartLinkLists.Dispose(collectSmartLinks);
         }
-        static JobHandle ScheduleConstructMergePairs(out NativeList<int2> mergePairs, NativeHashSet<int2> edges, NativeHashSet<int2> smartLinks, JobHandle dependency, AllocatorManager.AllocatorHandle allocator)
+        static JobHandle ScheduleConstructMergePairs(out NativeList<int2> mergePairs, NativeHashSet<int2> edges, NativeHashSet<int2> smartLinks, bool useSmartLinks, JobHandle dependency, AllocatorManager.AllocatorHandle allocator)
         {
             mergePairs = new(allocator);
             return new CollectMergePairsJob
             {
                 Edges = edges,
                 SmartLinks = smartLinks,
+                UseSmartLinks = useSmartLinks,
                 MergePairs = mergePairs,
             }.Schedule(dependency);
         }
@@ -1435,6 +1439,7 @@ namespace Meshia.MeshSimplification
             NativeBitArray preserveBorderEdgesBoneIndices,
             JobHandle vertexPositionBufferDependency,
             JobHandle vertexNormalBufferDependency,
+            JobHandle vertexBlendWeightBufferDependency,
             JobHandle vertexBlendIndicesBufferDependency,
             JobHandle vertexErrorQuadricsDependency,
             JobHandle triangleNormalsDependency,
@@ -1453,6 +1458,7 @@ namespace Meshia.MeshSimplification
             {
                 VertexPositionBuffer = VertexPositionBuffer.AsDeferredJobArray(),
                 VertexNormalBuffer = VertexNormalBuffer.AsDeferredJobArray(),
+                VertexBlendWeightBuffer = VertexBlendWeightBuffer.AsDeferredJobArray(),
                 VertexErrorQuadrics = VertexErrorQuadrics.AsDeferredJobArray(),
                 TriangleNormals = TriangleNormals.AsDeferredJobArray(),
                 VertexContainingTriangles = VertexContainingTriangles,
@@ -1473,6 +1479,7 @@ namespace Meshia.MeshSimplification
                 vertexPositionBufferDependency,
                 // Smart linking may be disabled, so its jobs cannot provide this dependency.
                 vertexNormalBufferDependency,
+                vertexBlendWeightBufferDependency,
                 vertexBlendIndicesBufferDependency,
                 vertexErrorQuadricsDependency,
                 triangleNormalsDependency,
@@ -1492,8 +1499,7 @@ namespace Meshia.MeshSimplification
                 VertexMerges = VertexMerges,
             }.Schedule(computeMergesJob);
             var jobHandle = JobHandle.CombineDependencies(collectVertexMergeOpponentsJob, collectVertexMergesJob);
-            unorderedDirtyVertexMerges.Dispose(jobHandle);
-            return jobHandle;
+            return unorderedDirtyVertexMerges.Dispose(jobHandle);
         }
 
 

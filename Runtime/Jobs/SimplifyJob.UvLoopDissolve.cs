@@ -31,6 +31,12 @@ namespace Meshia.MeshSimplification
 
         int TriangleCount;
         int VertexCount;
+        float3 SeamBoundsMin;
+        float SeamInverseTolerance;
+        float SeamToleranceSquared;
+        UnsafeParallelMultiHashMap<int3, int> SeamPositionBuckets;
+        UnsafeHashMap<int, int> SeamAdditionalMappings;
+        UnsafeHashSet<int> BatchVisitedTriangles;
 
         struct UvQuad
         {
@@ -86,8 +92,12 @@ namespace Meshia.MeshSimplification
             var components = new UnsafeList<int>(temporaryCapacity, Allocator.Temp);
             var componentValid = new UnsafeList<byte>(temporaryCapacity, Allocator.Temp);
             var sourceToTarget = new NativeHashMap<int, int>(math.max(VertexCount, 1), Allocator.Temp);
+            SeamPositionBuckets = new UnsafeParallelMultiHashMap<int3, int>(math.max(VertexPositionBuffer.Length, 1), Allocator.Temp);
+            SeamAdditionalMappings = new UnsafeHashMap<int, int>(math.max(VertexCount, 1), Allocator.Temp);
+            BatchVisitedTriangles = new UnsafeHashSet<int>(math.max(TriangleCount, 1), Allocator.Temp);
             try
             {
+                InitializeSeamPositionBuckets();
                 triangleQuads.Resize(Triangles.Length, NativeArrayOptions.UninitializedMemory);
                 for (var i = 0; i < triangleQuads.Length; i++)
                 {
@@ -215,6 +225,9 @@ namespace Meshia.MeshSimplification
             }
             finally
             {
+                BatchVisitedTriangles.Dispose();
+                SeamAdditionalMappings.Dispose();
+                SeamPositionBuckets.Dispose();
                 sourceToTarget.Dispose();
                 componentValid.Dispose();
                 components.Dispose();
@@ -758,7 +771,9 @@ namespace Meshia.MeshSimplification
                 return false;
             }
 
-            return IsUvLoopBatchValid(mapping, targetTriangleCount, out _);
+            ExpandUvSeamMappings(mapping);
+            return IsUvLoopBatchValid(mapping, targetTriangleCount, out var discardedTriangleCount) &&
+                discardedTriangleCount > 0;
         }
 
         bool TryBuildBestSingleUvLoopMapping(
@@ -1296,7 +1311,7 @@ namespace Meshia.MeshSimplification
             return mapping.TryAdd(source, target);
         }
 
-        void ExpandUvSeamMappings(NativeHashMap<int, int> sourceToTarget)
+        void InitializeSeamPositionBuckets()
         {
             var boundsMin = new float3(float.PositiveInfinity);
             var boundsMax = new float3(float.NegativeInfinity);
@@ -1309,68 +1324,74 @@ namespace Meshia.MeshSimplification
                 }
             }
 
-            var positionTolerance = math.max(math.length(boundsMax - boundsMin) * 1e-6f, 1e-7f);
-            var inverseTolerance = 1f / positionTolerance;
-            using var positionBuckets = new UnsafeParallelMultiHashMap<int, int>(
-                math.max(VertexPositionBuffer.Length, 1),
-                Allocator.Temp);
+            SeamBoundsMin = math.all(math.isfinite(boundsMin)) ? boundsMin : float3.zero;
+            var span = math.all(math.isfinite(boundsMax - SeamBoundsMin)) ? math.length(boundsMax - SeamBoundsMin) : 0f;
+            var positionTolerance = math.max(span * 1e-6f, 1e-7f);
+            SeamInverseTolerance = 1f / positionTolerance;
+            SeamToleranceSquared = positionTolerance * positionTolerance;
             for (var vertex = 0; vertex < VertexPositionBuffer.Length; vertex++)
             {
                 if (!IsDiscardedVertex(vertex))
                 {
-                    positionBuckets.Add(GetUvLoopPositionHash(VertexPositionBuffer[vertex], inverseTolerance), vertex);
+                    var key = GetUvLoopPositionCell(VertexPositionBuffer[vertex], SeamBoundsMin, SeamInverseTolerance);
+                    SeamPositionBuckets.Add(key, vertex);
                 }
             }
+        }
 
-            using var additionalMappings = new NativeHashMap<int, int>(math.max(VertexCount, 1), Allocator.Temp);
-            var toleranceSquared = positionTolerance * positionTolerance;
-            for (var source = 0; source < VertexPositionBuffer.Length; source++)
+        void ExpandUvSeamMappings(NativeHashMap<int, int> sourceToTarget)
+        {
+            SeamAdditionalMappings.Clear();
+            using var mappedKeys = sourceToTarget.GetKeyArray(Allocator.Temp);
+            for (var i = 0; i < mappedKeys.Length; i++)
             {
-                if (!sourceToTarget.TryGetValue(source, out var target))
+                var source = mappedKeys[i];
+                var target = sourceToTarget[source];
+                var sourcePos = VertexPositionBuffer[source];
+                var targetPos = VertexPositionBuffer[target];
+                var baseCell = GetUvLoopPositionCell(sourcePos, SeamBoundsMin, SeamInverseTolerance);
+                for (var dx = -1; dx <= 1; dx++)
+                for (var dy = -1; dy <= 1; dy++)
+                for (var dz = -1; dz <= 1; dz++)
                 {
-                    continue;
-                }
-
-                var sourceHash = GetUvLoopPositionHash(VertexPositionBuffer[source], inverseTolerance);
-                foreach (var duplicateSource in positionBuckets.GetValuesForKey(sourceHash))
-                {
-                    if (duplicateSource == source || sourceToTarget.ContainsKey(duplicateSource) ||
-                        math.distancesq(VertexPositionBuffer[source], VertexPositionBuffer[duplicateSource]) > toleranceSquared ||
-                        !AreUvLoopVerticesCompatible(source, duplicateSource))
+                    foreach (var duplicateSource in SeamPositionBuckets.GetValuesForKey(baseCell + new int3(dx, dy, dz)))
                     {
-                        continue;
-                    }
-
-                    var duplicateTarget = -1;
-                    foreach (var candidateTarget in VertexMergeOpponentVertices.GetValuesForKey(duplicateSource))
-                    {
-                        if (IsDiscardedVertex(candidateTarget) || sourceToTarget.ContainsKey(candidateTarget) ||
-                            math.distancesq(VertexPositionBuffer[target], VertexPositionBuffer[candidateTarget]) > toleranceSquared ||
-                            !AreUvLoopVerticesCompatible(target, candidateTarget) ||
-                            !IsUvLoopTopologicalEdge(duplicateSource, candidateTarget))
+                        if (duplicateSource == source || sourceToTarget.ContainsKey(duplicateSource) ||
+                            SeamAdditionalMappings.ContainsKey(duplicateSource) ||
+                            math.distancesq(sourcePos, VertexPositionBuffer[duplicateSource]) > SeamToleranceSquared ||
+                            !AreUvLoopVerticesCompatible(source, duplicateSource))
                         {
                             continue;
                         }
 
-                        if (duplicateTarget < 0 || candidateTarget < duplicateTarget)
+                        var duplicateTarget = -1;
+                        foreach (var candidateTarget in VertexMergeOpponentVertices.GetValuesForKey(duplicateSource))
                         {
-                            duplicateTarget = candidateTarget;
-                        }
-                    }
+                            if (IsDiscardedVertex(candidateTarget) || sourceToTarget.ContainsKey(candidateTarget) ||
+                                math.distancesq(targetPos, VertexPositionBuffer[candidateTarget]) > SeamToleranceSquared ||
+                                !AreUvLoopVerticesCompatible(target, candidateTarget) ||
+                                !IsUvLoopTopologicalEdge(duplicateSource, candidateTarget))
+                            {
+                                continue;
+                            }
 
-                    if (duplicateTarget >= 0)
-                    {
-                        additionalMappings.TryAdd(duplicateSource, duplicateTarget);
+                            if (duplicateTarget < 0 || candidateTarget < duplicateTarget)
+                            {
+                                duplicateTarget = candidateTarget;
+                            }
+                        }
+
+                        if (duplicateTarget >= 0)
+                        {
+                            SeamAdditionalMappings.TryAdd(duplicateSource, duplicateTarget);
+                        }
                     }
                 }
             }
 
-            for (var source = 0; source < VertexPositionBuffer.Length; source++)
+            foreach (var pair in SeamAdditionalMappings)
             {
-                if (additionalMappings.TryGetValue(source, out var target))
-                {
-                    sourceToTarget.TryAdd(source, target);
-                }
+                sourceToTarget.TryAdd(pair.Key, pair.Value);
             }
         }
 
@@ -1419,10 +1440,9 @@ namespace Meshia.MeshSimplification
             return false;
         }
 
-        static int GetUvLoopPositionHash(float3 position, float inverseTolerance)
+        static int3 GetUvLoopPositionCell(float3 position, float3 boundsMin, float inverseTolerance)
         {
-            var quantized = (int3)math.round(position * inverseTolerance);
-            return (int)math.hash(quantized);
+            return (int3)math.floor((double3)(position - boundsMin) * inverseTolerance);
         }
 
         bool IsUvLoopBatchValid(
@@ -1431,44 +1451,49 @@ namespace Meshia.MeshSimplification
             out int discardedTriangleCount)
         {
             discardedTriangleCount = 0;
-            for (var triangleIndex = 0; triangleIndex < Triangles.Length; triangleIndex++)
+            BatchVisitedTriangles.Clear();
+            using var mappedKeys = sourceToTarget.GetKeyArray(Allocator.Temp);
+            for (var i = 0; i < mappedKeys.Length; i++)
             {
-                if (IsDiscardedTriangle(triangleIndex))
+                foreach (var triangleIndex in VertexContainingTriangles.GetValuesForKey(mappedKeys[i]))
                 {
-                    continue;
-                }
+                    if (IsDiscardedTriangle(triangleIndex) || !BatchVisitedTriangles.Add(triangleIndex))
+                    {
+                        continue;
+                    }
 
-                var originalTriangle = Triangles[triangleIndex];
-                var remappedTriangle = new int3(
-                    ResolveUvLoopTarget(originalTriangle.x, sourceToTarget),
-                    ResolveUvLoopTarget(originalTriangle.y, sourceToTarget),
-                    ResolveUvLoopTarget(originalTriangle.z, sourceToTarget));
-                if (remappedTriangle.x == remappedTriangle.y ||
-                    remappedTriangle.y == remappedTriangle.z ||
-                    remappedTriangle.z == remappedTriangle.x)
-                {
-                    discardedTriangleCount++;
-                    continue;
-                }
+                    var originalTriangle = Triangles[triangleIndex];
+                    var remappedTriangle = new int3(
+                        ResolveUvLoopTarget(originalTriangle.x, sourceToTarget),
+                        ResolveUvLoopTarget(originalTriangle.y, sourceToTarget),
+                        ResolveUvLoopTarget(originalTriangle.z, sourceToTarget));
+                    if (remappedTriangle.x == remappedTriangle.y ||
+                        remappedTriangle.y == remappedTriangle.z ||
+                        remappedTriangle.z == remappedTriangle.x)
+                    {
+                        discardedTriangleCount++;
+                        continue;
+                    }
 
-                if (math.all(remappedTriangle == originalTriangle))
-                {
-                    continue;
-                }
+                    if (math.all(remappedTriangle == originalTriangle))
+                    {
+                        continue;
+                    }
 
-                var positionA = VertexPositionBuffer[remappedTriangle.x];
-                var positionB = VertexPositionBuffer[remappedTriangle.y];
-                var positionC = VertexPositionBuffer[remappedTriangle.z];
-                var newCross = math.cross(positionB - positionA, positionC - positionA);
-                if (math.lengthsq(newCross) <= 1e-12f)
-                {
-                    return false;
-                }
+                    var positionA = VertexPositionBuffer[remappedTriangle.x];
+                    var positionB = VertexPositionBuffer[remappedTriangle.y];
+                    var positionC = VertexPositionBuffer[remappedTriangle.z];
+                    var newCross = math.cross(positionB - positionA, positionC - positionA);
+                    if (math.lengthsq(newCross) <= 1e-12f)
+                    {
+                        return false;
+                    }
 
-                var newNormal = math.normalize(newCross);
-                if (math.dot(newNormal, TriangleNormals[triangleIndex]) < 0.2f)
-                {
-                    return false;
+                    var newNormal = math.normalize(newCross);
+                    if (math.dot(newNormal, TriangleNormals[triangleIndex]) < 0.2f)
+                    {
+                        return false;
+                    }
                 }
             }
 

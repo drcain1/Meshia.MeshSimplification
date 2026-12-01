@@ -11,7 +11,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     internal sealed class CutMeshPreparation : IDisposable
     {
         internal delegate Mesh? PrepareCuts(Renderer renderer, Mesh input, ComputeContext? context);
+        internal delegate bool CheckCuts(Renderer renderer, Mesh input, ComputeContext? context);
         private static PrepareCuts? prepare;
+        private static CheckCuts? checkCuts;
         private static readonly Dictionary<Renderer, (Mesh source, int count)> Counts = new();
         internal readonly Mesh Mesh;
         internal readonly bool Changed;
@@ -22,7 +24,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Changed = prepared != null && prepared != input;
         }
 
-        internal static void Register(PrepareCuts callback) { prepare = callback; Invalidate(); }
+        internal static void Register(PrepareCuts callback, CheckCuts? hasCuts = null)
+        {
+            prepare = callback;
+            checkCuts = hasCuts;
+            Invalidate();
+        }
         internal static void Invalidate() => Counts.Clear();
 
         internal static bool Supports(MeshSimplificationTarget target, MeshSimplifierOptions options)
@@ -30,6 +37,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             // their tolerance. Other algorithms and extrapolation need separate support.
             => target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                !options.UseBarycentricCoordinateInterpolation;
+
+        internal static bool HasCuts(Renderer renderer, Mesh input,
+            MeshSimplificationTarget target, MeshSimplifierOptions options, ComputeContext? context = null)
+        {
+            if (!Supports(target, options)) return false;
+            if (checkCuts != null) return checkCuts(renderer, input, context);
+            using var prepared = Prepare(renderer, input, target, options, context);
+            return prepared.Changed;
+        }
 
         internal static CutMeshPreparation Prepare(Renderer renderer, Mesh input,
             MeshSimplificationTarget target, MeshSimplifierOptions options, ComputeContext? context = null)
@@ -40,10 +56,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (!Supports(target, options)) return input.GetTriangleCount();
             if (Counts.TryGetValue(renderer, out var cached) && cached.source == input) return cached.count;
+            PruneDeadCounts();
             using var prepared = Prepare(renderer, input, target, options);
             var count = prepared.Mesh.GetTriangleCount();
             Counts[renderer] = (input, count);
             return count;
+        }
+
+        private static void PruneDeadCounts()
+        {
+            if (Counts.Count < 32) return;
+            List<Renderer>? dead = null;
+            foreach (var key in Counts.Keys)
+            {
+                if (key == null)
+                {
+                    dead ??= new List<Renderer>();
+                    dead.Add(key!);
+                }
+            }
+            if (dead == null) return;
+            foreach (var key in dead) Counts.Remove(key);
         }
 
         public void Dispose()

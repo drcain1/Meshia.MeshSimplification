@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using nadena.dev.ndmf.preview;
 using UnityEngine;
@@ -15,12 +16,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             options.SkinningProtection.PreserveAllBoneMembership = false;
             if (renderer is not SkinnedMeshRenderer skinned) return options;
             var bones = skinned.bones;
-            context?.Observe(skinned, r => r.bones, (a, b) => a.SequenceEqual(b));
-            foreach (var bone in bones)
+            if (context != null)
             {
-                if (bone == null) continue;
-                context?.Observe(bone);
-                if (bone.parent != null) context?.Observe(bone.parent);
+                context.Observe(skinned, r => r.bones, (a, b) => a.SequenceEqual(b));
+                var observed = new HashSet<Transform>();
+                foreach (var bone in bones)
+                {
+                    if (bone == null) continue;
+                    if (observed.Add(bone))
+                        context.Observe(bone, b => b == null ? default : (b.name, b.parent));
+                    var parent = bone.parent;
+                    if (parent != null && observed.Add(parent))
+                        context.Observe(parent, p => p == null ? default : (p.name, p.parent));
+                }
             }
             for (var i = 0; i < bones.Length; i++)
             {

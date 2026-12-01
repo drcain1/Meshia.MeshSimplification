@@ -84,6 +84,7 @@ namespace Meshia.MeshSimplification
         {
             VertexPositionBuffer = VertexPositionBuffer,
             VertexNormalBuffer = VertexNormalBuffer,
+            VertexBlendWeightBuffer = VertexBlendWeightBuffer,
             VertexBlendIndicesBuffer = VertexBlendIndicesBuffer,
             VertexErrorQuadrics = VertexErrorQuadrics,
             TriangleNormals = TriangleNormals,
@@ -97,16 +98,19 @@ namespace Meshia.MeshSimplification
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
         {
+            VertexBlendWeightBuffer = VertexBlendWeightBuffer,
             VertexBlendIndicesBuffer = VertexBlendIndicesBuffer,
             VertexIsBorderEdgeBits = VertexIsBorderEdgeBits,
             PreserveBorderEdgesBoneIndices = PreserveBorderEdgesBoneIndices,
-            VertexBoneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length,
+            VertexBoneCount = VertexPositionBuffer.Length > 0 ? VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length : 0,
             PreserveBorderEdges = Options.PreserveBorderEdges,
         };
 
         public void Execute()
         {
             UseBlenderDecimate = false;
+            using var visibilityBoneLookup = BuildVisibilityBoneLookup();
+            VisibilityBoneLookup = visibilityBoneLookup;
             VertexCount = DiscardedVertex.Length - DiscardedVertex.CountBits(0, DiscardedVertex.Length);
             TriangleCount = DiscardedTriangle.Length - DiscardedTriangle.CountBits(0, DiscardedTriangle.Length);
             switch (SimplificationTarget.Kind)
@@ -306,11 +310,6 @@ namespace Meshia.MeshSimplification
                     RecordAcceptedBlenderCollapse(merge);
                     ApplyMerge(merge);
                 }
-                else
-                {
-                    merge.Cost = float.MaxValue;
-                    VertexMerges.Enqueue(merge);
-                }
             }
         }
 
@@ -325,28 +324,34 @@ namespace Meshia.MeshSimplification
         {
             RebuildBlenderQuadrics();
             VertexMerges.Clear();
+            VertexMergeOpponentVertices.Clear();
 
-            using var queuedEdges = new UnsafeHashSet<int2>(math.max(VertexCount * 3, 1), Allocator.Temp);
-            for (var vertex = 0; vertex < VertexPositionBuffer.Length; vertex++)
+            using var queuedEdges = new UnsafeHashSet<int2>(math.max(TriangleCount * 3, 1), Allocator.Temp);
+            for (var triangleIndex = 0; triangleIndex < Triangles.Length; triangleIndex++)
             {
-                if (IsDiscardedVertex(vertex))
+                if (IsDiscardedTriangle(triangleIndex))
                 {
                     continue;
                 }
 
-                foreach (var opponent in VertexMergeOpponentVertices.GetValuesForKey(vertex))
+                var triangle = Triangles[triangleIndex];
+                for (var edgeIndex = 0; edgeIndex < 3; edgeIndex++)
                 {
-                    if (vertex == opponent || IsDiscardedVertex(opponent))
+                    var a = triangle[edgeIndex];
+                    var b = triangle[(edgeIndex + 1) % 3];
+                    if (a == b || IsDiscardedVertex(a) || IsDiscardedVertex(b))
                     {
                         continue;
                     }
 
-                    var edge = new int2(math.min(vertex, opponent), math.max(vertex, opponent));
-                    if (!queuedEdges.Add(edge) || !IsTopologicalEdge(edge.x, edge.y))
+                    var edge = new int2(math.min(a, b), math.max(a, b));
+                    if (!queuedEdges.Add(edge))
                     {
                         continue;
                     }
 
+                    VertexMergeOpponentVertices.Add(edge.x, edge.y);
+                    VertexMergeOpponentVertices.Add(edge.y, edge.x);
                     EnqueueBlenderMerge(edge.x, edge.y);
                 }
             }
@@ -766,33 +771,30 @@ namespace Meshia.MeshSimplification
         {
             penalty = 0f;
             if (!IsVisibilityCollapseValid(vertexA, vertexB, mergePosition)) return false;
-            var protection = Options.SkinningProtection;
-            if (!protection.Enabled || VertexBlendWeightBuffer.Length == 0 || VertexBlendIndicesBuffer.Length == 0) return true;
+            if (!Options.SkinningProtection.Enabled || VertexBlendWeightBuffer.Length == 0 || VertexBlendIndicesBuffer.Length == 0) return true;
             if (VertexPositionBuffer.Length == 0) return false;
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             // The merge simulator is intentionally allocation-free for Burst;
             // keep the temporary union bounded before allocating its spans.
             if (dimension <= 0 || dimension > 32 || VertexBlendWeightBuffer.Length < VertexPositionBuffer.Length * dimension) return false;
-            Span<uint> indices = stackalloc uint[dimension * 2];
-            Span<float> weights = stackalloc float[dimension * 2];
             var allIndices = VertexBlendIndicesBuffer.AsSpan();
             var allWeights = VertexBlendWeightBuffer.AsSpan();
-            allIndices.Slice(vertexA * dimension, dimension).CopyTo(indices[..dimension]);
-            allIndices.Slice(vertexB * dimension, dimension).CopyTo(indices.Slice(dimension, dimension));
-            allWeights.Slice(vertexA * dimension, dimension).CopyTo(weights[..dimension]);
-            allWeights.Slice(vertexB * dimension, dimension).CopyTo(weights.Slice(dimension, dimension));
+            var indicesA = allIndices.Slice(vertexA * dimension, dimension);
+            var indicesB = allIndices.Slice(vertexB * dimension, dimension);
+            var weightsA = allWeights.Slice(vertexA * dimension, dimension);
+            var weightsB = allWeights.Slice(vertexB * dimension, dimension);
             var hasA = false; var hasB = false;
             for (var i = 0; i < dimension; i++)
             {
-                if (!math.isfinite(weights[i]) || !math.isfinite(weights[dimension + i])) return false;
-                hasA |= weights[i] > 1e-8f; hasB |= weights[dimension + i] > 1e-8f;
+                if (!math.isfinite(weightsA[i]) || !math.isfinite(weightsB[i])) return false;
+                hasA |= weightsA[i] > 1e-8f; hasB |= weightsB[i] > 1e-8f;
             }
             if (!hasA && !hasB) return true;
-            var distance = SkinningCollapseMetrics.TotalVariation(indices[..dimension], weights[..dimension], indices.Slice(dimension, dimension), weights.Slice(dimension, dimension));
+            var distance = SkinningCollapseMetrics.TotalVariation(indicesA, weightsA, indicesB, weightsB);
             Span<uint> mergedIndices = stackalloc uint[dimension];
             Span<float> mergedWeights = stackalloc float[dimension];
-            if (!SkinningCollapseMetrics.TrySimulateMerged(indices[..dimension], weights[..dimension], indices.Slice(dimension, dimension), weights.Slice(dimension, dimension), ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out var discarded)) return false;
-            if (distance > protection.MaxWeightDistance || discarded > protection.MaxDiscardedWeight) return false;
+            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out var discarded)) return false;
+            if (distance > Options.SkinningProtection.MaxWeightDistance || discarded > Options.SkinningProtection.MaxDiscardedWeight) return false;
             var edgeLength = math.distance(VertexPositionBuffer[vertexA], VertexPositionBuffer[vertexB]);
             penalty = math.saturate(distance) * math.max(0f, edgeLength / math.max(normalizationScale, 1e-20f));
             return math.isfinite(penalty);
@@ -839,11 +841,20 @@ namespace Meshia.MeshSimplification
 
 
                 var originalTriangleNormal = TriangleNormals[vertexAContainingTriangleIndex];
-                var triangleNormalAfterMerge = math.cross(triangleVertexPositions.c1 - triangleVertexPositions.c0, triangleVertexPositions.c2 - triangleVertexPositions.c0);
-                triangleNormalAfterMerge = math.normalize(triangleNormalAfterMerge);
+                if (math.lengthsq(originalTriangleNormal) <= 1e-20f)
+                {
+                    continue;
+                }
+                var newCross = math.cross(triangleVertexPositions.c1 - triangleVertexPositions.c0, triangleVertexPositions.c2 - triangleVertexPositions.c0);
+                var newCrossLengthSq = math.lengthsq(newCross);
+                if (!math.isfinite(newCrossLengthSq) || newCrossLengthSq <= 1e-20f)
+                {
+                    return true;
+                }
+                var triangleNormalAfterMerge = newCross * math.rsqrt(newCrossLengthSq);
                 var dot = math.dot(originalTriangleNormal, triangleNormalAfterMerge);
 
-                if (dot < Options.MinNormalDot)
+                if (!(dot >= Options.MinNormalDot))
                 {
                     return true;
                 }
@@ -883,22 +894,19 @@ namespace Meshia.MeshSimplification
 
                 var vertexA = merge.VertexAIndex;
                 var vertexB = merge.VertexBIndex;
-                int2 vertexPair = new(math.min(vertexA, vertexB), math.max(vertexA, vertexB));
-
-                var isSmartLink = SmartLinks.Contains(vertexPair);
 
                 var vertexAIsBorderEdge = VertexIsBorderEdgeBits.IsSet(vertexA);
                 var vertexBIsBorderEdge = VertexIsBorderEdgeBits.IsSet(vertexB);
 
                 var containsBorderEdge = vertexAIsBorderEdge | vertexBIsBorderEdge;
 
+                var checkPreserved = !preserveVertexAAttributes && !UseBlenderDecimate && !UseFaQem && !Options.AllowUnsafeGeometry;
                 var preservedVertexPredicator = PreservedVertexPredicator;
 
                 var shouldPreserveVertexA = preserveVertexAAttributes ||
-                    (!UseBlenderDecimate && preservedVertexPredicator.IsPreserved(vertexA));
+                    (checkPreserved && preservedVertexPredicator.IsPreserved(vertexA));
 
-                var shouldPreserveVertexB = !preserveVertexAAttributes && !UseBlenderDecimate &&
-                    preservedVertexPredicator.IsPreserved(vertexB);
+                var shouldPreserveVertexB = checkPreserved && preservedVertexPredicator.IsPreserved(vertexB);
 
                 if (shouldPreserveVertexB)
                 {
@@ -1187,7 +1195,6 @@ namespace Meshia.MeshSimplification
                         }
                     }
                 }
-                else
                 {
                     float lerpFactor = ComputeLerpFactor(vertexA, vertexB, mergePosition);
 
@@ -1228,9 +1235,9 @@ namespace Meshia.MeshSimplification
 
         readonly float3 ComputeBarycentricCoordinate(float3x3 triangleVertexPositions, float3 position)
         {
-            var AB = triangleVertexPositions.c1 - triangleVertexPositions.c0;
-            var AC = triangleVertexPositions.c2 - triangleVertexPositions.c0;
-            var AP = position - triangleVertexPositions.c0;
+            var AB = (double3)triangleVertexPositions.c1 - (double3)triangleVertexPositions.c0;
+            var AC = (double3)triangleVertexPositions.c2 - (double3)triangleVertexPositions.c0;
+            var AP = (double3)position - (double3)triangleVertexPositions.c0;
 
             var dotABAB = math.dot(AB, AB);
             var dotABAC = math.dot(AB, AC);
@@ -1239,17 +1246,17 @@ namespace Meshia.MeshSimplification
             var dotAPAC = math.dot(AP, AC);
             var denom = dotABAB * dotACAC - dotABAC * dotABAC;
 
-            // Make sure the denominator is not too small to cause math problems
-            const float DenomEpilson = 0.00000001f;
-            if (math.abs(denom) < DenomEpilson)
+            // Use a scale-relative threshold so millimeter-scale triangles do not collapse barycentrics.
+            var minDenom = math.max(1e-24d, 1e-12d * dotABAB * dotACAC);
+            if (!math.isfinite(denom) || math.abs(denom) < minDenom)
             {
-                denom = DenomEpilson;
+                return new float3(1f, 0f, 0f);
             }
 
             var y = (dotACAC * dotAPAB - dotABAC * dotAPAC) / denom;
             var z = (dotABAB * dotAPAC - dotABAC * dotAPAB) / denom;
-            var x = 1 - y - z;
-            return new(x, y, z);
+            var x = 1d - y - z;
+            return new float3((float)x, (float)y, (float)z);
         }
 
         static void MergeVectorVertexAttribute(Span<float4> vertexAttributeData, int vertexA, int vertexB, float lerpFactor)
@@ -1328,90 +1335,116 @@ namespace Meshia.MeshSimplification
         [SkipLocalsInit]
         private void MergeBlendWeightAndIndices(int vertexA, int vertexB, float lerpFactor)
         {
-            if (VertexBlendWeightBuffer.Length != 0 && VertexBlendIndicesBuffer.Length != 0)
+            if (VertexBlendWeightBuffer.Length == 0 || VertexBlendIndicesBuffer.Length == 0 || VertexPositionBuffer.Length == 0)
             {
-                var vertexBlendWeights = VertexBlendWeightBuffer.AsSpan();
-                var vertexBlendIndices = VertexBlendIndicesBuffer.AsSpan();
+                return;
+            }
 
-                var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
+            var vertexBlendWeights = VertexBlendWeightBuffer.AsSpan();
+            var vertexBlendIndices = VertexBlendIndicesBuffer.AsSpan();
+            var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
+            if (dimension <= 0)
+            {
+                return;
+            }
 
-                Span<float> blendWeightsAB = stackalloc float[dimension * 2];
-                Span<uint> blendIndicesAB = stackalloc uint[dimension * 2];
+            var clampedLerp = math.saturate(lerpFactor);
+            var mergedBlendWeights = vertexBlendWeights.Slice(vertexA * dimension, dimension);
+            var mergedBlendIndices = vertexBlendIndices.Slice(vertexA * dimension, dimension);
 
-                var blendWeightsA = blendWeightsAB[..dimension];
-                vertexBlendWeights.Slice(vertexA * dimension, dimension).CopyTo(blendWeightsA);
-                var blendWeightsB = blendWeightsAB.Slice(dimension, dimension);
-                vertexBlendWeights.Slice(vertexB * dimension, dimension).CopyTo(blendWeightsB);
+            if (dimension <= 32)
+            {
+                Span<uint> outIndices = stackalloc uint[dimension];
+                Span<float> outWeights = stackalloc float[dimension];
+                var indicesA = vertexBlendIndices.Slice(vertexA * dimension, dimension);
+                var weightsA = vertexBlendWeights.Slice(vertexA * dimension, dimension);
+                var indicesB = vertexBlendIndices.Slice(vertexB * dimension, dimension);
+                var weightsB = vertexBlendWeights.Slice(vertexB * dimension, dimension);
 
-                var blendIndicesA = blendIndicesAB[..dimension];
-                vertexBlendIndices.Slice(vertexA * dimension, dimension).CopyTo(blendIndicesA);
-                var blendIndicesB = blendIndicesAB.Slice(dimension, dimension);
-                vertexBlendIndices.Slice(vertexB * dimension, dimension).CopyTo(blendIndicesB);
-
-                foreach (ref var weightA in blendWeightsA)
+                if (SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, clampedLerp, outIndices, outWeights, out _))
                 {
-                    weightA *= 1 - lerpFactor;
+                    outIndices.CopyTo(mergedBlendIndices);
+                    outWeights.CopyTo(mergedBlendWeights);
                 }
-                foreach (ref var weightB in blendWeightsB)
+                else
                 {
-                    weightB *= lerpFactor;
-                }
-
-                for (int a = 0; a < blendIndicesA.Length; a++)
-                {
-                    var indexA = blendIndicesA[a];
-
-                    for (int b = 0; b < blendIndicesB.Length; b++)
+                    // Zero-weight or invalid vertices must stay zero rather than dividing by zero into NaN.
+                    for (var i = 0; i < dimension; i++)
                     {
-                        var indexB = blendIndicesB[b];
-
-                        if (indexA == indexB)
-                        {
-                            ref var weightB = ref blendWeightsB[b];
-
-                            blendWeightsA[a] += weightB;
-                            weightB = float.NegativeInfinity;
-
-                            break;
-                        }
+                        mergedBlendIndices[i] = 0u;
+                        mergedBlendWeights[i] = 0f;
                     }
                 }
+                return;
+            }
 
-                var mergedBlendWeights = vertexBlendWeights.Slice(vertexA * dimension, dimension);
-                var mergedBlendIndices = vertexBlendIndices.Slice(vertexA * dimension, dimension);
-
-                for (int mergedBlendWeightIndex = 0; mergedBlendWeightIndex < dimension; mergedBlendWeightIndex++)
+            // Fallback for meshes with > 32 influences per vertex.
+            Span<float> blendWeightsAB = stackalloc float[dimension * 2];
+            Span<uint> blendIndicesAB = stackalloc uint[dimension * 2];
+            var blendWeightsA = blendWeightsAB[..dimension];
+            var blendWeightsB = blendWeightsAB.Slice(dimension, dimension);
+            var blendIndicesA = blendIndicesAB[..dimension];
+            var blendIndicesB = blendIndicesAB.Slice(dimension, dimension);
+            vertexBlendWeights.Slice(vertexA * dimension, dimension).CopyTo(blendWeightsA);
+            vertexBlendWeights.Slice(vertexB * dimension, dimension).CopyTo(blendWeightsB);
+            vertexBlendIndices.Slice(vertexA * dimension, dimension).CopyTo(blendIndicesA);
+            vertexBlendIndices.Slice(vertexB * dimension, dimension).CopyTo(blendIndicesB);
+            for (var i = 0; i < dimension; i++)
+            {
+                blendWeightsA[i] = math.max(0f, blendWeightsA[i]) * (1f - clampedLerp);
+                blendWeightsB[i] = math.max(0f, blendWeightsB[i]) * clampedLerp;
+            }
+            for (var a = 0; a < dimension; a++)
+            {
+                if (blendWeightsA[a] < 0f) continue;
+                var indexA = blendIndicesA[a];
+                for (var a2 = a + 1; a2 < dimension; a2++)
                 {
-                    var maxBlendWeightIndex = 0;
-                    var maxBlendWeight = blendWeightsAB[maxBlendWeightIndex];
-                    for (int i = 1; i < blendWeightsAB.Length; i++)
+                    if (blendWeightsA[a2] >= 0f && blendIndicesA[a2] == indexA)
                     {
-                        var blendWeight = blendWeightsAB[i];
-
-                        if (blendWeight > maxBlendWeight)
-                        {
-                            maxBlendWeight = blendWeight;
-                            maxBlendWeightIndex = i;
-                        }
+                        blendWeightsA[a] += blendWeightsA[a2];
+                        blendWeightsA[a2] = float.NegativeInfinity;
                     }
-                    mergedBlendWeights[mergedBlendWeightIndex] = maxBlendWeight;
-                    mergedBlendIndices[mergedBlendWeightIndex] = blendIndicesAB[maxBlendWeightIndex];
-
-                    blendWeightsAB[maxBlendWeightIndex] = float.NegativeInfinity;
                 }
-
-                var mergedBlendWeightSum = 0f;
-                foreach (var weight in mergedBlendWeights)
+                for (var b = 0; b < dimension; b++)
                 {
-                    mergedBlendWeightSum += weight;
+                    if (blendWeightsB[b] >= 0f && blendIndicesB[b] == indexA)
+                    {
+                        blendWeightsA[a] += blendWeightsB[b];
+                        blendWeightsB[b] = float.NegativeInfinity;
+                    }
                 }
-
-                var mergedBlendWeightNormalizer = math.rcp(mergedBlendWeightSum);
-
-                foreach (ref var weight in mergedBlendWeights)
+            }
+            var sum = 0f;
+            for (var slot = 0; slot < dimension; slot++)
+            {
+                var bestIdx = -1;
+                var bestWeight = float.NegativeInfinity;
+                for (var i = 0; i < blendWeightsAB.Length; i++)
                 {
-                    weight *= mergedBlendWeightNormalizer;
+                    if (blendWeightsAB[i] > bestWeight)
+                    {
+                        bestWeight = blendWeightsAB[i];
+                        bestIdx = i;
+                    }
                 }
+                if (bestIdx >= 0 && bestWeight > 0f)
+                {
+                    mergedBlendWeights[slot] = bestWeight;
+                    mergedBlendIndices[slot] = blendIndicesAB[bestIdx];
+                    blendWeightsAB[bestIdx] = float.NegativeInfinity;
+                    sum += bestWeight;
+                }
+                else
+                {
+                    mergedBlendWeights[slot] = 0f;
+                    mergedBlendIndices[slot] = 0u;
+                }
+            }
+            if (sum > 1e-8f)
+            {
+                var invSum = math.rcp(sum);
+                for (var i = 0; i < dimension; i++) mergedBlendWeights[i] *= invSum;
             }
         }
     }
@@ -1419,6 +1452,7 @@ namespace Meshia.MeshSimplification
 
     struct PreservedVertexPredicator
     {
+        public NativeArray<float> VertexBlendWeightBuffer;
         public NativeArray<uint> VertexBlendIndicesBuffer;
         public NativeBitArray VertexIsBorderEdgeBits;
         public NativeBitArray PreserveBorderEdgesBoneIndices;
@@ -1432,12 +1466,19 @@ namespace Meshia.MeshSimplification
                 {
                     return true;
                 }
-                if (VertexBlendIndicesBuffer.Length > 0 && PreserveBorderEdgesBoneIndices.Length > 0)
+                if (VertexBoneCount > 0 && VertexBlendIndicesBuffer.Length > 0 && PreserveBorderEdgesBoneIndices.Length > 0)
                 {
-                    var vertexBlendIndices = VertexBlendIndicesBuffer.GetSubArray(vertexIndex * VertexBoneCount, VertexBoneCount);
-                    for (int i = 0; i < vertexBlendIndices.Length; i++)
+                    var baseOffset = vertexIndex * VertexBoneCount;
+                    var hasWeights = VertexBlendWeightBuffer.Length == VertexBlendIndicesBuffer.Length;
+                    for (int i = 0; i < VertexBoneCount; i++)
                     {
-                        if (PreserveBorderEdgesBoneIndices.IsSet((int)vertexBlendIndices[i]))
+                        var offset = baseOffset + i;
+                        if (hasWeights && !(VertexBlendWeightBuffer[offset] > 0f))
+                        {
+                            continue;
+                        }
+                        var bone = (int)VertexBlendIndicesBuffer[offset];
+                        if ((uint)bone < (uint)PreserveBorderEdgesBoneIndices.Length && PreserveBorderEdgesBoneIndices.IsSet(bone))
                         {
                             return true;
                         }

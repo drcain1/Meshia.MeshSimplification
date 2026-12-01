@@ -6,13 +6,13 @@ namespace Meshia.MeshSimplification
 {
     /// <summary>
     /// Garland-Heckbert / Hoppe attribute aware quadric error metric over the 5D space
-    /// (position.xyz, weighted UV0.xy). Measures the squared distance of an extended point
+    /// (position.xyz, UV0.xy). Measures the squared distance of an extended point
     /// to the affine subspace spanned by a triangle's three extended vertices, so the error
     /// penalizes UV distortion in addition to geometric distortion.
     ///
-    /// The UV components are stored pre multiplied by the configured UV weight, so callers must
-    /// pass <c>weight * uv</c> to <see cref="ComputeError"/> and divide the solved UV from
-    /// <see cref="TrySolveOptimal"/> by the same weight.
+    /// Callers pass normalized positions and raw UV0 coordinates; external UV weighting is
+    /// applied when combining with geometric quadrics via <see cref="WithGeometry"/> or when
+    /// scaling <see cref="ComputeError"/>.
     ///
     /// Error(p, u) = [p u]^T A [p u] + 2 b^T [p u] + c, with A symmetric, stored in block form:
     /// <code>
@@ -117,25 +117,6 @@ namespace Meshia.MeshSimplification
                 Bp = a1 * e1p + a2 * e2p - p1,
                 Bu = a1 * e1u + a2 * e2u - weightedUv1,
                 C = math.dot(p1, p1) + math.dot(weightedUv1, weightedUv1) - a1 * a1 - a2 * a2,
-            };
-        }
-
-        /// <summary>
-        /// Builds a position only plane quadric (UV components are unconstrained).
-        /// Used to constrain border vertices the same way the geometric quadric does.
-        /// </summary>
-        public static FaQemUvQuadric FromPositionPlane(double3 normal, double3 pointOnPlane)
-        {
-            var d = -math.dot(normal, pointOnPlane);
-            return new FaQemUvQuadric
-            {
-                App = Outer(normal, normal),
-                Apu0 = double3.zero,
-                Apu1 = double3.zero,
-                Auu = double2x2.zero,
-                Bp = d * normal,
-                Bu = double2.zero,
-                C = d * d,
             };
         }
 

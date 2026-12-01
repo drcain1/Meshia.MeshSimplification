@@ -38,10 +38,25 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     source.boneWeights = Enumerable.Repeat(new BoneWeight
                         { boneIndex0 = 0, weight0 = .75f, boneIndex1 = 1, weight1 = .25f }, source.vertexCount).ToArray();
                 }
-                var keyType = ma.GetType(ns + "TargetProp");
-                var key = Activator.CreateInstance(keyType);
-                keyType.GetField("TargetObject").SetValue(key, renderer);
-                keyType.GetField("PropertyName").SetValue(key, "deletedMeshByMask.Cut");
+                var computePlan = ma.GetType(ns + "NaNimationFilter")
+                    .GetMethod("ComputeNaNPlan", BindingFlags.Static | BindingFlags.NonPublic);
+                if (computePlan == null) Assert.Ignore("MA ComputeNaNPlan method unavailable.");
+                Type keyType;
+                object key;
+                if (computePlan.IsGenericMethodDefinition)
+                {
+                    keyType = typeof(string);
+                    key = "deletedMeshByMask.Cut";
+                    computePlan = computePlan.MakeGenericMethod(keyType);
+                }
+                else
+                {
+                    keyType = ma.GetType(ns + "TargetProp");
+                    if (keyType == null) Assert.Ignore("MA TargetProp type unavailable.");
+                    key = Activator.CreateInstance(keyType);
+                    keyType.GetField("TargetObject").SetValue(key, renderer);
+                    keyType.GetField("PropertyName").SetValue(key, "deletedMeshByMask.Cut");
+                }
                 var selectorType = ma.GetType(ns + "VertexFilterByShape");
                 var ctor = selectorType.GetConstructors().Single(c => c.GetParameters()[0].ParameterType == typeof(string));
                 var mode = Enum.ToObject(ctor.GetParameters()[2].ParameterType, 0);
@@ -50,8 +65,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(tupleType));
                 list.Add(Activator.CreateInstance(tupleType, key, selector));
                 object[] args = { renderer, source, list };
-                var plan = (IDictionary)ma.GetType(ns + "NaNimationFilter")
-                    .GetMethod("ComputeNaNPlan", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, args);
+                var plan = (IDictionary)computePlan.Invoke(null, args);
                 cut = (Mesh)args[1];
                 Assert.Greater(plan.Count, 0);
                 Assert.Greater(cut.bindposeCount, 1);

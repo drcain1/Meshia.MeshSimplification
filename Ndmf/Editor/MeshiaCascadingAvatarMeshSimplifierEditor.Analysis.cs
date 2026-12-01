@@ -1,0 +1,535 @@
+#nullable enable
+#if ENABLE_MODULAR_AVATAR
+
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEditor;
+using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using nadena.dev.ndmf;
+using nadena.dev.ndmf.platform;
+using nadena.dev.ndmf.preview;
+using nadena.dev.ndmf.runtime;
+using UnityEngine.UIElements;
+
+namespace Meshia.MeshSimplification.Ndmf.Editor
+{
+    internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
+    {
+        internal enum BuildFitStop
+        {
+            Measured, WithinBudget, Cancelled, Failed, NoProgress, NoCapacity, Limit
+        }
+
+        // A fitting run commits only a verified target-range result. All other
+        // exits roll back every trial, not merely the last unsuccessful step.
+        internal static BuildFitStop RunBoundedBuildFit(bool autoAdjust, int budget,
+            Func<int, bool> cancelBeforeBuild, Func<int?> measure, Func<bool> correct, Action? rollback = null,
+            int? initialEstimate = null)
+        {
+            var maxBuilds = autoAdjust ? 4 : 1;
+            long previousDistance = long.MaxValue;
+            var attemptedCorrection = false;
+            BuildFitStop Finish(BuildFitStop stop)
+            {
+                if (attemptedCorrection && stop != BuildFitStop.WithinBudget && stop != BuildFitStop.Measured)
+                    rollback?.Invoke();
+                return stop;
+            }
+            try
+            {
+                if (cancelBeforeBuild(0)) return Finish(BuildFitStop.Cancelled);
+                if (autoAdjust && initialEstimate.HasValue &&
+                    (initialEstimate.Value > budget || (long)budget - initialEstimate.Value > Math.Max(1, budget / 1000)))
+                {
+                    // Planning may use the last build plus measured mesh changes.
+                    // It never counts as verification, including when no safe
+                    // correction is found. Always run the complete pipeline next.
+                    attemptedCorrection = true;
+                    correct();
+                }
+                for (var pass = 0; pass < maxBuilds; pass++)
+                {
+                    var measured = measure();
+                    if (!measured.HasValue) return Finish(BuildFitStop.Failed);
+                    if (!autoAdjust) return Finish(BuildFitStop.Measured);
+                    var excess = (long)measured.Value - budget;
+                    var distance = excess > 0 ? excess : Math.Max(0, -excess - Math.Max(1, budget / 1000));
+                    if (distance == 0) return Finish(BuildFitStop.WithinBudget);
+                    if (distance >= previousDistance) return Finish(BuildFitStop.NoProgress);
+                    if (pass + 1 == maxBuilds) return Finish(BuildFitStop.Limit);
+                    if (cancelBeforeBuild(pass + 1)) return Finish(BuildFitStop.Cancelled);
+                    attemptedCorrection = true;
+                    if (!correct()) return Finish(BuildFitStop.NoCapacity);
+                    previousDistance = distance;
+                }
+                return Finish(BuildFitStop.Limit);
+            }
+            catch
+            {
+                if (attemptedCorrection) rollback?.Invoke();
+                throw;
+            }
+        }
+
+        private void AnalyzeNdmfBuild(Button button)
+        {
+            if (s_analysisInProgress) return;
+            lastAnalysisReduction = 0;
+            lastAnalysisRunMessage = string.Empty;
+            var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform);
+            if (avatarRoot == null)
+            {
+                StoreBuildAnalysisResult(Target, new BuildAnalysisResult(
+                    0, 0, CurrentAnalysisRevision, "Could not find the avatar root."));
+                return;
+            }
+
+            var originalButtonText = button.text;
+            var previousDisablePreviewDepth = NDMFPreview.DisablePreviewDepth;
+            var autoAdjust = Target.AutoAdjustEnabled;
+            var maxBuilds = autoAdjust ? 4 : 1;
+            var completed = 0;
+            var allocatedBeforeBuild = 0;
+            var startingAllocations = Target.Entries.Select(entry => entry.TargetTriangleCount).ToArray();
+            var startingReserve = Target.BuildTriangleReserve;
+            fitStartingTargets = (int[])startingAllocations.Clone();
+            fitCutBudgetReferences.Clear();
+            fitStartingOutputs = null;
+            BuildAnalysisResult? startingAnalysis = null;
+            var startingAnalysisVerified = false;
+            retainedStartingMeshes = null;
+            void RestoreStartingAllocations()
+            {
+                if (Target.BuildTriangleReserve == startingReserve &&
+                    Target.Entries.Select(entry => entry.TargetTriangleCount).SequenceEqual(startingAllocations)) return;
+                Undo.RecordObject(Target, Tr("Correct allocations from build"));
+                for (var i = 0; i < startingAllocations.Length; i++)
+                    Target.Entries[i].TargetTriangleCount = startingAllocations[i];
+                Target.BuildTriangleReserve = startingReserve;
+                if (measuredMeshes != retainedStartingMeshes) measuredMeshes?.Dispose();
+                measuredMeshes = retainedStartingMeshes;
+                EditorUtility.SetDirty(Target);
+                serializedObject.Update();
+                SessionState.SetInt(AnalysisRevisionSessionKey, CurrentAnalysisRevision + 1);
+                DownstreamTriangleEstimator.Invalidate();
+                if (startingAnalysis is { } baseline)
+                    StoreBuildAnalysisResult(Target, new BuildAnalysisResult(baseline.TriangleCount,
+                        baseline.EstimatedBeforeDownstreamTriangleCount,
+                        startingAnalysisVerified ? CurrentAnalysisRevision : baseline.Revision, baseline.Error, baseline.Allocations));
+            }
+            Undo.IncrementCurrentGroup();
+            var undoGroup = Undo.GetCurrentGroup();
+            s_analysisInProgress = true;
+            NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
+            button.SetEnabled(false);
+            button.text = Tr("Analyzing...");
+            try
+            {
+                // Keep a genuine baseline for rollback. A projected count must
+                // never be stored or restored as a verified build result.
+                // Old allocations were made before permanent cuts were visible to
+                // Meshia. Obtain their untouched build baseline before any fitting.
+                var needsCutMigration = Target.Entries.Any(entry => entry.Enabled && !entry.Fixed &&
+                    entry.CutBudgetVersion == 0 && entry.GetTargetRenderer(Target) is { } renderer &&
+                    RendererUtility.GetMesh(renderer) is { } mesh &&
+                    CutMeshPreparation.PreparedTriangleCount(renderer, mesh,
+                        entry.CreateTarget(mesh.GetTriangleCount()), entry.Options) < mesh.GetTriangleCount());
+                var prepared = needsCutMigration ? null : PrepareBuildEstimate();
+                if (prepared.HasValue)
+                {
+                    if (TryGetBuildAnalysisResult(Target, out var previous))
+                    {
+                        startingAnalysis = previous;
+                        startingAnalysisVerified = previous.Revision == CurrentAnalysisRevision &&
+                            previous.Allocations is { } snapshot && snapshot.Counts.SequenceEqual(CaptureAllocations().Counts);
+                    }
+                    retainedStartingMeshes = measuredMeshes;
+                    fitStartingOutputs = prepared.Value.Allocations?.Outputs;
+                }
+                allocatedBeforeBuild = GetTotalSimplifiedTriangleCount(false);
+                var stop = RunBoundedBuildFit(autoAdjust, Target.TargetTriangleCount,
+                    pass => EditorUtility.DisplayCancelableProgressBar("Meshia",
+                        Format("Analyzing build {0} of {1}. Cancel stops before the next build.", pass + 1, maxBuilds),
+                        (float)pass / maxBuilds),
+                    () =>
+                    {
+                        lastAnalysisReduction = 0;
+                        allocatedBeforeBuild = GetTotalSimplifiedTriangleCount(false);
+                        prepared = null;
+                        var analysis = MeasureNdmfBuild(avatarRoot.gameObject);
+                        StoreBuildAnalysisResult(Target, analysis);
+                        if (completed == 0 && string.IsNullOrEmpty(analysis.Error) &&
+                            Target.Entries.Select(entry => entry.TargetTriangleCount).SequenceEqual(startingAllocations) &&
+                            Target.BuildTriangleReserve == startingReserve)
+                        {
+                            startingAnalysis = analysis;
+                            startingAnalysisVerified = true;
+                            fitStartingOutputs = analysis.Allocations?.Outputs?.ToArray();
+                            if (fitStartingOutputs != null && fitStartingTargets != null)
+                                MeasuredMeshBudget.RebaseCutBudgets(fitStartingTargets, fitStartingOutputs, fitCutBudgetReferences);
+                            if (retainedStartingMeshes != measuredMeshes) retainedStartingMeshes?.Dispose();
+                            retainedStartingMeshes = measuredMeshes;
+                        }
+                        completed++;
+                        return string.IsNullOrEmpty(analysis.Error) ? (int?)analysis.TriangleCount : null;
+                    },
+                    () => ApplyAnalyzedBudgetCorrection(allocatedBeforeBuild, prepared),
+                    RestoreStartingAllocations, prepared?.TriangleCount);
+                if (stop != BuildFitStop.WithinBudget && stop != BuildFitStop.Measured)
+                    failedEstimate = string.Empty;
+                if (stop == BuildFitStop.WithinBudget && fitCutBudgetReferences.Count != 0)
+                {
+                    Undo.RecordObject(Target, Tr("Correct allocations from build"));
+                    foreach (var index in fitCutBudgetReferences.Keys) Target.Entries[index].CutBudgetVersion = 1;
+                    EditorUtility.SetDirty(Target);
+                    serializedObject.Update();
+                }
+                var reason = stop switch
+                {
+                    BuildFitStop.WithinBudget => Tr("Target range reached."),
+                    BuildFitStop.Cancelled => Tr("Cancelled. Kept the allocations from before this run."),
+                    BuildFitStop.Failed => Tr("A trial build failed. Kept the starting allocations; any displayed baseline result belongs to those settings."),
+                    BuildFitStop.NoProgress => Tr("Fitting stopped improving. Restored all allocations and the allowance from before this run."),
+                    BuildFitStop.NoCapacity => Tr("Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections."),
+                    BuildFitStop.Limit => Tr("Reached the four-build limit without fitting. Restored the starting allocations and their measured result."),
+                    _ => string.Empty,
+                };
+                lastAnalysisRunMessage = Format("Builds analyzed: {0}.", completed) + " " + reason;
+                lastAnalysisRunRevision = CurrentAnalysisRevision;
+            }
+            catch (OperationCanceledException)
+            {
+                RestoreStartingAllocations();
+                lastAnalysisRunMessage = Tr("Cancelled. Kept the allocations from before this run.");
+                lastAnalysisRunRevision = CurrentAnalysisRevision;
+            }
+            catch (Exception exception)
+            {
+                RestoreStartingAllocations();
+                Debug.LogException(exception, Target);
+                lastAnalysisRunMessage = Tr("Analysis interrupted. Restored the starting allocations; analyze again if their result is out of date.");
+                lastAnalysisRunRevision = CurrentAnalysisRevision;
+                failedEstimate = string.Empty;
+            }
+            finally
+            {
+                EditorUtility.ClearProgressBar();
+                NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth;
+                button.text = originalButtonText;
+                button.SetEnabled(true);
+                if (retainedStartingMeshes != measuredMeshes) retainedStartingMeshes?.Dispose();
+                retainedStartingMeshes = null;
+                fitStartingTargets = fitStartingOutputs = null;
+                fitCutBudgetReferences.Clear();
+                try
+                {
+                    // Drain generated Undo records while the analysis guard is active.
+                    Undo.FlushUndoRecordObjects();
+                    Undo.CollapseUndoOperations(undoGroup);
+                }
+                finally
+                {
+                    EditorApplication.delayCall += CompleteTriangleAnalysis;
+                    UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+                }
+            }
+        }
+
+        private BuildAnalysisResult MeasureNdmfBuild(GameObject avatarRoot)
+        {
+            var allocations = CaptureAllocations();
+            var previousInputsValid = HasMeasuredInputs(allocations.Settings);
+            EnsureFinalResponseSettings(allocations.Settings);
+            allocations.Outputs = Enumerable.Repeat(-1, Target.Entries.Count).ToArray();
+            var captured = new MeasuredMeshSet { Settings = allocations.Settings, InputRevision = meshInputRevision };
+            GameObject? clone = null;
+            MeshiaCascadingAvatarMeshSimplifier? cloneComponent = null;
+            void CaptureMesh(GameObject root, Renderer renderer, Mesh source, MeshSimplificationTarget targetValue,
+                MeshSimplifierOptions options, System.Collections.BitArray? preserve, Mesh output, FaQemCountProfile? profile,
+                ProtectedVertexSelection? protection)
+            {
+                if (root != clone || cloneComponent == null) return;
+                var index = cloneComponent.Entries.FindIndex(entry => entry.Enabled && entry.GetTargetRenderer(cloneComponent) == renderer);
+                if (index < 0) return;
+                var entry = Target.Entries[index];
+                var uncutSource = RendererUtility.GetMesh(renderer);
+                if (protection == null && fitStartingTargets != null && entry.CutBudgetVersion == 0 && !entry.Fixed &&
+                    !fitCutBudgetReferences.ContainsKey(index) && uncutSource != null &&
+                    source.GetTriangleCount() < uncutSource.GetTriangleCount())
+                {
+                    var legacyOutput = new Mesh();
+                    try
+                    {
+                        MeshSimplifier.Simplify(uncutSource, targetValue, options, preserve, legacyOutput);
+                        using var legacyCut = CutMeshPreparation.Prepare(renderer, legacyOutput, targetValue, options);
+                        fitCutBudgetReferences[index] = legacyCut.Mesh.GetTriangleCount();
+                    }
+                    finally { DestroyImmediate(legacyOutput); }
+                }
+                var sourceCopy = Instantiate(source);
+                sourceCopy.hideFlags = HideFlags.HideAndDontSave;
+                var sourceCount = sourceCopy.GetTriangleCount();
+                var bones = preserve == null ? null : (System.Collections.BitArray)preserve.Clone();
+                var requested = Target.Entries[index].TargetTriangleCount;
+                var produced = output.GetTriangleCount();
+                allocations.Outputs[index] = produced;
+                if (captured.Meshes.TryGetValue(index, out var old)) old.Dispose();
+                var unsupportedMaskedAlgorithm = protection != null && protection.Count > 0 &&
+                    entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem;
+                if (unsupportedMaskedAlgorithm)
+                {
+                    // Non-FA-QEM entries with active masks stay unchanged in build; do not
+                    // fabricate reducible FA-QEM curves for budget fitting.
+                    captured.Meshes[index] = new MeasuredMeshResponse(index, sourceCount, requested, produced,
+                        _ => produced, sourceCopy, _ => System.Threading.Tasks.Task.FromResult(produced));
+                    return;
+                }
+                captured.Meshes[index] = new MeasuredMeshResponse(index, sourceCount, requested, produced, count =>
+                {
+                    var destination = new Mesh();
+                    try
+                    {
+                        var trial = targetValue;
+                        trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
+                            ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
+                        MeshSimplifier.SimplifyWithReport(sourceCopy, trial, options, bones, destination, protection);
+                        return destination.GetTriangleCount();
+                    }
+                    finally { DestroyImmediate(destination); }
+                }, sourceCopy, async count =>
+                {
+                    var destination = new Mesh();
+                    try
+                    {
+                        var trial = targetValue;
+                        trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
+                            ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
+                        await MeshSimplifier.SimplifyAsync(sourceCopy, trial, options, bones, destination, protection: protection);
+                        return destination.GetTriangleCount();
+                    }
+                    finally { DestroyImmediate(destination); }
+                }, profile,
+                    targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                        ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, options, bones, protection) : null,
+                    targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                        ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones, protection: protection) : null);
+            }
+            var finalTriangleCount = 0;
+            var estimate = GetTotalEstimatedFinalTriangleCount(true);
+            string? error = null;
+            try
+            {
+                clone = Instantiate(avatarRoot);
+                clone.name = $"{avatarRoot.name} (Meshia Triangle Analysis)";
+                clone.SetActive(true);
+                var componentPath = AnimationUtility.CalculateTransformPath(Target.transform, avatarRoot.transform);
+                var cloneTransform = string.IsNullOrEmpty(componentPath) ? clone.transform : clone.transform.Find(componentPath);
+                var componentIndex = Array.IndexOf(Target.GetComponents<MeshiaCascadingAvatarMeshSimplifier>(), Target);
+                cloneComponent = cloneTransform == null ? null : cloneTransform.GetComponents<MeshiaCascadingAvatarMeshSimplifier>().ElementAtOrDefault(componentIndex);
+                NdmfPlugin.MeshMeasured += CaptureMesh;
+                var buildContext = AvatarProcessor.ProcessAvatar(clone, AmbientPlatform.CurrentPlatform);
+                if (!buildContext.Successful) error = "Build reported errors; count may be incomplete.";
+                foreach (var renderer in clone.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer is MeshRenderer or SkinnedMeshRenderer && RendererUtility.GetMesh(renderer) is { } mesh)
+                        finalTriangleCount += mesh.GetTriangleCount();
+                }
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, Target);
+                error = exception.Message;
+            }
+            finally
+            {
+                NdmfPlugin.MeshMeasured -= CaptureMesh;
+                if (clone != null) DestroyImmediate(clone);
+                try
+                {
+                    AvatarProcessor.CleanTemporaryAssets();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception, Target);
+                    error ??= exception.Message;
+                }
+                // Build plugin Undo records must not invalidate the next sample.
+                Undo.FlushUndoRecordObjects();
+            }
+            if (string.IsNullOrEmpty(error))
+            {
+                if (measuredMeshes != retainedStartingMeshes) measuredMeshes?.Dispose();
+                measuredMeshes = captured;
+                failedEstimate = string.Empty;
+            }
+            else captured.Dispose();
+            if (previousInputsValid && string.IsNullOrEmpty(error) && TryGetBuildAnalysisResult(Target, out var previous) &&
+                string.IsNullOrEmpty(previous.Error) && previous.Allocations is { } before && before.Settings == allocations.Settings)
+            {
+                if (MeasuredMeshBudget.TryLearnFinalScale(before.Counts, allocations.Counts, before.Outputs, allocations.Outputs,
+                    previous.TriangleCount, finalTriangleCount, out var index, out var scale))
+                    finalResponseScales[index] = scale;
+                else if (index >= 0) finalResponseScales.Remove(index);
+            }
+            return new BuildAnalysisResult(finalTriangleCount, estimate, CurrentAnalysisRevision, error, allocations);
+        }
+
+        private void EnsureFinalResponseSettings(string settings)
+        {
+            if (finalResponseInputRevision == meshInputRevision && finalResponseSettings == settings) return;
+            finalResponseScales.Clear();
+            finalResponseSettings = settings;
+            finalResponseInputRevision = meshInputRevision;
+        }
+
+        private BuildAnalysisResult? PrepareBuildEstimate()
+        {
+            if (!Target.AutoAdjustEnabled || !TryGetBuildAnalysisResult(Target, out var baseline) ||
+                !string.IsNullOrEmpty(baseline.Error) || baseline.Allocations is not { } previous) return null;
+            var current = CaptureAllocations();
+            if (!HasMeasuredInputs(current.Settings) || previous.Settings != current.Settings ||
+                previous.Counts.Length != current.Counts.Length || previous.Outputs.Length != current.Counts.Length) return null;
+            EnsureFinalResponseSettings(current.Settings);
+            current.Outputs = (int[])previous.Outputs.Clone();
+            long projected = baseline.TriangleCount;
+            for (var i = 0; i < current.Counts.Length; i++)
+            {
+                if (current.Counts[i] == previous.Counts[i]) continue;
+                if (previous.Outputs[i] < 0 || !measuredMeshes!.Meshes.TryGetValue(i, out var mesh)) return null;
+                if (EditorUtility.DisplayCancelableProgressBar("Meshia", Tr("Measuring mesh responses..."),
+                    i / (float)Math.Max(1, current.Counts.Length))) throw new OperationCanceledException();
+                current.Outputs[i] = mesh.Measure(current.Counts[i]);
+                var scale = finalResponseScales.TryGetValue(i, out var observed) ? observed : 1;
+                projected += (long)Math.Round(((long)current.Outputs[i] - previous.Outputs[i]) * scale);
+            }
+            return new BuildAnalysisResult((int)Math.Max(0, Math.Min(int.MaxValue, projected)),
+                baseline.EstimatedBeforeDownstreamTriangleCount, CurrentAnalysisRevision, null, current);
+        }
+
+        private bool ApplyAnalyzedBudgetCorrection(int analyzedAllocation, BuildAnalysisResult? prepared = null)
+        {
+            var hasAnalysis = TryGetBuildAnalysisResult(Target, out var analysis);
+            if (prepared.HasValue) { analysis = prepared.Value; hasAnalysis = true; }
+            if (!Target.AutoAdjustEnabled || !hasAnalysis ||
+                analysis.Revision != CurrentAnalysisRevision || !string.IsNullOrEmpty(analysis.Error) ||
+                GetTotalSimplifiedTriangleCount(false) != analyzedAllocation) return false;
+            var settings = CaptureAllocations().Settings;
+            if (!HasMeasuredInputs(settings)) return false;
+            var tolerance = Math.Max(1, Target.TargetTriangleCount / 1000);
+            var difference = (long)Target.TargetTriangleCount - analysis.TriangleCount;
+            if (difference >= 0 && difference <= tolerance) return false;
+            // Leave room for indivisible collapses in either direction. A plan
+            // landing two triangles over must not cost another whole build.
+            difference -= tolerance / 2;
+            var candidates = measuredMeshes!.Meshes.Values.Where(mesh =>
+                mesh.Index < Target.Entries.Count && Target.Entries[mesh.Index].Enabled && !Target.Entries[mesh.Index].Fixed).ToArray();
+            var targets = Target.Entries.Select(entry => entry.TargetTriangleCount).ToArray();
+            if (candidates.Length == 0) return false;
+            EnsureFinalResponseSettings(settings);
+            var plan = MeasuredMeshBudget.Plan(candidates, targets, difference,
+                () => EditorUtility.DisplayCancelableProgressBar("Meshia", Tr("Measuring mesh responses..."), .5f),
+                fitStartingTargets, fitStartingOutputs, finalResponseScales);
+            if (plan.Count == 0) return false;
+            Undo.RecordObject(Target, Tr("Correct allocations from build"));
+            foreach (var item in plan) Target.Entries[item.Key].TargetTriangleCount = item.Value;
+            var allocated = GetTotalSimplifiedTriangleCount(false);
+            Target.BuildTriangleReserve = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, (long)Target.TargetTriangleCount - allocated));
+            EditorUtility.SetDirty(Target);
+            serializedObject.Update();
+            lastAnalysisReduction = analyzedAllocation - allocated;
+            Undo.FlushUndoRecordObjects();
+            SessionState.SetInt(AnalysisRevisionSessionKey, CurrentAnalysisRevision + 1);
+            DownstreamTriangleEstimator.Invalidate();
+            return true;
+        }
+
+        private static void CompleteTriangleAnalysis()
+        {
+            try
+            {
+                // Build plugins can record Undo changes on generated materials and
+                // animation assets. Unity may deliver those records after delayCall;
+                // drain them while invalidation is still suppressed for this build.
+                Undo.FlushUndoRecordObjects();
+            }
+            finally
+            {
+                s_analysisInProgress = false;
+            }
+        }
+
+        private static bool TryGetBuildAnalysisResult(
+            MeshiaCascadingAvatarMeshSimplifier target,
+            out BuildAnalysisResult result)
+        {
+            var key = GetBuildAnalysisResultKey(target);
+            if (BuildAnalysisCache.TryGetValue(key, out result))
+            {
+                return true;
+            }
+
+            var json = SessionState.GetString(key, string.Empty);
+            if (string.IsNullOrEmpty(json) || JsonUtility.FromJson<SerializedBuildAnalysisResult>(json) is not { } stored)
+            {
+                result = default;
+                return false;
+            }
+
+            result = new BuildAnalysisResult(
+                stored.TriangleCount,
+                stored.EstimatedBeforeDownstreamTriangleCount,
+                stored.Revision,
+                string.IsNullOrEmpty(stored.Error) ? null : stored.Error, stored.Allocations);
+            BuildAnalysisCache[key] = result;
+            return true;
+        }
+
+        private static void StoreBuildAnalysisResult(
+            MeshiaCascadingAvatarMeshSimplifier target,
+            BuildAnalysisResult result)
+        {
+            var key = GetBuildAnalysisResultKey(target);
+            BuildAnalysisCache[key] = result;
+            SessionState.SetString(key, JsonUtility.ToJson(new SerializedBuildAnalysisResult
+            {
+                TriangleCount = result.TriangleCount,
+                EstimatedBeforeDownstreamTriangleCount = result.EstimatedBeforeDownstreamTriangleCount,
+                Revision = result.Revision,
+                Error = result.Error,
+                Allocations = result.Allocations,
+            }));
+        }
+
+        private static string GetBuildAnalysisResultKey(MeshiaCascadingAvatarMeshSimplifier target)
+        {
+            var cacheKey = (target.GetInstanceID(), target.gameObject.scene.handle);
+            if (!BuildAnalysisKeyCache.TryGetValue(cacheKey, out var result))
+            {
+                result = AnalysisResultSessionKeyPrefix + GlobalObjectId.GetGlobalObjectIdSlow(target);
+                BuildAnalysisKeyCache[cacheKey] = result;
+            }
+            return result;
+        }
+
+        private static bool TryGetAnalyzedCalibration(
+            MeshiaCascadingAvatarMeshSimplifier target,
+            out BuildAnalysisResult calibration,
+            out bool stale)
+        {
+            if (TryGetBuildAnalysisResult(target, out calibration) &&
+                calibration.TriangleCount > 0 &&
+                calibration.EstimatedBeforeDownstreamTriangleCount > 0 &&
+                string.IsNullOrEmpty(calibration.Error))
+            {
+                stale = calibration.Revision != CurrentAnalysisRevision;
+                return true;
+            }
+
+            stale = false;
+            return false;
+        }
+    }
+}
+
+#endif

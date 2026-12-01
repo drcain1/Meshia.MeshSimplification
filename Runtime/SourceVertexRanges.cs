@@ -10,8 +10,23 @@ namespace Meshia.MeshSimplification
         // no vertex-count limit or borrowed native allocation is introduced.
         private FixedList512Bytes<uint> first, second;
         private int count;
+        public readonly int RangeCount => count;
         public readonly int Length => count * 2;
         private readonly uint Word(int i) => i < first.Length ? first[i] : second[i - first.Length];
+        internal readonly bool TryReadNext(ref int wordOffset, out int start, out int end)
+        {
+            if (wordOffset >= first.Length + second.Length)
+            {
+                start = end = 0;
+                return false;
+            }
+            var word = Word(wordOffset++);
+            int length;
+            if ((word & 1) == 0) { start = (int)(word >> 17); length = (int)((word >> 1) & 65535); }
+            else { start = (int)(word >> 1); length = (int)Word(wordOffset++); }
+            end = start + length;
+            return true;
+        }
         public readonly int this[int index]
         {
             get

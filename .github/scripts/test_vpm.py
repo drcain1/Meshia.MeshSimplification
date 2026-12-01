@@ -110,6 +110,13 @@ class DistributionTests(unittest.TestCase):
                 vpm.validate_source_paths([name])
         vpm.validate_source_paths(vpm.package_paths() + vpm.source_paths())
 
+    def test_manifest_url_is_forbidden_and_compiled_meta_files_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "download URL"):
+            vpm.validate(dict(self.manifest, url="https://example.com/pkg.zip"), self.settings)
+        for name in ("Plugins/native.dll.meta", "Plugins/libfoo.so.meta"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "compiled artifacts"):
+                vpm.validate_source_paths([name])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -160,6 +160,56 @@ namespace Meshia.MeshSimplification.Tests
             bits[0] = false;
             Assert.IsTrue(selection[0]);
             Assert.AreEqual(selection, new ProtectedVertexSelection(new[]{true, false}));
+            Assert.Throws<ArgumentNullException>(() => new ProtectedVertexSelection(null!));
+        }
+
+        [Test]
+        public void ShouldProtectEarVertexFromOppositeEdgeCollapse()
+        {
+            // Vertex 0 is an ear/corner vertex whose only incident triangle is (0, 1, 2).
+            // Edge (1, 2) is unprotected and shared with (2, 1, 3) plus surrounding triangles.
+            var source = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0.5f, 1f, 0f),  // 0: protected ear
+                    new Vector3(0f, 0f, 0f),    // 1: unprotected
+                    new Vector3(1f, 0f, 0f),    // 2: unprotected
+                    new Vector3(0.5f, -1f, 0f), // 3: unprotected
+                    new Vector3(-1f, -1f, 0f),  // 4: unprotected
+                    new Vector3(2f, -1f, 0f),   // 5: unprotected
+                },
+                triangles = new[]
+                {
+                    0, 1, 2,
+                    2, 1, 3,
+                    1, 4, 3,
+                    3, 5, 2,
+                },
+            };
+            source.RecalculateNormals();
+            var output = new Mesh();
+            var direct = new Mesh();
+            try
+            {
+                var protection = new ProtectedVertexSelection(new[] { true, false, false, false, false, false });
+                var options = MeshSimplifierOptions.Default.WithoutProtections();
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                var history = MeshSimplifier.SimplifyWithHistory(source, target, options, null, output, protection);
+                var mappedIndex = Array.IndexOf(history.OutputVertexToSourceVertex, 0);
+                Assert.GreaterOrEqual(mappedIndex, 0, "Collapsing opposite edge (1, 2) must not delete protected ear vertex 0.");
+                Assert.AreEqual(source.vertices[0], output.vertices[mappedIndex]);
+
+                MeshSimplifier.Simplify(source, target, options, direct, protection);
+                CollectionAssert.AreEqual(output.vertices, direct.vertices);
+                CollectionAssert.AreEqual(output.triangles, direct.triangles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+                Object.DestroyImmediate(direct);
+            }
         }
     }
 }

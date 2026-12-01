@@ -1,0 +1,534 @@
+#nullable enable
+#if ENABLE_MODULAR_AVATAR
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using UnityEngine;
+using UnityEditor;
+using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using UnityEngine.UIElements;
+
+namespace Meshia.MeshSimplification.Ndmf.Editor
+{
+    internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
+    {
+        private static readonly Texture?[] SpinnerFrames = new Texture?[12];
+        private static readonly Regex CutBudgetVersionRegex = new("\"CutBudgetVersion\":-?\\d+", RegexOptions.Compiled);
+        private static readonly Regex AllocationNumberRegex = new("\"(?:TargetTriangleCount|BuildTriangleReserve)\":-?\\d+", RegexOptions.Compiled);
+        private static readonly Regex AutoAdjustRegex = new("\"AutoAdjustEnabled\":(?:true|false)", RegexOptions.Compiled);
+
+        private static Texture? GetSpinnerFrame(int frame)
+        {
+            return SpinnerFrames[frame] ??= EditorGUIUtility.IconContent($"WaitSpin{frame:00}")?.image;
+        }
+
+        private void AddBackgroundCalculationIndicator(VisualElement root)
+        {
+            var header = root.Q<Foldout>("EstimatesAndBuildDetails").Q<Toggle>();
+            var indicator = new VisualElement { name = "BackgroundCalculationIndicator", pickingMode = PickingMode.Ignore };
+            indicator.style.flexDirection = FlexDirection.Row;
+            indicator.style.alignItems = Align.Center;
+            indicator.style.marginLeft = 8;
+            indicator.style.flexShrink = 0;
+            indicator.style.visibility = Visibility.Hidden;
+            var spinner = new Image { name = "BackgroundCalculationSpinner", pickingMode = PickingMode.Ignore };
+            spinner.style.width = spinner.style.height = 12;
+            spinner.style.marginRight = 3;
+            indicator.Add(spinner);
+            var label = new Label { name = "BackgroundCalculationLabel", pickingMode = PickingMode.Ignore };
+            label.style.fontSize = 11;
+            indicator.Add(label);
+            // Keep the badge in the foldout header, including when the body is collapsed.
+            // Hidden (rather than removed) reserves its width so the heading never jumps.
+            header.Add(indicator);
+            root.schedule.Execute(() => RefreshBackgroundCalculationIndicator(root)).Every(100);
+            RefreshBackgroundCalculationIndicator(root);
+        }
+
+        private void RefreshBackgroundCalculationIndicator(VisualElement root)
+        {
+            var indicator = root.Q<VisualElement>("BackgroundCalculationIndicator");
+            if (indicator == null) return;
+            var previewBusy = false;
+            if (this != null && target != null && MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled())
+            {
+                var entries = Target.Entries;
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var entry = entries[i];
+                    if (entry.Enabled && entry.GetTargetRenderer(Target) is { } renderer && PreviewActivity.IsPending(renderer))
+                    {
+                        previewBusy = true;
+                        break;
+                    }
+                }
+            }
+            var busy = this != null && target != null && !s_analysisInProgress &&
+                (pendingOutputIndex >= 0 || estimateScheduled || estimateRunning || previewBusy);
+            indicator.style.visibility = busy ? Visibility.Visible : Visibility.Hidden;
+            if (!busy) return;
+            root.Q<Label>("BackgroundCalculationLabel").text = previewBusy && pendingOutputIndex < 0 && !estimateRunning
+                ? Tr("Updating preview...") : Tr("Calculating...");
+            var frame = (int)(EditorApplication.timeSinceStartup * 10) % 12;
+            root.Q<Image>("BackgroundCalculationSpinner").image = GetSpinnerFrame(frame);
+        }
+
+        private void RefreshPreviewShortfalls(VisualElement root)
+        {
+            if (target == null || !AreCalculationDetailsVisible(root)) return;
+            var panel = root.Q<VisualElement>("PreviewShortfalls");
+            // A complete, current build supersedes per-mesh preview estimates, even
+            // when the final avatar is over budget. The analyzed count reports that.
+            if (TryGetBuildAnalysisResult(Target, out var analysis) &&
+                analysis.Revision == CurrentAnalysisRevision && string.IsNullOrEmpty(analysis.Error))
+            {
+                panel.style.display = DisplayStyle.None;
+                return;
+            }
+
+            var shortfalls = 0;
+            foreach (var entry in Target.Entries)
+            {
+                if (!entry.Enabled || !entry.IsValid(Target) || entry.GetTargetRenderer(Target) is not { } renderer ||
+                    !MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var count) ||
+                    count.simplified <= entry.TargetTriangleCount + 1) continue;
+                shortfalls++;
+            }
+
+            panel.style.display = shortfalls > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (shortfalls == 0) return;
+            root.Q<HelpBox>("PreviewShortfallSummary").text = Format(
+                "{0} meshes exceeded their allocations in the last preview. This does not confirm the final avatar is over budget. Analyze Build to check the current total.", shortfalls);
+        }
+
+        private static bool AreCalculationDetailsVisible(VisualElement root) =>
+            root.Q<Foldout>("EstimatesAndBuildDetails").value && root.Q<Foldout>("CalculationDetails").value;
+
+        private bool HasCompletePreviewCounts()
+        {
+            var any = false;
+            foreach (var entry in Target.Entries)
+            {
+                if (!entry.Enabled || !entry.IsValid(Target)) continue;
+                any = true;
+                if (entry.GetTargetRenderer(Target) is not { } renderer ||
+                    !MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.ContainsKey(renderer)) return false;
+            }
+            return any;
+        }
+
+        private void RefreshBudgetGuidance(VisualElement root)
+        {
+            if (target == null) return;
+            // Share this snapshot only within this refresh. A later refresh must
+            // see Undo, protection changes, and newly measured allocations.
+            var currentAllocations = CaptureAllocations();
+            var budget = Target.TargetTriangleCount;
+            var runSummary = root.Q<Label>("AnalysisRunSummary");
+            runSummary.text = lastAnalysisRunRevision == CurrentAnalysisRevision ? lastAnalysisRunMessage : string.Empty;
+            runSummary.style.display = string.IsNullOrEmpty(runSummary.text) ? DisplayStyle.None : DisplayStyle.Flex;
+            string? allocationSummary = null;
+            var result = root.Q<Label>("BuildResultSummary");
+            var summary = root.Q<Label>("BudgetSummary");
+            summary.tooltip = Format("Auto Adjust accepts results up to {0:N0} triangles below this limit to avoid repeated builds for tiny differences.", Math.Max(1, budget / 1000));
+            var warning = false;
+            var failed = false;
+            var outOfDate = false;
+            root.Q<Label>("AllocationSummary").tooltip = Tr("Uses measured changes from individual meshes and the last complete build. Later build steps may respond differently. Analyze Build verifies the final result.");
+            var hasAnalysis = TryGetBuildAnalysisResult(Target, out var analysis);
+            if (hasAnalysis)
+            {
+                failed = !string.IsNullOrEmpty(analysis.Error);
+                outOfDate = analysis.Revision != CurrentAnalysisRevision;
+                // Upgrade a still-current session result without requiring a build.
+                // A stale legacy result has no trustworthy allocation baseline.
+                if (!failed && !outOfDate && analysis.Allocations == null)
+                {
+                    analysis = new BuildAnalysisResult(analysis.TriangleCount,
+                        analysis.EstimatedBeforeDownstreamTriangleCount, analysis.Revision, analysis.Error, currentAllocations);
+                    StoreBuildAnalysisResult(Target, analysis);
+                }
+                if (!failed) allocationSummary = GetAllocationProjectionText(root, analysis, currentAllocations);
+                if (failed)
+                {
+                    result.text = Tr("Build result: unavailable");
+                    summary.text = Tr("Analysis failed or was incomplete. See calculation details and try again.");
+                }
+                else if (outOfDate)
+                {
+                    result.text = Format("Last build: {0:N0} - Out of date", analysis.TriangleCount);
+                    summary.text = lastAnalysisReduction > 0
+                        ? Format("Auto Adjust lowered allocations by {0:N0} triangles. Analyze again to verify.", lastAnalysisReduction)
+                        : lastAnalysisReduction < 0
+                            ? Format("Auto Adjust raised allocations by {0:N0} triangles. Analyze again to verify.", -(long)lastAnalysisReduction)
+                            : Tr("Settings changed. Analyze again to update the result.");
+                }
+                else
+                {
+                    result.text = Format("Build result: {0:N0}", analysis.TriangleCount);
+                    warning = analysis.TriangleCount > budget;
+                    summary.text = warning
+                        ? Format("{0:N0} triangles over budget", analysis.TriangleCount - budget)
+                        : Format("Within budget · {0:N0} below limit", budget - analysis.TriangleCount);
+                }
+            }
+            else
+            {
+                // This cache has no freshness marker. Never present it as a measured
+                // current build, and don't fill missing previews with target guesses.
+                var hasPreview = HasCompletePreviewCounts();
+                if (hasPreview)
+                {
+                    var estimate = GetTotalEstimatedFinalTriangleCount(true);
+                    result.text = Format("Last preview estimate: {0:N0}", estimate);
+                    warning = estimate > budget;
+                    summary.text = warning
+                        ? Format("Estimated {0:N0} over budget. Analyze to verify.", estimate - budget)
+                        : Tr("Unverified estimate. Analyze to check the final count.");
+                }
+                else
+                {
+                    result.text = Tr("Build result: not analyzed");
+                    summary.text = Tr("Analyze to check the final triangle count.");
+                }
+            }
+            root.Q<Label>("AllocationSummary").text = allocationSummary ?? Tr("Estimated output: analyze to update");
+            result.style.display = hasAnalysis && !failed && !outOfDate
+                ? DisplayStyle.None : DisplayStyle.Flex;
+            RefreshBackgroundCalculationIndicator(root);
+            summary.EnableInClassList("budget-warning", warning);
+            summary.EnableInClassList("budget-error", failed);
+            result.EnableInClassList("budget-out-of-date", outOfDate);
+            result.style.opacity = outOfDate ? .65f : 1f;
+            summary.style.color = failed
+                ? new StyleColor(EditorGUIUtility.isProSkin ? new Color(1f, .45f, .4f) : new Color(.7f, .12f, .08f))
+                : warning
+                    ? new StyleColor(EditorGUIUtility.isProSkin ? new Color(1f, .75f, .3f) : new Color(.55f, .32f, .02f))
+                    : new StyleColor(StyleKeyword.Null);
+
+            RefreshAllocationRows(root, currentAllocations);
+            if (AreCalculationDetailsVisible(root))
+            {
+                var reserve = Target.BuildTriangleReserve;
+                root.Q<VisualElement>("BuildReserveRow").style.display = reserve != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                root.Q<Button>("ClearBuildReserveButton").style.display = reserve != 0 ? DisplayStyle.Flex : DisplayStyle.None;
+                root.Q<Label>("BuildReserveSummary").text = reserve < 0
+                    ? Format("Build allocation boost: {0:N0} triangles", -(long)reserve)
+                    : Format("Allocation allowance: {0:N0} triangles", reserve);
+                var hasPreview = HasCompletePreviewCounts();
+                var details = new List<string> { Format("Allocated: {0:N0} / {1:N0}", GetTotalSimplifiedTriangleCount(false), budget),
+                    Format("Original triangles: {0:N0}", GetTotalOriginalTriangleCount()),
+                    hasPreview
+                        ? Format("Meshia output (last preview): {0:N0}", GetTotalSimplifiedTriangleCount(true))
+                        : Tr("Preview counts are not available for every mesh.") };
+                var estimatedFinal = hasPreview ? GetTotalEstimatedFinalTriangleCount(true) : 0;
+                if (DownstreamTriangleEstimator.IsAaoAvailable && hasPreview)
+                    details.Add(Format("AAO estimate: {0:N0}", estimatedFinal));
+                if (hasPreview && TryGetAnalyzedCalibration(Target, out var calibration, out var calibrationStale))
+                {
+                    var calibratedFinal = DownstreamTriangleEstimator.ApplyAnalyzedDelta(estimatedFinal,
+                        calibration.EstimatedBeforeDownstreamTriangleCount, calibration.TriangleCount);
+                    details.Add(Format("Calibrated estimate: {0:N0}", calibratedFinal) +
+                        (calibrationStale ? Tr(" - Out of date") : string.Empty));
+                }
+                if (failed) details.Add(Format("NDMF analysis failed: {0}", Tr(analysis.Error!)));
+                root.Q<Label>("TriangleCountLabel").text = string.Join("\n", details);
+            }
+
+            if (!root.Q<Foldout>("BudgetBreakdown").value) return;
+            var rows = new List<(int index, Renderer renderer, int group, int count, string text)>();
+            for (var index = 0; index < Target.Entries.Count; index++)
+            {
+                var entry = Target.Entries[index];
+                if (!entry.IsValid(Target) || entry.GetTargetRenderer(Target) is not { } renderer ||
+                    RendererUtility.GetMesh(renderer) is not { } mesh) continue;
+                var hasPreview = MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var preview);
+                var original = mesh.GetTriangleCount();
+                var count = entry.Enabled && hasPreview ? preview.simplified : original;
+                var group = !entry.Enabled ? 1 : hasPreview ? 0 : 2;
+                var text = !entry.Enabled
+                    ? Format("{0}: not being simplified; {1:N0} source triangles.", renderer.name, original)
+                    : hasPreview
+                        ? Format("{0}: last preview {1:N0}; original {2:N0}.", renderer.name, count, original)
+                        : Format("{0}: {1:N0} source triangles; output not measured yet.", renderer.name, original);
+                if (entry.Enabled && string.IsNullOrEmpty(analysis.Error) && analysis.Allocations is { } baseline &&
+                    index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0)
+                {
+                    count = baseline.Outputs[index];
+                    var fresh = false;
+                    if (baseline.Settings == currentAllocations.Settings)
+                    {
+                        if (HasMeasuredInputs(currentAllocations.Settings) && measuredMeshes!.Meshes.TryGetValue(index, out var response) &&
+                            response.TryGetOutput(entry.TargetTriangleCount, out var cached)) { count = cached; fresh = true; }
+                        else fresh = analysis.Revision == CurrentAnalysisRevision && baseline.Counts[index] == entry.TargetTriangleCount;
+                    }
+                    group = 0;
+                    text = fresh
+                        ? Format("{0}: output {1:N0}; original {2:N0}.", renderer.name, count, original)
+                        : Format("{0}: last measured {1:N0}; original {2:N0}. Analyze to update.", renderer.name, count, original);
+                }
+                if (entry.Fixed) text += Tr(" Fixed for Auto Adjust.");
+                rows.Add((index, renderer, group, count, text));
+            }
+
+            var ordered = rows.OrderBy(row => row.group).ThenByDescending(row => row.count).ThenBy(row => row.index).ToList();
+            var container = root.Q<VisualElement>("BudgetMeshRows");
+            // Preserve focus and scroll position on repaints when the data has not changed.
+            var signature = CurrentLocale + "|" + string.Join("|", ordered.Select(row => row.index + ":" + row.renderer.GetInstanceID() + ":" + row.group + ":" + row.text));
+            if (container.userData is string previous && previous == signature) return;
+            container.userData = signature;
+            container.Clear();
+            if (ordered.Count == 0) container.Add(new Label(Tr("No eligible meshes in this component.")));
+            var lastGroup = -1;
+            foreach (var row in ordered)
+            {
+                if (row.group != lastGroup)
+                {
+                    lastGroup = row.group;
+                    container.Add(new Label(Tr(row.group == 0 ? "Meshes being simplified" : row.group == 1 ? "Not being simplified" : "Other meshes"))
+                        { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 8 } });
+                }
+                var item = new VisualElement { name = "BudgetMeshRow", userData = row.index };
+                item.Add(new Label(row.text) { style = { whiteSpace = WhiteSpace.Normal } });
+                var entry = Target.Entries[row.index];
+                item.Add(new Button(() => OpenBudgetMeshSettings(root, entry)) { text = Tr("Open mesh settings") });
+                container.Add(item);
+            }
+        }
+
+        private void OpenBudgetMeshSettings(VisualElement root, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+        {
+            var index = Target.Entries.IndexOf(entry);
+            if (index < 0) return;
+            if (entry.GetTargetRenderer(Target) is { } renderer) EditorGUIUtility.PingObject(renderer);
+            var list = root.Q<ListView>("EntriesListView");
+            expandedEntries.Add(index);
+            pendingBudgetEntry = index;
+            list.ScrollToItem(index);
+            var item = list.Query<TemplateContainer>().ToList().FirstOrDefault(element => element.userData is int boundIndex && boundIndex == index);
+            if (item != null)
+            {
+                pendingBudgetEntry = -1;
+                item.Q<Toggle>("OptionsToggle").value = true;
+                item.Q<IntegerField>("TargetTriangleCountField").Focus();
+            }
+            // The list may be inside the inspector's own scroll view.
+            root.schedule.Execute(() =>
+            {
+                var scroll = list.parent;
+                while (scroll != null && scroll is not ScrollView) scroll = scroll.parent;
+                (scroll as ScrollView)?.ScrollTo(list);
+            });
+        }
+
+        private AllocationSnapshot CaptureAllocations()
+        {
+            // Compare allocation edits separately from algorithm/protection/exclusion
+            // edits. The latter cannot be estimated from a simple triangle delta.
+            var settings = EditorJsonUtility.ToJson(Target);
+            settings += string.Join(";", Target.Entries.Select(e => DecimationMasks.ContentSignature(e.ProtectedAreas)));
+            settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
+            settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
+            settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
+            var entries = Target.Entries;
+            var counts = new int[entries.Count];
+            for (var i = 0; i < entries.Count; i++)
+                counts[i] = TryGetSimplifiedTriangleCount(entries[i], false, out var count) ? count : -1;
+            return new AllocationSnapshot
+            {
+                Counts = counts,
+                Settings = settings,
+            };
+        }
+
+        private string? GetAllocationProjectionText(VisualElement root, BuildAnalysisResult analysis, AllocationSnapshot current)
+        {
+            if (analysis.Allocations is not { } baseline) return null;
+            if (current.Settings != baseline.Settings || current.Counts.Length != baseline.Counts.Length) return null;
+            var changed = Enumerable.Range(0, current.Counts.Length)
+                .Where(i => current.Counts[i] != baseline.Counts[i]).ToArray();
+            if (changed.Length == 0)
+            {
+                return analysis.Revision == CurrentAnalysisRevision
+                    ? Format("Measured output: {0:N0} / {1:N0}", analysis.TriangleCount, Target.TargetTriangleCount)
+                    : null;
+            }
+            if (!HasMeasuredInputs(current.Settings) || baseline.Outputs.Length != current.Counts.Length ||
+                changed.Any(i => baseline.Outputs[i] < 0 || !measuredMeshes!.Meshes.ContainsKey(i))) return null;
+            var missing = changed.Where(i => !measuredMeshes!.Meshes[i].TryGetOutput(current.Counts[i], out _)).ToArray();
+            if (missing.Length > 0)
+            {
+                var key = string.Join(",", current.Counts);
+                if (failedEstimate == key) return null;
+                if (!estimateScheduled && !estimateRunning && !s_analysisInProgress)
+                {
+                    estimateScheduled = true;
+                    root.schedule.Execute(() =>
+                    {
+                        estimateScheduled = false;
+                        if (this == null || target == null || s_analysisInProgress ||
+                            !HasMeasuredInputs(current.Settings) || !CaptureAllocations().Counts.SequenceEqual(current.Counts)) return;
+                        _ = MeasureAllocationProjectionAsync(root, current, missing, key);
+                    }).StartingIn(250);
+                }
+                return Tr("Estimated output: measuring changed meshes...");
+            }
+            var projected = Math.Max(0L, analysis.TriangleCount + changed.Sum(i =>
+                (long)measuredMeshes!.Meshes[i].Outputs[current.Counts[i]] - baseline.Outputs[i]));
+            return projected > Target.TargetTriangleCount
+                ? Format("Estimated output: ~{0:N0} / {1:N0} ({2:N0} over)", projected, Target.TargetTriangleCount, projected - Target.TargetTriangleCount)
+                : Format("Estimated output: ~{0:N0} / {1:N0} ({2:N0} spare)", projected, Target.TargetTriangleCount, Target.TargetTriangleCount - projected);
+        }
+
+        private async System.Threading.Tasks.Task MeasureAllocationProjectionAsync(
+            VisualElement root, AllocationSnapshot current, int[] missing, string key)
+        {
+            if (estimateRunning || measuredMeshes == null) return;
+            var inputs = measuredMeshes;
+            estimateRunning = true;
+            bool StillCurrent()
+            {
+                if (this == null || target == null || s_analysisInProgress ||
+                    inputs != measuredMeshes || !HasMeasuredInputs(current.Settings)) return false;
+                var snap = CaptureAllocations();
+                return snap.Settings == current.Settings && snap.Counts.SequenceEqual(current.Counts);
+            }
+            try
+            {
+                foreach (var i in missing)
+                {
+                    // Coalesce edits: finish the running job, then skip any remaining
+                    // outdated requests. The next refresh schedules the latest values.
+                    if (!StillCurrent()) break;
+                    await inputs.Meshes[i].MeasureAsync(current.Counts[i]);
+                }
+            }
+            catch (Exception exception)
+            {
+                if (StillCurrent())
+                {
+                    failedEstimate = key;
+                    Debug.LogException(exception, Target);
+                }
+            }
+            finally
+            {
+                estimateRunning = false;
+                if (this != null && target != null && root.panel != null && !s_analysisInProgress)
+                    RefreshBudgetGuidance(root);
+            }
+        }
+
+        private int GetTotalSimplifiedTriangleCount(bool usePreview)
+        {
+            var totalCount = 0;
+            var target = Target;
+            foreach (var entry in target.Entries)
+            {
+                if (entry.IsValid(target))
+                {
+                    totalCount += TryGetSimplifiedTriangleCount(entry, usePreview, out var triangleCount) ? triangleCount : 0;
+                }
+            }
+            return totalCount;
+        }
+
+        private int GetTotalOriginalTriangleCount()
+        {
+            var totalCount = 0;
+            var target = Target;
+            foreach (var entry in target.Entries)
+            {
+                if (entry.IsValid(target))
+                {
+                    totalCount += TryGetOriginalTriangleCount(entry, false, out var triangleCount) ? triangleCount : 0;
+                }
+            }
+            return totalCount;
+        }
+
+        private int GetTotalEstimatedFinalTriangleCount(bool usePreview)
+        {
+            var totalCount = 0;
+            var target = Target;
+            foreach (var entry in target.Entries)
+            {
+                if (entry.IsValid(target) && TryGetEstimatedFinalTriangleCount(entry, usePreview, out var triangleCount))
+                {
+                    totalCount += triangleCount;
+                }
+            }
+            return totalCount;
+        }
+
+        private bool TryGetEstimatedFinalTriangleCount(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            bool preferPreview,
+            out int triangleCount)
+        {
+            if (!TryGetSimplifiedTriangleCount(entry, preferPreview, out triangleCount) ||
+                entry.GetTargetRenderer(Target) is not { } renderer)
+            {
+                return false;
+            }
+
+            var source = RendererUtility.GetMesh(renderer);
+            int? preparedCount = entry.Enabled && source != null
+                ? CutMeshPreparation.PreparedTriangleCount(renderer, source, entry.CreateTarget(source.GetTriangleCount()), entry.Options)
+                : null;
+            triangleCount = DownstreamTriangleEstimator.EstimateFinalTriangleCount(renderer, triangleCount, preparedCount);
+            return true;
+        }
+
+        private bool TryGetSimplifiedTriangleCount(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, bool preferPreview, out int triangleCount)
+        {
+            if (!entry.Enabled)
+            {
+                return TryGetOriginalTriangleCount(entry, preferPreview, out triangleCount);
+            }
+            if (entry.GetTargetRenderer(Target) is not { } targetRenderer)
+            {
+                triangleCount = -1;
+                return false;
+            }
+            if (preferPreview && MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(targetRenderer, out var triCount))
+            {
+                triangleCount = triCount.simplified;
+                return true;
+            }
+            if (RendererUtility.GetMesh(targetRenderer) is { } mesh)
+            {
+                triangleCount = Math.Min(mesh.GetTriangleCount(), entry.TargetTriangleCount);
+                return true;
+            }
+            triangleCount = -1;
+            return false;
+        }
+
+        private bool TryGetOriginalTriangleCount(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, bool preferPreview, out int triangleCount)
+        {
+            if (entry.GetTargetRenderer(Target) is not { } targetRenderer)
+            {
+                triangleCount = -1;
+                return false;
+            }
+            if (preferPreview && MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(targetRenderer, out var triCount))
+            {
+                triangleCount = triCount.proxy;
+                return true;
+            }
+            if (RendererUtility.GetMesh(targetRenderer) is { } mesh)
+            {
+                triangleCount = mesh.GetTriangleCount();
+                return true;
+            }
+            triangleCount = -1;
+            return false;
+        }
+    }
+}
+
+#endif

@@ -1,6 +1,7 @@
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
+using Unity.Mathematics;
 namespace Meshia.MeshSimplification
 {
     [BurstCompile]
@@ -18,7 +19,7 @@ namespace Meshia.MeshSimplification
             for (int i = 0; i < UnorderedDirtyVertexMerges.Length; i++)
             {
                 var merge = UnorderedDirtyVertexMerges[i];
-                if (!float.IsPositiveInfinity(merge.Cost))
+                if (math.isfinite(merge.Cost) && math.all(math.isfinite(merge.Position)))
                 {
                     vertexMerges.AddNoResize(merge);
                 }

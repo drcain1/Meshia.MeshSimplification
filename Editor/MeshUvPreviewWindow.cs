@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using Meshia.MeshSimplification.Editor.Localization;
@@ -21,6 +22,19 @@ namespace Meshia.MeshSimplification.Editor
             SideBySide,
         }
 
+        struct CachedUvEdges
+        {
+            public Mesh? Mesh;
+            public int Channel;
+            public int VertexCount;
+            public int SubMeshCount;
+            public bool HasUvs;
+            public Vector2[] Endpoints;
+        }
+
+        static readonly string[] UvChannelNames = { "UV0", "UV1", "UV2", "UV3", "UV4", "UV5", "UV6", "UV7" };
+        static readonly int[] UvChannelValues = { 0, 1, 2, 3, 4, 5, 6, 7 };
+
         [SerializeField] Mesh? originalMesh;
         [SerializeField] Mesh? simplifiedMesh;
         [SerializeField] int uvChannel;
@@ -30,6 +44,10 @@ namespace Meshia.MeshSimplification.Editor
 
         Mesh? ownedSimplifiedMesh;
         readonly List<Vector4> uvs = new();
+        readonly string[] viewModeLabels = new string[4];
+        CachedUvEdges originalEdgeCache;
+        CachedUvEdges simplifiedEdgeCache;
+        Vector3[] screenPoints = Array.Empty<Vector3>();
 
         [MenuItem("Window/Meshia/UV Preview")]
         static void OpenFromSelection()
@@ -39,6 +57,7 @@ namespace Meshia.MeshSimplification.Editor
             window.originalMesh = GetSelectedMesh();
             window.simplifiedMesh = null;
             window.viewMode = ViewMode.Original;
+            window.InvalidateCaches();
             window.Show();
         }
 
@@ -65,6 +84,14 @@ namespace Meshia.MeshSimplification.Editor
         public static bool IsShowingComparison(Mesh original)
         {
             return FindOpenWindow(original) != null;
+        }
+
+        /// <summary>
+        /// Returns whether any UV preview window is currently open.
+        /// </summary>
+        public static bool HasOpenWindow()
+        {
+            return Resources.FindObjectsOfTypeAll<MeshUvPreviewWindow>().Length > 0;
         }
 
         /// <summary>
@@ -115,23 +142,64 @@ namespace Meshia.MeshSimplification.Editor
 
         void SetComparison(Mesh original, Mesh simplified)
         {
-            ReleaseOwnedMesh();
+            if (ownedSimplifiedMesh != null && ownedSimplifiedMesh != simplified && ownedSimplifiedMesh != original)
+            {
+                ReleaseOwnedMesh();
+            }
             originalMesh = original;
             simplifiedMesh = simplified;
-            ownedSimplifiedMesh = simplified;
-            simplified.hideFlags = HideFlags.HideAndDontSave;
+            if (simplified != original)
+            {
+                ownedSimplifiedMesh = simplified;
+                simplified.hideFlags = HideFlags.HideAndDontSave;
+            }
+            else
+            {
+                ownedSimplifiedMesh = null;
+            }
+            InvalidateCaches();
+        }
+
+        void InvalidateCaches()
+        {
+            originalEdgeCache = default;
+            simplifiedEdgeCache = default;
+        }
+
+        void RefreshLocalizedStrings()
+        {
+            titleContent.text = Tr("Meshia UV Preview");
+            viewModeLabels[0] = Tr("Original");
+            viewModeLabels[1] = Tr("Simplified");
+            viewModeLabels[2] = Tr("Overlay");
+            viewModeLabels[3] = Tr("Side by Side");
         }
 
         void OnEnable()
         {
+            LocalizationProvider.Localization.LocaleChanged -= OnLocaleChanged;
             LocalizationProvider.Localization.LocaleChanged += OnLocaleChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseOwnedMesh;
+            AssemblyReloadEvents.beforeAssemblyReload += ReleaseOwnedMesh;
+            RefreshLocalizedStrings();
         }
 
-        void OnLocaleChanged(string _) => Repaint();
+        void OnLocaleChanged(string _)
+        {
+            RefreshLocalizedStrings();
+            Repaint();
+        }
 
         void OnDisable()
         {
             LocalizationProvider.Localization.LocaleChanged -= OnLocaleChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseOwnedMesh;
+        }
+
+        void OnDestroy()
+        {
+            LocalizationProvider.Localization.LocaleChanged -= OnLocaleChanged;
+            AssemblyReloadEvents.beforeAssemblyReload -= ReleaseOwnedMesh;
             ReleaseOwnedMesh();
         }
 
@@ -139,43 +207,59 @@ namespace Meshia.MeshSimplification.Editor
         {
             if (ownedSimplifiedMesh != null)
             {
-                DestroyImmediate(ownedSimplifiedMesh);
-                if (simplifiedMesh == ownedSimplifiedMesh)
+                var toDestroy = ownedSimplifiedMesh;
+                ownedSimplifiedMesh = null;
+                if (simplifiedMesh == toDestroy)
                 {
                     simplifiedMesh = null;
                 }
-                ownedSimplifiedMesh = null;
+                DestroyImmediate(toDestroy);
+                simplifiedEdgeCache = default;
             }
         }
 
         void OnGUI()
         {
-            titleContent.text = Tr("Meshia UV Preview");
+            if (string.IsNullOrEmpty(viewModeLabels[0]))
+            {
+                RefreshLocalizedStrings();
+            }
+
             DrawToolbar();
             DrawStats();
 
             var canvas = GUILayoutUtility.GetRect(1f, 100000f, 1f, 100000f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            EditorGUI.DrawRect(canvas, new Color(0.075f, 0.075f, 0.075f));
             HandleNavigation(canvas);
+
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            EditorGUI.DrawRect(canvas, new Color(0.075f, 0.075f, 0.075f));
 
             switch (viewMode)
             {
                 case ViewMode.Original:
-                    DrawUvCanvas(canvas, originalMesh, new Color(0.2f, 0.8f, 1f), Tr("Original"));
+                    DrawUvCanvas(canvas, originalMesh, ref originalEdgeCache, new Color(0.2f, 0.8f, 1f), viewModeLabels[0]);
                     break;
                 case ViewMode.Simplified:
-                    DrawUvCanvas(canvas, simplifiedMesh, new Color(1f, 0.55f, 0.15f), Tr("Simplified"));
+                    DrawUvCanvas(canvas, simplifiedMesh, ref simplifiedEdgeCache, new Color(1f, 0.55f, 0.15f), viewModeLabels[1]);
                     break;
                 case ViewMode.Overlay:
                     DrawGrid(canvas, Tr("Original + Simplified"));
-                    DrawMeshUvs(canvas, originalMesh, new Color(0.2f, 0.8f, 1f, 0.65f));
-                    DrawMeshUvs(canvas, simplifiedMesh, new Color(1f, 0.55f, 0.15f, 0.9f));
+                    var origHasUvs = DrawMeshUvs(canvas, originalMesh, ref originalEdgeCache, new Color(0.2f, 0.8f, 1f, 0.65f), drawMissingLabel: false);
+                    var simpHasUvs = DrawMeshUvs(canvas, simplifiedMesh, ref simplifiedEdgeCache, new Color(1f, 0.55f, 0.15f, 0.9f), drawMissingLabel: false);
+                    if ((originalMesh != null || simplifiedMesh != null) && !origHasUvs && !simpHasUvs)
+                    {
+                        GUI.Label(new Rect(canvas.x + 8, canvas.y + 28, canvas.width - 16, 20), Format("No UV{0} data", uvChannel), EditorStyles.centeredGreyMiniLabel);
+                    }
                     break;
                 case ViewMode.SideBySide:
                     var gap = 8f;
                     var width = (canvas.width - gap) * 0.5f;
-                    DrawUvCanvas(new Rect(canvas.x, canvas.y, width, canvas.height), originalMesh, new Color(0.2f, 0.8f, 1f), Tr("Original"));
-                    DrawUvCanvas(new Rect(canvas.x + width + gap, canvas.y, width, canvas.height), simplifiedMesh, new Color(1f, 0.55f, 0.15f), Tr("Simplified"));
+                    DrawUvCanvas(new Rect(canvas.x, canvas.y, width, canvas.height), originalMesh, ref originalEdgeCache, new Color(0.2f, 0.8f, 1f), viewModeLabels[0]);
+                    DrawUvCanvas(new Rect(canvas.x + width + gap, canvas.y, width, canvas.height), simplifiedMesh, ref simplifiedEdgeCache, new Color(1f, 0.55f, 0.15f), viewModeLabels[1]);
                     break;
             }
         }
@@ -188,6 +272,7 @@ namespace Meshia.MeshSimplification.Editor
                 if (newOriginal != originalMesh)
                 {
                     originalMesh = newOriginal;
+                    originalEdgeCache = default;
                 }
 
                 var newSimplified = (Mesh?)EditorGUILayout.ObjectField(simplifiedMesh, typeof(Mesh), false, GUILayout.MinWidth(120));
@@ -195,10 +280,17 @@ namespace Meshia.MeshSimplification.Editor
                 {
                     ReleaseOwnedMesh();
                     simplifiedMesh = newSimplified;
+                    simplifiedEdgeCache = default;
                 }
 
-                uvChannel = EditorGUILayout.IntPopup(uvChannel, new[] { "UV0", "UV1", "UV2", "UV3", "UV4", "UV5", "UV6", "UV7" }, new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, GUILayout.Width(65));
-                viewMode = (ViewMode)EditorGUILayout.Popup((int)viewMode, new[] { Tr("Original"), Tr("Simplified"), Tr("Overlay"), Tr("Side by Side") }, EditorStyles.toolbarPopup, GUILayout.Width(110));
+                var newChannel = EditorGUILayout.IntPopup(uvChannel, UvChannelNames, UvChannelValues, GUILayout.Width(65));
+                if (newChannel != uvChannel)
+                {
+                    uvChannel = newChannel;
+                    InvalidateCaches();
+                }
+
+                viewMode = (ViewMode)EditorGUILayout.Popup((int)viewMode, viewModeLabels, EditorStyles.toolbarPopup, GUILayout.Width(110));
                 if (GUILayout.Button(Tr("Reset View"), EditorStyles.toolbarButton, GUILayout.MinWidth(90)))
                 {
                     zoom = 0.9f;
@@ -211,8 +303,8 @@ namespace Meshia.MeshSimplification.Editor
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
             {
-                GUILayout.Label(FormatStats(Tr("Original"), originalMesh), GUILayout.ExpandWidth(true));
-                GUILayout.Label(FormatStats(Tr("Simplified"), simplifiedMesh), GUILayout.ExpandWidth(true));
+                GUILayout.Label(FormatStats(viewModeLabels[0], originalMesh), GUILayout.ExpandWidth(true));
+                GUILayout.Label(FormatStats(viewModeLabels[1], simplifiedMesh), GUILayout.ExpandWidth(true));
                 GUILayout.Label(Tr("Cyan: original   Orange: simplified"), GUILayout.ExpandWidth(false));
             }
         }
@@ -257,10 +349,10 @@ namespace Meshia.MeshSimplification.Editor
             }
         }
 
-        void DrawUvCanvas(Rect rect, Mesh? mesh, Color color, string label)
+        void DrawUvCanvas(Rect rect, Mesh? mesh, ref CachedUvEdges cache, Color color, string label)
         {
             DrawGrid(rect, label);
-            DrawMeshUvs(rect, mesh, color);
+            DrawMeshUvs(rect, mesh, ref cache, color, drawMissingLabel: true);
         }
 
         void DrawGrid(Rect rect, string label)
@@ -283,9 +375,11 @@ namespace Meshia.MeshSimplification.Editor
             GUI.EndClip();
         }
 
-        void DrawMeshUvs(Rect rect, Mesh? mesh, Color color)
+        void EnsureEdgeCache(Mesh mesh, ref CachedUvEdges cache)
         {
-            if (mesh == null)
+            var vCount = mesh.vertexCount;
+            var sCount = mesh.subMeshCount;
+            if (cache.Mesh == mesh && cache.Channel == uvChannel && cache.VertexCount == vCount && cache.SubMeshCount == sCount && cache.Endpoints != null)
             {
                 return;
             }
@@ -294,36 +388,128 @@ namespace Meshia.MeshSimplification.Editor
             mesh.GetUVs(uvChannel, uvs);
             if (uvs.Count == 0)
             {
-                GUI.Label(new Rect(rect.x + 8, rect.y + 28, rect.width - 16, 20), Format("No UV{0} data", uvChannel), EditorStyles.centeredGreyMiniLabel);
+                cache = new CachedUvEdges
+                {
+                    Mesh = mesh,
+                    Channel = uvChannel,
+                    VertexCount = vCount,
+                    SubMeshCount = sCount,
+                    HasUvs = false,
+                    Endpoints = Array.Empty<Vector2>(),
+                };
                 return;
             }
 
-            GUI.BeginClip(rect);
-            var local = new Rect(0, 0, rect.width, rect.height);
-            Handles.BeginGUI();
-            Handles.color = color;
-            for (var subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
+            var totalEdges = 0;
+            for (var subMesh = 0; subMesh < sCount; subMesh++)
             {
-                if (mesh.GetTopology(subMesh) != MeshTopology.Triangles)
+                if (mesh.GetTopology(subMesh) == MeshTopology.Triangles)
                 {
-                    continue;
+                    totalEdges += (int)(mesh.GetIndexCount(subMesh) / 3) * 3;
                 }
+            }
 
+            var packed = totalEdges > 0 ? new ulong[totalEdges] : Array.Empty<ulong>();
+            var write = 0;
+            var uvCount = (uint)uvs.Count;
+            for (var subMesh = 0; subMesh < sCount; subMesh++)
+            {
+                if (mesh.GetTopology(subMesh) != MeshTopology.Triangles) continue;
                 var indices = mesh.GetIndices(subMesh);
                 for (var i = 0; i + 2 < indices.Length; i += 3)
                 {
                     var a = indices[i];
                     var b = indices[i + 1];
                     var c = indices[i + 2];
-                    if ((uint)a >= (uint)uvs.Count || (uint)b >= (uint)uvs.Count || (uint)c >= (uint)uvs.Count)
-                    {
-                        continue;
-                    }
-                    Handles.DrawAAPolyLine(1.25f, ToScreen(local, uvs[a]), ToScreen(local, uvs[b]), ToScreen(local, uvs[c]), ToScreen(local, uvs[a]));
+                    if ((uint)a >= uvCount || (uint)b >= uvCount || (uint)c >= uvCount) continue;
+                    packed[write++] = PackEdge(a, b);
+                    packed[write++] = PackEdge(b, c);
+                    packed[write++] = PackEdge(c, a);
                 }
             }
+
+            Array.Sort(packed, 0, write);
+            var uniqueCount = 0;
+            for (var i = 0; i < write; i++)
+            {
+                if (i == 0 || packed[i] != packed[i - 1])
+                {
+                    packed[uniqueCount++] = packed[i];
+                }
+            }
+
+            var endpoints = uniqueCount > 0 ? new Vector2[uniqueCount * 2] : Array.Empty<Vector2>();
+            for (var i = 0; i < uniqueCount; i++)
+            {
+                var key = packed[i];
+                var a = (int)(key >> 32);
+                var b = (int)(uint)key;
+                var ua = uvs[a];
+                var ub = uvs[b];
+                endpoints[i * 2] = new Vector2(ua.x, ua.y);
+                endpoints[i * 2 + 1] = new Vector2(ub.x, ub.y);
+            }
+
+            cache = new CachedUvEdges
+            {
+                Mesh = mesh,
+                Channel = uvChannel,
+                VertexCount = vCount,
+                SubMeshCount = sCount,
+                HasUvs = true,
+                Endpoints = endpoints,
+            };
+        }
+
+        static ulong PackEdge(int a, int b)
+            => a < b
+                ? ((ulong)(uint)a << 32) | (uint)b
+                : ((ulong)(uint)b << 32) | (uint)a;
+
+        bool DrawMeshUvs(Rect rect, Mesh? mesh, ref CachedUvEdges cache, Color color, bool drawMissingLabel)
+        {
+            if (mesh == null)
+            {
+                return false;
+            }
+
+            EnsureEdgeCache(mesh, ref cache);
+            if (!cache.HasUvs)
+            {
+                if (drawMissingLabel)
+                {
+                    GUI.Label(new Rect(rect.x + 8, rect.y + 28, rect.width - 16, 20), Format("No UV{0} data", uvChannel), EditorStyles.centeredGreyMiniLabel);
+                }
+                return false;
+            }
+
+            var endpoints = cache.Endpoints;
+            if (endpoints.Length == 0)
+            {
+                return true;
+            }
+
+            if (screenPoints.Length != endpoints.Length)
+            {
+                screenPoints = new Vector3[endpoints.Length];
+            }
+
+            GUI.BeginClip(rect);
+            var size = Mathf.Min(rect.width, rect.height) * zoom;
+            var centerX = rect.width * 0.5f + pan.x;
+            var centerY = rect.height * 0.5f + pan.y;
+            for (var i = 0; i < endpoints.Length; i++)
+            {
+                var uv = endpoints[i];
+                screenPoints[i] = new Vector3(centerX + (uv.x - 0.5f) * size, centerY - (uv.y - 0.5f) * size, 0f);
+            }
+
+            Handles.BeginGUI();
+            Handles.color = color;
+            Handles.DrawLines(screenPoints);
             Handles.EndGUI();
             GUI.EndClip();
+            return true;
         }
 
         Vector3 ToScreen(Rect rect, Vector2 uv)

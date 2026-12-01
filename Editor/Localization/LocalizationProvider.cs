@@ -33,6 +33,7 @@ namespace Meshia.MeshSimplification.Editor.Localization
         /// <summary>Localizes authored UI text and refreshes it while its panel is attached.</summary>
         public static void Bind(VisualElement root, Action? onRefresh = null)
         {
+            _ = CurrentLocale;
             var updates = new List<Action>();
             void Capture(string source, Action<string> setter)
             {
@@ -111,6 +112,11 @@ namespace Meshia.MeshSimplification.Editor.Localization
                 Refresh(CurrentLocale);
             });
             root.RegisterCallback<DetachFromPanelEvent>(_ => Localization.LocaleChanged -= Refresh);
+            if (root.panel != null)
+            {
+                Localization.LocaleChanged -= Refresh;
+                Localization.LocaleChanged += Refresh;
+            }
             Refresh(CurrentLocale);
         }
 
@@ -128,8 +134,24 @@ namespace Meshia.MeshSimplification.Editor.Localization
         {
             field.RegisterValueChangedCallback(evt =>
             {
-                if (evt.target != field || evt.newValue >= minimum) return;
+                if (evt.target != field) return;
+                if (!float.IsNaN(evt.newValue) && !float.IsInfinity(evt.newValue) && evt.newValue >= minimum) return;
                 field.value = minimum;
+                evt.StopImmediatePropagation();
+            });
+        }
+
+        /// <summary>Clamps a float field to a finite inclusive range.</summary>
+        public static void SetRange(FloatField field, float minimum, float maximum)
+        {
+            field.RegisterValueChangedCallback(evt =>
+            {
+                if (evt.target != field) return;
+                var clamped = float.IsNaN(evt.newValue) || float.IsInfinity(evt.newValue)
+                    ? minimum
+                    : UnityEngine.Mathf.Clamp(evt.newValue, minimum, maximum);
+                if (clamped == evt.newValue) return;
+                field.value = clamped;
                 evt.StopImmediatePropagation();
             });
         }
