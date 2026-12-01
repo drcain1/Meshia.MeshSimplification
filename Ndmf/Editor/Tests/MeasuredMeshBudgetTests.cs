@@ -639,6 +639,8 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         {
             await WithInspectorAsync(async (component, inspector) =>
             {
+                var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(component.transform.parent.gameObject, previewScene);
                 component.AutoAdjustEnabled = false;
                 var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
                 preview.Value = true;
@@ -699,6 +701,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     foreach (var node in nodes) node.Dispose();
                     Object.DestroyImmediate(source);
                     Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.Remove(renderer);
+                    UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(previewScene);
                 }
             });
         }
@@ -709,6 +712,9 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         {
             await WithInspectorAsync(async (component, inspector) =>
             {
+                var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+                var avatarRoot = component.transform.parent.gameObject;
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(avatarRoot, previewScene);
                 Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.Value = true;
                 var source = CutMeshPreparationTests.Grid();
                 var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
@@ -756,6 +762,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     if (pending != null) await pending;
                     Object.DestroyImmediate(source);
                     Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.Remove(renderer);
+                    UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(previewScene);
                 }
             });
         }
@@ -1092,8 +1099,10 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             {
                 EditorUtility.ClearProgressBar();
                 ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null)).Remove(key);
-                SessionState.EraseString(key); Undo.ClearUndo(component);
-                Object.DestroyImmediate(inspector); Object.DestroyImmediate(avatar);
+                SessionState.EraseString(key);
+                if (component != null) Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                if (avatar != null) Object.DestroyImmediate(avatar);
                 LocalizationProvider.CurrentLocale = locale;
                 preview.Value = previewEnabled;
             }

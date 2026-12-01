@@ -270,12 +270,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
         [TestCase(true, SkinningProtectionPolicy.On, true, true, true)]
         public async Task ShouldUseResolvedPolicyInPreview(bool cascading, SkinningProtectionPolicy policy, bool legacyEnabled, bool jointGuard, bool unprotected)
         {
+            var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
             var root = new GameObject("Preview policy fixture");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(root, previewScene);
             root.AddComponent<nadena.dev.ndmf.runtime.components.NDMFAvatarRoot>();
             var child = new GameObject("Skinned surface"); child.transform.SetParent(root.transform);
             var renderer = child.AddComponent<SkinnedMeshRenderer>();
             var source = new Mesh(); var expected = new Mesh();
             var proxyObject = new GameObject("Preview proxy");
+            UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(proxyObject, previewScene);
             var proxy = proxyObject.AddComponent<SkinnedMeshRenderer>();
             var context = new ComputeContext("Preview skinning regression");
             IRenderFilterNode? node = null;
@@ -343,6 +346,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                 context.Invalidate(); (node as IDisposable)?.Dispose();
                 Object.DestroyImmediate(proxyObject); Object.DestroyImmediate(root);
                 Object.DestroyImmediate(source); Object.DestroyImmediate(expected);
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(previewScene);
             }
         }
     }
