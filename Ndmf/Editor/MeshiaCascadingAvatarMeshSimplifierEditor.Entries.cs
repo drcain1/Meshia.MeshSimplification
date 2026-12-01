@@ -1,0 +1,636 @@
+#nullable enable
+#if ENABLE_MODULAR_AVATAR
+
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEditor;
+using Meshia.MeshSimplification.Editor;
+using Meshia.MeshSimplification.Editor.Localization;
+using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using nadena.dev.ndmf.runtime;
+using UnityEngine.UIElements;
+using UnityEditor.UIElements;
+
+namespace Meshia.MeshSimplification.Ndmf.Editor
+{
+    internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
+    {
+        private void ConfigureEntriesListView(VisualElement root, ListView entriesListView)
+        {
+            entriesListView.bindItem = (itemElement, index) =>
+            {
+                if (target == null || index < 0 || index >= Target.Entries.Count) return;
+                var entry = Target.Entries[index];
+                var entryProperty = EntriesProperty.GetArrayElementAtIndex(index);
+                var itemRoot = (TemplateContainer)itemElement;
+                var algorithmField = itemRoot.Q<DropdownField>("AlgorithmField");
+                var targetObjectField = itemRoot.Q<ObjectField>("TargetObjectField");
+                var targetPathField = itemRoot.Q<TextField>("TargetPathField");
+                var optionsToggle = itemRoot.Q<Toggle>("OptionsToggle");
+                var previewUvsButton = itemRoot.Q<Button>("PreviewUvsButton");
+
+                bindingEntryItem = true;
+                try
+                {
+                    itemRoot.BindProperty(entryProperty);
+                    LocalizationProvider.BindEnum(algorithmField,
+                        entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Algorithm)));
+                    itemRoot.userData = index;
+                    RefreshAllocationFields(itemRoot);
+
+                    var expanded = expandedEntries.Contains(index);
+                    if (pendingBudgetEntry == index)
+                    {
+                        pendingBudgetEntry = -1;
+                        expanded = true;
+                        expandedEntries.Add(index);
+                    }
+                    optionsToggle.SetValueWithoutNotify(expanded);
+                    ApplyEntryExpansionVisibility(itemRoot, expanded);
+
+                    var targetRenderer = entry.GetTargetRenderer(Target);
+                    if (targetRenderer != null)
+                    {
+                        targetObjectField.style.display = DisplayStyle.Flex;
+                        targetObjectField.SetValueWithoutNotify(targetRenderer);
+                        targetObjectField.EnableInClassList("editor-only", RendererUtility.IsEditorOnlyInHierarchy(targetRenderer.gameObject));
+
+                        targetPathField.style.display = DisplayStyle.None;
+                        previewUvsButton.SetEnabled(entry.Enabled && RendererUtility.GetMesh(targetRenderer) != null);
+                    }
+                    else
+                    {
+                        targetPathField.style.display = DisplayStyle.Flex;
+                        targetPathField.SetValueWithoutNotify(entry.RendererObjectReference.referencePath);
+                        targetObjectField.style.display = DisplayStyle.None;
+                        previewUvsButton.SetEnabled(false);
+                    }
+
+                    RefreshJointBoneSelection(itemRoot);
+                    RefreshBorderEdgeBoneSelection(itemRoot);
+                }
+                finally
+                {
+                    bindingEntryItem = false;
+                }
+            };
+
+            entriesListView.makeItem = () =>
+            {
+                var itemRoot = entryEditorVisualTreeAsset.CloneTree();
+                var enabledToggle = itemRoot.Q<Toggle>("EnabledToggle");
+                var targetObjectField = itemRoot.Q<ObjectField>("TargetObjectField");
+                var targetTriangleCountSlider = itemRoot.Q<SliderInt>("TargetTriangleCountSlider");
+                var targetTriangleCountField = itemRoot.Q<IntegerField>("TargetTriangleCountField");
+                targetTriangleCountField.isDelayed = true;
+                var triangleCountDivider = itemRoot.Q<Label>("TriangleCountDivider");
+                var outputSlot = itemRoot.Q<VisualElement>("OutputStatusSlot");
+                outputSlot.RegisterCallback<ClickEvent>(evt =>
+                {
+                    if (target == null || itemRoot.userData is not int i || i < 0 || i >= Target.Entries.Count || !Target.Entries[i].Enabled) return;
+                    UnityEditor.PopupWindow.Show(outputSlot.worldBound, new MeshOutputPopup(this, i));
+                    evt.StopPropagation();
+                });
+                var optionsToggle = itemRoot.Q<Toggle>("OptionsToggle");
+                var deformationToggle = itemRoot.Q<Toggle>("DeformationProtectionToggle");
+                deformationToggle.Q("unity-checkmark").style.backgroundImage =
+                    new StyleBackground((Texture2D)EditorGUIUtility.IconContent("Avatar Icon").image);
+                deformationToggle.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.target != deformationToggle || target == null || itemRoot.userData is not int itemIndex ||
+                        itemIndex < 0 || itemIndex >= Target.Entries.Count) return;
+                    CycleMeshProtection(itemIndex);
+                    UpdateAlgorithmOptionAvailability(itemRoot);
+                    RefreshDeformationProtection(itemRoot);
+                });
+                var algorithmField = itemRoot.Q<DropdownField>("AlgorithmField");
+                var optionsField = itemRoot.Q<PropertyField>("OptionsField");
+                var preserveBorderEdgesBonesFoldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
+                var previewUvsButton = itemRoot.Q<Button>("PreviewUvsButton");
+                HelpBox blenderOptionsHelpBox = new(
+                    "Blender Decimate supports skinning protection. Meshia-specific geometry options are not used.",
+                    HelpBoxMessageType.Info)
+                {
+                    name = "BlenderOptionsHelpBox",
+                };
+                blenderOptionsHelpBox.style.display = DisplayStyle.None;
+                optionsField.parent.Insert(optionsField.parent.IndexOf(optionsField), blenderOptionsHelpBox);
+                HelpBox uvLoopDissolveHelpBox = new(
+                    "Reconstructs conservative quad loops, protects UV seams and boundaries, then uses Blender Decimate to reach the remaining target. Meshia options are not used.",
+                    HelpBoxMessageType.Info)
+                {
+                    name = "UvLoopDissolveHelpBox",
+                };
+                uvLoopDissolveHelpBox.style.display = DisplayStyle.None;
+                optionsField.parent.Insert(optionsField.parent.IndexOf(optionsField), uvLoopDissolveHelpBox);
+                HelpBox faQemHelpBox = new(
+                    "FA-QEM simplifies geometry while retaining the existing UV layout, materials, and textures.",
+                    HelpBoxMessageType.Info)
+                {
+                    name = "FaQemHelpBox",
+                };
+                faQemHelpBox.style.display = DisplayStyle.None;
+                optionsField.parent.Insert(optionsField.parent.IndexOf(optionsField), faQemHelpBox);
+                enabledToggle.RegisterValueChangedCallback(changeEvent =>
+                {
+                    if (changeEvent.target != enabledToggle || target == null) return;
+                    var enabled = changeEvent.newValue;
+
+                    targetTriangleCountSlider.visible = enabled;
+                    targetTriangleCountField.visible = enabled;
+                    triangleCountDivider.visible = enabled;
+                    var canPreviewUvs = enabled && itemRoot.userData is int itemIndex &&
+                        itemIndex >= 0 && itemIndex < Target.Entries.Count &&
+                        Target.Entries[itemIndex].GetTargetRenderer(Target) is { } renderer &&
+                        RendererUtility.GetMesh(renderer) != null;
+                    previewUvsButton.SetEnabled(canPreviewUvs);
+
+                    if (!bindingEntryItem && AutoAdjustEnabledProperty.boolValue)
+                    {
+                        AdjustQuality();
+                        serializedObject.ApplyModifiedProperties();
+                    }
+                });
+
+                targetObjectField.SetEnabled(false);
+
+                void ChangeAllocation(int value)
+                {
+                    if (target == null || itemRoot.userData is not int itemIndex || itemIndex < 0 ||
+                        itemIndex >= Target.Entries.Count) return;
+                    QueueOutputEdit(root, itemIndex, value);
+                }
+                targetTriangleCountSlider.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.target == targetTriangleCountSlider) ChangeAllocation(evt.newValue);
+                });
+                targetTriangleCountField.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.target == targetTriangleCountField) ChangeAllocation(evt.newValue);
+                });
+
+                optionsToggle.RegisterValueChangedCallback(changeEvent =>
+                {
+                    if (changeEvent.target != optionsToggle) return;
+                    if (itemRoot.userData is int itemIndex && itemIndex >= 0)
+                    {
+                        if (changeEvent.newValue) expandedEntries.Add(itemIndex);
+                        else expandedEntries.Remove(itemIndex);
+                    }
+                    ApplyEntryExpansionVisibility(itemRoot, changeEvent.newValue);
+                });
+
+                previewUvsButton.clicked += () => PreviewUvs(itemRoot);
+
+                algorithmField.RegisterValueChangedCallback(evt =>
+                {
+                    if (evt.target != algorithmField) return;
+                    itemRoot.schedule.Execute(() => UpdateAlgorithmOptionAvailability(itemRoot));
+                });
+
+                for (HumanBodyBones bone = 0; bone < HumanBodyBones.LastBone; bone++)
+                {
+                    var bit = 1ul << (int)bone;
+                    Toggle preserveBorderEdgesBoneToggle = new(bone.ToString());
+                    preserveBorderEdgesBoneToggle.RegisterValueChangedCallback(changeEvent =>
+                    {
+                        if (changeEvent.target != preserveBorderEdgesBoneToggle || target == null ||
+                            itemRoot.userData is not int itemIndex) return;
+                        serializedObject.Update();
+                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
+                        var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex)
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveBorderEdgesBones));
+                        prop.ulongValue = changeEvent.newValue ? prop.ulongValue | bit : prop.ulongValue & ~bit;
+                        serializedObject.ApplyModifiedProperties();
+                    });
+                    preserveBorderEdgesBonesFoldout.Add(preserveBorderEdgesBoneToggle);
+                }
+
+                var jointFoldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
+                for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                {
+                    var bit = 1ul << i;
+                    var toggle = new Toggle(((HumanBodyBones)i).ToString());
+                    toggle.RegisterValueChangedCallback(evt =>
+                    {
+                        if (evt.target != toggle || target == null || itemRoot.userData is not int itemIndex) return;
+                        serializedObject.Update();
+                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
+                        var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex)
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveJointTransitionsBones));
+                        prop.ulongValue = evt.newValue ? prop.ulongValue | bit : prop.ulongValue & ~bit;
+                        serializedObject.ApplyModifiedProperties();
+                    });
+                    jointFoldout.Add(toggle);
+                }
+                LocalizationProvider.Bind(itemRoot, () => UpdateAlgorithmOptionAvailability(itemRoot));
+                return itemRoot;
+            };
+        }
+
+        private void ApplyEntryExpansionVisibility(TemplateContainer itemRoot, bool expanded)
+        {
+            var display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
+            itemRoot.Q<DropdownField>("AlgorithmField").style.display = display;
+            itemRoot.Q<Button>("PreviewUvsButton").style.display = display;
+            itemRoot.Q<PropertyField>("OptionsField").style.display = display;
+            itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout").style.display = display;
+            UpdateAlgorithmOptionAvailability(itemRoot);
+        }
+
+        private void RefreshEntryRows(VisualElement root)
+        {
+            root.Query<TemplateContainer>().ForEach(row =>
+            {
+                RefreshJointBoneSelection(row);
+                RefreshBorderEdgeBoneSelection(row);
+                UpdateAlgorithmOptionAvailability(row);
+            });
+        }
+
+        private void RefreshJointBoneSelection(TemplateContainer itemRoot)
+        {
+            if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
+            var foldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
+            if (foldout == null) return;
+            var mask = Target.Entries[index].PreserveJointTransitionsBones;
+            var bone = 0;
+            foreach (var toggle in foldout.Children().OfType<Toggle>())
+                toggle.SetValueWithoutNotify((mask & (1ul << bone++)) != 0);
+        }
+
+        private void RefreshBorderEdgeBoneSelection(TemplateContainer itemRoot)
+        {
+            if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
+            var foldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
+            if (foldout == null) return;
+            var mask = Target.Entries[index].PreserveBorderEdgesBones;
+            var bone = 0;
+            foreach (var toggle in foldout.Children().OfType<Toggle>())
+                toggle.SetValueWithoutNotify((mask & (1ul << bone++)) != 0);
+        }
+
+        private static bool HasFullProtection(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+        {
+            var skin = entry.Options.SkinningProtection;
+            var weights = skin.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming or SkinningProtectionPolicy.On ||
+                (skin.Policy == SkinningProtectionPolicy.Legacy && skin.Enabled);
+            return weights && (entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem || skin.PreserveJointTransitions);
+        }
+
+        private void CycleMeshProtection(int index)
+        {
+            if (index < 0 || index >= Target.Entries.Count || !Target.Entries[index].Enabled) return;
+            serializedObject.Update();
+            var entry = Target.Entries[index];
+            var property = EntriesProperty.GetArrayElementAtIndex(index);
+            var disabled = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DisableProtections));
+            var skin = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Options))
+                .FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+            Undo.SetCurrentGroupName(Tr("Change mesh protection"));
+            if (entry.DisableProtections || HasFullProtection(entry))
+            {
+                // Gray -> green restores saved geometry settings and enables deformation
+                // protection. Green -> yellow keeps geometry guards but disables deformation.
+                var enable = entry.DisableProtections;
+                disabled.boolValue = false;
+                if (enable &&
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue == 0f &&
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue == 0f &&
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue == 0f)
+                {
+                    var defaults = SkinningProtectionOptions.Default;
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue = defaults.Strength;
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue = defaults.MaxWeightDistance;
+                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue = defaults.MaxDiscardedWeight;
+                }
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue =
+                    (int)(enable ? SkinningProtectionPolicy.On : SkinningProtectionPolicy.Off);
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = enable;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = enable;
+            }
+            else disabled.boolValue = true;
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        private void RefreshDeformationProtection(VisualElement itemRoot)
+        {
+            var toggle = itemRoot.Q<Toggle>("DeformationProtectionToggle");
+            if (toggle == null || target == null || itemRoot.userData is not int index ||
+                index < 0 || index >= Target.Entries.Count) return;
+            var entry = Target.Entries[index];
+            var applicable = entry.GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+            toggle.style.display = DisplayStyle.Flex;
+            toggle.SetEnabled(applicable && entry.Enabled);
+            var full = !entry.DisableProtections && HasFullProtection(entry);
+            toggle.SetValueWithoutNotify(!entry.DisableProtections);
+            toggle.EnableInClassList("partial-protection", !entry.DisableProtections && !full);
+            toggle.EnableInClassList("no-protection", entry.DisableProtections);
+            toggle.tooltip = !applicable ? Tr("Protection: not applicable") :
+                !entry.Enabled ? Tr("Protection: mesh excluded") :
+                entry.DisableProtections ? Tr("No protection. Shape, seams and deformation may break. Basic mesh validity checks still apply.") :
+                full ? Tr("Protection: geometry and deformation") : Tr("Protection: geometry only or partial");
+            if (applicable && entry.Enabled)
+            {
+                toggle.tooltip += "\n" + (entry.DisableProtections ? Tr("Click to restore geometry and deformation protection.") :
+                    full ? Tr("Click to keep geometry protection only.") : Tr("Click to turn off all protections for this mesh."));
+                if (!entry.DisableProtections && entry.Options.SkinningProtection.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming)
+                    toggle.tooltip += "\n" + Tr("Automatic bone-weight selection is enabled.");
+                toggle.tooltip += "\n" + Tr("Shows your settings. Individual options are in the cog menu.");
+            }
+        }
+
+        private void PreviewUvs(VisualElement itemRoot)
+        {
+            if (target == null || itemRoot.userData is not int itemIndex || itemIndex < 0 || itemIndex >= EntriesProperty.arraySize)
+            {
+                return;
+            }
+
+            serializedObject.ApplyModifiedProperties();
+            var entry = Target.Entries[itemIndex];
+            if (!entry.Enabled || entry.GetTargetRenderer(Target) is not { } targetRenderer ||
+                RendererUtility.GetMesh(targetRenderer) is not { } sourceMesh)
+            {
+                return;
+            }
+
+            var simplifiedMesh = CreateUvPreviewMesh(entry, targetRenderer, sourceMesh, out var report);
+            MeshUvPreviewWindow.ShowComparison(sourceMesh, simplifiedMesh);
+            MeshUvPreviewWindow.ShowFallbackNotification(sourceMesh, report);
+        }
+
+        private void RefreshOpenUvPreview()
+        {
+            if (this == null || target == null || !MeshUvPreviewWindow.HasOpenWindow()) return;
+            serializedObject.ApplyModifiedProperties();
+            foreach (var entry in Target.Entries)
+            {
+                if (!entry.Enabled || entry.GetTargetRenderer(Target) is not { } targetRenderer ||
+                    RendererUtility.GetMesh(targetRenderer) is not { } sourceMesh ||
+                    !MeshUvPreviewWindow.IsShowingComparison(sourceMesh))
+                {
+                    continue;
+                }
+
+                var simplifiedMesh = CreateUvPreviewMesh(entry, targetRenderer, sourceMesh, out var report);
+                if (!MeshUvPreviewWindow.UpdateComparison(sourceMesh, simplifiedMesh))
+                {
+                    DestroyImmediate(simplifiedMesh);
+                }
+                else
+                {
+                    MeshUvPreviewWindow.ShowFallbackNotification(sourceMesh, report);
+                }
+                return;
+            }
+        }
+
+        private Mesh CreateUvPreviewMesh(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer targetRenderer,
+            Mesh sourceMesh,
+            out MeshSimplificationReport report)
+        {
+            var simplifiedMesh = new Mesh { name = $"{sourceMesh.name}-UV-Preview" };
+            try
+            {
+                var simplificationTarget = entry.CreateTarget(sourceMesh.GetTriangleCount());
+                var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform)?.gameObject
+                    ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
+                var (resolvedOptions, preserveBorderEdgesBoneIndices) = NdmfPlugin.ResolveCascadingEntryOptions(
+                    avatarRoot, Target, entry, visibilityRenderer: targetRenderer);
+                report = MeshSimplifier.SimplifyWithReport(
+                    sourceMesh,
+                    simplificationTarget,
+                    resolvedOptions,
+                    preserveBorderEdgesBoneIndices,
+                    simplifiedMesh);
+                return simplifiedMesh;
+            }
+            catch
+            {
+                DestroyImmediate(simplifiedMesh);
+                throw;
+            }
+        }
+
+        private void UpdateAlgorithmOptionAvailability(VisualElement itemRoot)
+        {
+            RefreshDeformationProtection(itemRoot);
+            if (target == null || itemRoot.userData is not int itemIndex || itemIndex < 0 || itemIndex >= EntriesProperty.arraySize)
+            {
+                return;
+            }
+
+            var entryProperty = EntriesProperty.GetArrayElementAtIndex(itemIndex);
+            var algorithmProperty = entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Algorithm));
+            var usesBlenderDecimate = algorithmProperty.enumValueIndex ==
+                (int)MeshiaCascadingSimplificationAlgorithm.BlenderDecimate;
+            var usesUvLoopDissolve = algorithmProperty.enumValueIndex ==
+                (int)MeshiaCascadingSimplificationAlgorithm.UvLoopDissolve;
+            var usesFaQem = algorithmProperty.enumValueIndex ==
+                (int)MeshiaCascadingSimplificationAlgorithm.FaQem;
+            var supportsSelectedBorderBones = !usesBlenderDecimate && !usesUvLoopDissolve;
+
+            var optionsField = itemRoot.Q<PropertyField>("OptionsField");
+            var preserveBorderEdgesBonesFoldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
+            var blenderOptionsHelpBox = itemRoot.Q<HelpBox>("BlenderOptionsHelpBox");
+            var uvLoopDissolveHelpBox = itemRoot.Q<HelpBox>("UvLoopDissolveHelpBox");
+            var faQemHelpBox = itemRoot.Q<HelpBox>("FaQemHelpBox");
+            var optionsToggle = itemRoot.Q<Toggle>("OptionsToggle");
+            MeshSimplifierOptionsDrawer.SetAlgorithmVisibility(optionsField,
+                usesFaQem ? MeshSimplificationTargetKind.FaQemTriangleCount :
+                usesBlenderDecimate ? MeshSimplificationTargetKind.BlenderDecimateRatio :
+                usesUvLoopDissolve ? MeshSimplificationTargetKind.UvLoopDissolveTriangleCount :
+                MeshSimplificationTargetKind.AbsoluteTriangleCount);
+
+            var jointFoldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
+            jointFoldout.style.display = usesFaQem && optionsToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
+            var protectionsEnabled = !Target.Entries[itemIndex].DisableProtections;
+            optionsField.SetEnabled(protectionsEnabled);
+            jointFoldout.SetEnabled(protectionsEnabled);
+            preserveBorderEdgesBonesFoldout.SetEnabled(supportsSelectedBorderBones && protectionsEnabled);
+            preserveBorderEdgesBonesFoldout.style.display = supportsSelectedBorderBones && optionsToggle.value
+                ? DisplayStyle.Flex
+                : DisplayStyle.None;
+            blenderOptionsHelpBox.style.display = usesBlenderDecimate && optionsToggle.value
+                ? DisplayStyle.Flex
+                : DisplayStyle.None;
+            uvLoopDissolveHelpBox.style.display = usesUvLoopDissolve && optionsToggle.value
+                ? DisplayStyle.Flex
+                : DisplayStyle.None;
+            faQemHelpBox.style.display = usesFaQem && optionsToggle.value
+                ? DisplayStyle.Flex
+                : DisplayStyle.None;
+        }
+
+        private void RefreshAllocationFields(TemplateContainer itemRoot)
+        {
+            if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
+            RefreshAllocationFieldsFromSnapshot(itemRoot, CaptureAllocations());
+        }
+
+        private void RefreshAllocationRows(VisualElement root, AllocationSnapshot current)
+        {
+            root.Query<TemplateContainer>().ForEach(row => RefreshAllocationFieldsFromSnapshot(row, current));
+        }
+
+        private bool TryGetAvailableTriangleCount(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, out int count)
+        {
+            count = -1;
+            if (entry.GetTargetRenderer(Target) is not { } renderer || RendererUtility.GetMesh(renderer) is not { } source)
+                return false;
+            count = CutMeshPreparation.PreparedTriangleCount(renderer, source,
+                entry.CreateTarget(source.GetTriangleCount()), entry.Options);
+            return true;
+        }
+
+        private void RefreshSourceTriangleCount(TemplateContainer row, int index, AllocationSnapshot current)
+        {
+            var entry = Target.Entries[index];
+            // Use the same input stage as output editing. An unvalidated proxy count
+            // can belong to another pipeline stage or an obsolete preview node.
+            int maximum;
+            bool known;
+            if (entry.Enabled && TryGetEditableMesh(index, current.Settings, out var response))
+            {
+                maximum = response.SourceCount;
+                known = true;
+            }
+            else known = TryGetAvailableTriangleCount(entry, out maximum);
+            var original = row.Q<IntegerField>("OriginalTriangleCountField");
+            var unknown = row.Q<TextField>("UnknownOriginalTriangleCountField");
+            var slider = row.Q<SliderInt>("TargetTriangleCountSlider");
+            if (original != null)
+            {
+                original.style.display = known ? DisplayStyle.Flex : DisplayStyle.None;
+                original.tooltip = Tr("Triangles available before Meshia simplification, after supported cuts. Later build tools may change the final count.");
+                if (known) original.SetValueWithoutNotify(maximum);
+            }
+            if (unknown != null) unknown.style.display = known ? DisplayStyle.None : DisplayStyle.Flex;
+            if (slider == null) return;
+            slider.visible = entry.Enabled && known;
+            if (!known || slider.highValue == maximum) return;
+            // highValue can clamp through Slider.value and dispatch a user edit.
+            // Clamp silently first so a cutter toggle cannot change allocations.
+            slider.SetValueWithoutNotify(Math.Min(slider.value, maximum));
+            slider.highValue = maximum;
+        }
+
+        private void RefreshAllocationFieldsFromSnapshot(TemplateContainer itemRoot, AllocationSnapshot current)
+        {
+            if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
+            RefreshSourceTriangleCount(itemRoot, index, current);
+            var entry = Target.Entries[index];
+            var count = entry.TargetTriangleCount;
+            var slider = itemRoot.Q<SliderInt>("TargetTriangleCountSlider");
+            var field = itemRoot.Q<IntegerField>("TargetTriangleCountField");
+            var unknown = itemRoot.Q<TextField>("UnknownOutputField");
+            var hint = itemRoot.Q<Label>("MeasuredOutputHint");
+            var output = -1;
+            var measured = false;
+            var canEdit = false;
+            var pending = pendingOutputIndex == index;
+            var tooltip = Tr("Analyze Build to measure this mesh before editing its output.");
+            var markerColor = EditorGUIUtility.isProSkin ? new Color(.35f, .68f, 1f) : new Color(.08f, .35f, .65f);
+            if (entry.Enabled && TryGetBuildAnalysisResult(Target, out var result) &&
+                string.IsNullOrEmpty(result.Error) && result.Allocations is { } baseline &&
+                index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0)
+            {
+                // Never replace stale output with a raw simplifier request.
+                output = baseline.Outputs[index];
+                var compatible = baseline.Settings == current.Settings;
+                var hasInputs = compatible && HasMeasuredInputs(current.Settings);
+                if (hasInputs && measuredMeshes!.Meshes.TryGetValue(index, out var mesh))
+                {
+                    canEdit = true;
+                    if (mesh.TryGetOutput(count, out var cached)) { output = cached; measured = true; }
+                }
+                if (!measured && compatible && result.Revision == CurrentAnalysisRevision && baseline.Counts[index] == count)
+                    measured = true;
+                pending |= hasInputs && count != baseline.Counts[index] && !measured &&
+                    failedEstimate != string.Join(",", current.Counts);
+                tooltip = measured
+                    ? Format("Output: {0:N0}\nBefore other build tools run.", output)
+                    : Tr("This measurement is out of date. Analyze Build to update it.");
+                if (measured && output != baseline.Outputs[index])
+                    tooltip += "\n" + Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[index], output);
+                if (measured && !canEdit)
+                    tooltip += "\n" + Tr("Analyze Build to refresh measurements before editing output.");
+            }
+            if (!canEdit && CanRequestPreviewOutput(index))
+            {
+                canEdit = true;
+                if (TryGetEditableMesh(index, current.Settings, out var live) && live.TryGetOutput(count, out var liveOutput))
+                {
+                    output = liveOutput;
+                    measured = true;
+                    pending = pendingOutputIndex == index;
+                    tooltip = Format("Output: {0:N0}\nBefore other build tools run.", output);
+                }
+                else if (!measured)
+                {
+                    pending = true;
+                    if (output < 0 && entry.GetTargetRenderer(Target) is { } renderer &&
+                        MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var preview))
+                        output = preview.simplified;
+                }
+            }
+            var feedback = measured && !pending && outputFeedbackIndex == index && outputFeedbackValue == output &&
+                EditorApplication.timeSinceStartup < outputFeedbackUntil;
+            var showHint = entry.Enabled && (pending || !measured || feedback);
+            if (hint != null)
+            {
+                hint.style.display = showHint ? DisplayStyle.Flex : DisplayStyle.None;
+                hint.text = !showHint ? string.Empty : pending ? "…" : feedback ? "!" : "?";
+            }
+            if (showHint && hint != null)
+            {
+                if (pending) tooltip = Tr("Measuring the requested output. The count will update when ready.");
+                else if (feedback)
+                {
+                    tooltip += "\n" + outputFeedback;
+                    markerColor = EditorGUIUtility.isProSkin ? new Color(1f, .72f, .3f) : new Color(.6f, .32f, .02f);
+                }
+                else markerColor = EditorGUIUtility.isProSkin ? new Color(.7f, .7f, .7f) : new Color(.4f, .4f, .4f);
+            }
+            if (hint != null) SetMarkerColor(hint, markerColor);
+            var displayed = pendingOutputIndex == index ? pendingOutputCount : output;
+            if (displayed >= 0)
+            {
+                slider?.SetValueWithoutNotify(displayed);
+                if (field != null && field.value != displayed) field.SetValueWithoutNotify(displayed);
+            }
+            slider?.SetEnabled(entry.Enabled && canEdit && !s_analysisInProgress);
+            field?.SetEnabled(entry.Enabled && canEdit && !s_analysisInProgress);
+            if (field != null) field.style.display = entry.Enabled && displayed >= 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (unknown != null) unknown.style.display = entry.Enabled && displayed < 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (entry.Enabled) tooltip += "\n" + Tr("Click the separator for output details and fine-tuning.");
+            var slot = itemRoot.Q<VisualElement>("OutputStatusSlot");
+            if (slot != null) slot.tooltip = tooltip;
+            if (slider != null) slider.tooltip = tooltip;
+            if (field != null) field.tooltip = tooltip;
+            if (unknown != null) unknown.tooltip = tooltip;
+            if (hint != null) hint.tooltip = tooltip;
+            var divider = itemRoot.Q<Label>("TriangleCountDivider");
+            if (divider != null)
+            {
+                divider.visible = entry.Enabled;
+                divider.style.display = hint != null && hint.style.display.value == DisplayStyle.Flex
+                    ? DisplayStyle.None : DisplayStyle.Flex;
+            }
+        }
+
+        private static void SetMarkerColor(Label hint, Color color)
+        {
+            hint.style.color = color;
+            hint.style.borderLeftColor = hint.style.borderRightColor = color;
+            hint.style.borderTopColor = hint.style.borderBottomColor = color;
+        }
+    }
+}
+
+#endif

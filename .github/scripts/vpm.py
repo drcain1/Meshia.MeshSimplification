@@ -35,6 +35,8 @@ def validate(manifest, settings):
         raise ValueError("The fork cannot depend on upstream Meshia")
     if "zipSHA256" in manifest:
         raise ValueError("ZIP checksum belongs in the listing, not package.json")
+    if "url" in manifest:
+        raise ValueError("Package download URL belongs in the listing, not package.json")
     if manifest.get("license") != "GPL-2.0-or-later":
         raise ValueError("Fork distribution must declare its selected GPL license")
 
@@ -44,12 +46,17 @@ def require_distribution_ready(settings):
         raise ValueError("Public distribution is disabled: complete docs/FORK_DISTRIBUTION.md release prerequisites first")
 
 
-def package_paths():
-    # Include uncommitted package changes for local review, but never ignored fixtures.
+def _tracked_and_untracked_names():
     output = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
     ).decode("utf-8")
-    names = set(output.split("\0")) - {""}
+    return set(output.split("\0")) - {""}
+
+
+def package_paths(names=None):
+    # Include uncommitted package changes for local review, but never ignored fixtures.
+    if names is None:
+        names = _tracked_and_untracked_names()
     roots = {"Runtime", "Editor", "Ndmf"}
     files = {"package.json", "README.md", "LICENSE.md", "BLENDER_PORT_NOTICE.md",
              "docs/FORK_DISTRIBUTION.md"}
@@ -65,10 +72,9 @@ def package_paths():
     return sorted(name for name in files if (ROOT / name).is_file())
 
 
-def source_paths():
-    names = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
-    ).decode("utf-8").split("\0")
+def source_paths(names=None):
+    if names is None:
+        names = _tracked_and_untracked_names()
     roots = {"Runtime", "Editor", "Ndmf", "docs", "Licenses", ".github", ".docfx"}
     return sorted({name for name in names if name and (ROOT / name).is_file()
                    and (Path(name).parts[0] in roots or "/" not in name)
@@ -82,12 +88,10 @@ def pack(out):
     validate(manifest, settings)
     out.mkdir(parents=True, exist_ok=True)
     target = out / f'{manifest["name"]}-{manifest["version"]}.zip'
-    paths = package_paths()
-    sources = source_paths()
+    names = _tracked_and_untracked_names()
+    paths = package_paths(names)
+    sources = source_paths(names)
     validate_source_paths(paths + sources)
-    compiled_suffixes = {".dll", ".exe", ".so", ".dylib", ".a", ".lib"}
-    if any(Path(name).suffix.lower() in compiled_suffixes for name in paths + sources):
-        raise ValueError("This release workflow supports source-only distribution; compiled artifacts are forbidden")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in paths:
             archive.write(ROOT / name, name)
@@ -109,12 +113,16 @@ def pack(out):
 
 
 def validate_source_paths(paths):
-    """Keep private fixtures and retired baking features out of either archive."""
+    """Keep private fixtures, compiled payloads, and retired baking features out of either archive."""
     forbidden_suffixes = {".fbx", ".blend", ".unity", ".prefab", ".anim", ".pem", ".key"}
+    compiled_suffixes = {".dll", ".exe", ".so", ".dylib", ".a", ".lib"}
     for name in paths:
         path = Path(name)
         asset_name = name.removesuffix(".meta")
-        if Path(asset_name).suffix.lower() in forbidden_suffixes or path.name.startswith(".env"):
+        asset_suffix = Path(asset_name).suffix.lower()
+        if asset_suffix in compiled_suffixes:
+            raise ValueError(f"This release workflow supports source-only distribution; compiled artifacts are forbidden: {name}")
+        if asset_suffix in forbidden_suffixes or path.name.startswith(".env"):
             raise ValueError(f"Private fixture or credential file is not release content: {name}")
         if "FaQemBaking" in path.parts or path.name.startswith(("FaQemAtlas", "FaQemPersistentBake", "MeshiaPersistentBake")):
             raise ValueError(f"Retired texture-baking implementation is not release content: {name}")
@@ -159,7 +167,7 @@ def add_release(listing, release, settings, fetch=download):
     allowed = f'https://github.com/{settings["repository"]}/releases/download/'
     if not url.startswith(allowed):
         raise ValueError("Package must be an asset in the fork repository")
-    data = fetch(url)
+    data = fetch(url, os.environ.get("GH_TOKEN")) if fetch is download else fetch(url)
     import io
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         manifest = json.loads(archive.read("package.json"))
@@ -176,7 +184,7 @@ def add_release(listing, release, settings, fetch=download):
     versions = listing["packages"].setdefault(manifest["name"], {"versions": {}})["versions"]
     if version in versions:
         raise ValueError("Duplicate package version")
-    versions[version] = dict(manifest, url=url, zipSHA256=hashlib.sha256(data).hexdigest())
+    versions[version] = {**manifest, "url": url, "zipSHA256": hashlib.sha256(data).hexdigest()}
 
 
 def build_listing(out, empty=False):

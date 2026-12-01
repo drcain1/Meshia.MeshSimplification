@@ -1,0 +1,388 @@
+#nullable enable
+#if ENABLE_MODULAR_AVATAR
+
+using System;
+using System.Linq;
+using UnityEngine;
+using UnityEditor;
+using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using UnityEngine.UIElements;
+
+namespace Meshia.MeshSimplification.Ndmf.Editor
+{
+    internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
+    {
+        private void QueueOutputEdit(VisualElement root, int index, int desired)
+        {
+            var current = CaptureAllocations();
+            if (s_analysisInProgress || index < 0 || index >= Target.Entries.Count || !Target.Entries[index].Enabled) return;
+            var hasMeasurement = TryGetEditableMesh(index, current.Settings, out var mesh);
+            if (!hasMeasurement && !CanRequestPreviewOutput(index)) return;
+            var sourceCount = hasMeasurement ? mesh.SourceCount
+                : TryGetAvailableTriangleCount(Target.Entries[index], out var available) ? available : 0;
+            ++outputEditSerial;
+            pendingOutputIndex = index;
+            pendingOutputCount = Math.Max(0, Math.Min(sourceCount, desired));
+            RefreshBackgroundCalculationIndicator(root);
+            outputFeedbackIndex = -1;
+            RefreshAllocationRows(root, current);
+            ScheduleOutputEdit(root);
+        }
+
+        private void ScheduleOutputEdit(VisualElement root)
+        {
+            if (outputEditScheduled) return;
+            outputEditScheduled = true;
+            // Throttle to the latest value; do not restart a debounce timer on
+            // every pointer event, which prevents updates during continuous drags.
+            root.schedule.Execute(() =>
+            {
+                outputEditScheduled = false;
+                if (this == null || target == null || root.panel == null || pendingOutputIndex < 0) return;
+                if (estimateRunning)
+                {
+                    ScheduleOutputEdit(root);
+                    return;
+                }
+                _ = ApplyOutputEditAsync(root, pendingOutputIndex, pendingOutputCount, outputEditSerial);
+            }).StartingIn(33);
+        }
+
+        private async System.Threading.Tasks.Task ApplyOutputEditAsync(VisualElement root, int index, int desired, int serial)
+        {
+            var starting = CaptureAllocations();
+            if (!TryGetEditableMesh(index, starting.Settings, out var mesh))
+            {
+                // Keep the user's latest request while protection changes rebuild
+                // the preview. Never invert the old protection's count curve.
+                if (serial == outputEditSerial && CanRequestPreviewOutput(index)) ScheduleOutputEdit(root);
+                else if (serial == outputEditSerial) pendingOutputIndex = -1;
+                return;
+            }
+            var budget = Target.TargetTriangleCount;
+            var reserve = Target.BuildTriangleReserve;
+            var autoAdjust = Target.AutoAdjustEnabled;
+            bool Current()
+            {
+                if (this == null || target == null || serial != outputEditSerial || s_analysisInProgress ||
+                    !TryGetEditableMesh(index, starting.Settings, out var currentMesh) || currentMesh != mesh ||
+                    Target.TargetTriangleCount != budget || Target.BuildTriangleReserve != reserve ||
+                    Target.AutoAdjustEnabled != autoAdjust) return false;
+                var snap = CaptureAllocations();
+                return snap.Settings == starting.Settings && snap.Counts.SequenceEqual(starting.Counts);
+            }
+            if (!Current())
+            {
+                if (serial == outputEditSerial) pendingOutputIndex = -1;
+                return;
+            }
+            estimateRunning = true;
+            try
+            {
+                var previous = Target.Entries[index].TargetTriangleCount;
+                var candidate = await MeasuredMeshBudget.FindOutputTargetAsync(mesh, previous, desired, Current);
+                if (!Current()) return;
+                var produced = mesh.Outputs[candidate];
+                if (candidate != previous) SetManualAllocation(index, candidate);
+                if (produced != desired)
+                {
+                    outputFeedbackIndex = index;
+                    outputFeedbackValue = produced;
+                    outputFeedbackUntil = EditorApplication.timeSinceStartup + 8;
+                    outputFeedback = produced == mesh.Outputs[previous]
+                        ? Tr("No output change found at these settings.")
+                        : Format("Requested {0:N0}; achieved {1:N0} with the current settings.", desired, produced);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception, Target);
+            }
+            finally
+            {
+                estimateRunning = false;
+                if (serial == outputEditSerial) pendingOutputIndex = -1;
+                if (this != null && target != null && root.panel != null && !s_analysisInProgress)
+                {
+                    RefreshBudgetGuidance(root);
+                    if (pendingOutputIndex >= 0) ScheduleOutputEdit(root);
+                }
+            }
+        }
+
+        private sealed class MeshOutputPopup : PopupWindowContent
+        {
+            private readonly MeshiaCascadingAvatarMeshSimplifierEditor owner;
+            private readonly int index;
+            private readonly AllocationSnapshot starting;
+            private readonly MeasuredMeshSet? inputs;
+            private readonly int startingBudget;
+            private readonly int startingReserve;
+            private int reduction = 1;
+            private int candidate = -1;
+            private string message = string.Empty;
+            private bool running;
+            private bool closed;
+            private bool showDetails;
+
+            internal MeshOutputPopup(MeshiaCascadingAvatarMeshSimplifierEditor owner, int index)
+            {
+                this.owner = owner;
+                this.index = index;
+                starting = owner.CaptureAllocations();
+                inputs = owner.measuredMeshes;
+                startingBudget = owner.Target.TargetTriangleCount;
+                startingReserve = owner.Target.BuildTriangleReserve;
+                if (TryGetBuildAnalysisResult(owner.Target, out var analysis) &&
+                    analysis.Allocations is { } baseline && baseline.Settings == starting.Settings &&
+                    baseline.Counts.Length == starting.Counts.Length && baseline.Outputs.Length == starting.Counts.Length &&
+                    inputs != null && owner.HasMeasuredInputs(starting.Settings))
+                {
+                    long projected = analysis.TriangleCount;
+                    var known = true;
+                    for (var i = 0; i < starting.Counts.Length; i++)
+                    {
+                        if (starting.Counts[i] == baseline.Counts[i]) continue;
+                        if (baseline.Outputs[i] < 0 || !inputs.Meshes.TryGetValue(i, out var mesh) ||
+                            !mesh.TryGetOutput(starting.Counts[i], out var output)) { known = false; break; }
+                        projected += (long)output - baseline.Outputs[i];
+                    }
+                    if (known) reduction = (int)Math.Min(int.MaxValue, Math.Max(1L, projected - startingBudget));
+                }
+            }
+
+            private bool Current()
+            {
+                if (closed || owner == null || owner.target == null || s_analysisInProgress ||
+                    inputs == null || inputs != owner.measuredMeshes || !owner.HasMeasuredInputs(starting.Settings) ||
+                    owner.Target.TargetTriangleCount != startingBudget || owner.Target.BuildTriangleReserve != startingReserve)
+                    return false;
+                var snap = owner.CaptureAllocations();
+                return snap.Settings == starting.Settings && snap.Counts.SequenceEqual(starting.Counts);
+            }
+
+            public override Vector2 GetWindowSize() => new(370, 310);
+            public override void OnClose() => closed = true;
+
+            public override void OnGUI(Rect rect)
+            {
+                if (owner == null || owner.target == null || index < 0 || index >= owner.Target.Entries.Count) return;
+                var entry = owner.Target.Entries[index];
+                GUILayout.Label(entry.GetTargetRenderer(owner.Target)?.name ?? Tr("Mesh output"), EditorStyles.boldLabel);
+                if (!Current() || !inputs!.Meshes.TryGetValue(index, out var mesh))
+                {
+                    EditorGUILayout.HelpBox(Tr("Analyze Build to refresh this mesh's measurements, then reopen this panel."), MessageType.Info);
+                    return;
+                }
+                var targetCount = starting.Counts[index];
+                if (!mesh.TryGetOutput(targetCount, out var output))
+                {
+                    GUILayout.Label(Tr("Updating the output for this target..."));
+                    return;
+                }
+                GUILayout.Label(Format("Output: {0:N0}", output));
+                if (TryGetBuildAnalysisResult(owner.Target, out var analysis) && analysis.Allocations is { } baseline &&
+                    index < baseline.Outputs.Length && baseline.Outputs[index] >= 0)
+                    GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[index], output));
+                EditorGUILayout.HelpBox(Tr("Before other build tools run. Analyze Build verifies the avatar total."), MessageType.None);
+                using (new EditorGUI.DisabledScope(running || owner.estimateRunning || entry.Fixed))
+                {
+                    var next = Math.Max(1, EditorGUILayout.IntField(Tr("Reduce output by"), reduction));
+                    if (next != reduction) { reduction = next; candidate = -1; message = string.Empty; }
+                    if (GUILayout.Button(Tr("Measure reduction"))) _ = Measure(mesh, targetCount, output);
+                }
+                if (entry.Fixed) GUILayout.Label(Tr("Unlock this mesh to reduce its output."), EditorStyles.wordWrappedLabel);
+                GUILayout.Label(running ? Tr("Measuring mesh responses...") : message, EditorStyles.wordWrappedLabel);
+                using (new EditorGUI.DisabledScope(running || candidate < 0 || !Current() || entry.Fixed))
+                {
+                    if (GUILayout.Button(Tr("Apply reduction")))
+                    {
+                        owner.ApplyMeshReduction(index, candidate);
+                        editorWindow.Close();
+                    }
+                }
+                GUILayout.Label(Tr("Keeps this saving instead of redistributing it. Undo restores the previous targets."), EditorStyles.wordWrappedMiniLabel);
+                showDetails = EditorGUILayout.Foldout(showDetails, Tr("Calculation details"));
+                if (showDetails) GUILayout.Label(Format("Internal simplifier target: {0:N0}", targetCount));
+            }
+
+            private async System.Threading.Tasks.Task Measure(MeasuredMeshResponse mesh, int targetCount, int output)
+            {
+                running = owner.estimateRunning = true;
+                candidate = -1;
+                try
+                {
+                    var found = await MeasuredMeshBudget.FindReductionAsync(mesh, targetCount, reduction, Current);
+                    if (!Current()) return;
+                    var saving = output - mesh.Outputs[found];
+                    if (saving > 0)
+                    {
+                        candidate = found;
+                        message = Format("{0:N0} fewer triangles · output {1:N0}", saving, mesh.Outputs[found]);
+                    }
+                    else message = Tr("No suitable reduction found with these settings. Your target is unchanged.");
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception exception)
+                {
+                    message = Tr("Measurement failed. Your target is unchanged.");
+                    Debug.LogException(exception);
+                }
+                finally
+                {
+                    running = false;
+                    if (owner != null) owner.estimateRunning = false;
+                    if (!closed && editorWindow != null) editorWindow.Repaint();
+                }
+            }
+        }
+
+        private void ApplyMeshReduction(int index, int value)
+        {
+            // This explicit output-saving action keeps other targets unchanged. Ordinary
+            // sliders still rebalance; reserve the allocation change so later edits retain it.
+            if (index < 0 || index >= Target.Entries.Count) return;
+            var entry = Target.Entries[index];
+            var previous = entry.TargetTriangleCount;
+            if (!entry.Enabled || entry.Fixed || value < 1 || value >= previous) return;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(Target, Tr("Apply reduction"));
+            Target.Entries[index].TargetTriangleCount = value;
+            Target.BuildTriangleReserve = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue,
+                (long)Target.BuildTriangleReserve + previous - value));
+            EditorUtility.SetDirty(Target);
+            Undo.FlushUndoRecordObjects();
+            serializedObject.Update();
+            InvalidateTriangleAnalysisRevisionOnly();
+        }
+
+        private void SetManualAllocation(int index, int value)
+        {
+            serializedObject.Update();
+            if (index < 0 || index >= Target.Entries.Count) return;
+            var entry = Target.Entries[index];
+            if (!entry.Enabled || !entry.IsValid(Target) ||
+                !TryGetOriginalTriangleCount(entry, false, out var maximum)) return;
+            value = Mathf.Clamp(value, 0, maximum);
+            var previous = entry.TargetTriangleCount;
+            if (value == previous) return;
+
+            Undo.IncrementCurrentGroup();
+            var undoGroup = Undo.GetCurrentGroup();
+            var undoName = Tr("Change mesh triangle count");
+            Undo.SetCurrentGroupName(undoName);
+
+            // Handle both controls explicitly: serialized binding refreshes must never
+            // masquerade as another user edit and recursively redistribute the budget.
+            EntriesProperty.GetArrayElementAtIndex(index)
+                .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.TargetTriangleCount))
+                .intValue = value;
+            serializedObject.ApplyModifiedProperties();
+            if (Target.AutoAdjustEnabled)
+            {
+                AdjustQuality(index);
+            }
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undoGroup);
+            allocationUndoGroups[undoGroup] = undoName;
+            // Seal this group so a subsequent geometry edit cannot share it.
+            Undo.IncrementCurrentGroup();
+            InvalidateTriangleAnalysisRevisionOnly();
+        }
+
+        private void AdjustQuality(int fixedIndex = -1)
+        {
+            serializedObject.ApplyModifiedProperties();
+            // Only successful full builds calibrate allocations in either direction.
+            // The requested final budget remains unchanged; preview estimates cannot change it.
+            var targetTotalCount = (int)Math.Min(int.MaxValue, Math.Max(0L,
+                (long)TargetTriangleCountProperty.intValue - Target.BuildTriangleReserve));
+
+            var target = Target;
+            var entries = target.Entries;
+
+            Undo.RecordObject(target, Tr("Adjust Quality"));
+
+            // 比例配分で差分を分配（目標値に到達するまでループ）
+            for (int iteration = 0; iteration < 5; iteration++)
+            {
+                var currentTotal = 0;
+                var adjustableTotal = 0;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    var entry = entries[i];
+                    if (!entry.IsValid(target)) continue;
+                    if (!TryGetSimplifiedTriangleCount(entry, false, out var triangleCount)) continue;
+
+                    currentTotal += triangleCount;
+                    if (entry.Enabled && !entry.Fixed && i != fixedIndex)
+                    {
+                        adjustableTotal += triangleCount;
+                    }
+                }
+
+                // If a previous edit used the whole budget, allow zeroed peers to
+                // recover when it is returned, using their source sizes as weights.
+                var useSourceWeights = adjustableTotal == 0;
+                var allocationWeight = adjustableTotal;
+                if (useSourceWeights)
+                {
+                    for (var i = 0; i < entries.Count; i++)
+                    {
+                        var entry = entries[i];
+                        if (i != fixedIndex && entry.Enabled && !entry.Fixed && entry.IsValid(target) &&
+                            TryGetOriginalTriangleCount(entry, false, out var sourceCount))
+                            allocationWeight += sourceCount;
+                    }
+                }
+                if (allocationWeight <= 0) break;
+
+                // Excluded/locked meshes can consume the whole budget. Remaining
+                // allocations may reach zero; the simplifier still retains its guards.
+                var adjustableTargetCount = Math.Max(0, targetTotalCount - (currentTotal - adjustableTotal));
+
+                // 比例配分で調整
+                var proportion = (float)adjustableTargetCount / allocationWeight;
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (i == fixedIndex) continue;
+
+                    var entry = entries[i];
+                    if (!entry.IsValid(target) || !entry.Enabled || entry.Fixed) continue;
+
+                    TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
+                    TryGetOriginalTriangleCount(entry, false, out var maxTriangleCount);
+
+                    var weight = useSourceWeights ? maxTriangleCount : currentValue;
+                    var newValue = Mathf.Clamp((int)(weight * proportion), 0, maxTriangleCount);
+                    entry.TargetTriangleCount = newValue;
+                }
+            }
+            EditorUtility.SetDirty(target);
+            serializedObject.Update();
+        }
+
+        private void SetQualityAll(float ratio)
+        {
+            var target = Target;
+            var entries = target.Entries;
+            var entriesProperty = EntriesProperty;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!entry.IsValid(target) || !entry.Enabled || entry.Fixed) continue;
+
+                var entryProperty = entriesProperty.GetArrayElementAtIndex(i);
+                TryGetOriginalTriangleCount(entry, false, out var originalTriangleCount);
+                var targetTriangleCountProperty = entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.TargetTriangleCount));
+                targetTriangleCountProperty.intValue = Mathf.Clamp(
+                    (int)(originalTriangleCount * ratio),
+                    0,
+                    originalTriangleCount);
+            }
+        }
+    }
+}
+
+#endif

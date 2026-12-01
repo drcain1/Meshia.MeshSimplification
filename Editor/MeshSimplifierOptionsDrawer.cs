@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using Meshia.MeshSimplification.Editor.Localization;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -25,10 +26,14 @@ namespace Meshia.MeshSimplification.Editor
         public override VisualElement CreatePropertyGUI(SerializedProperty property)
         {
             var visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(AssetDatabase.GUIDToAssetPath("29eaabb0631cacc44913c34b86fc38f0"));
+            if (visualTreeAsset == null)
+            {
+                return new HelpBox(LocalizationProvider.Tr("Meshia options UI asset could not be loaded."), HelpBoxMessageType.Error);
+            }
 
             var root = visualTreeAsset.CloneTree();
 
-            System.Action refreshUvLabels = () => { };
+            Action refreshUvLabels = () => { };
             LocalizationProvider.Bind(root, () =>
             {
                 LocalizationProvider.LocalizeBindedElements<MeshSimplifierOptions>(root);
@@ -37,9 +42,18 @@ namespace Meshia.MeshSimplification.Editor
 
             foreach (var field in root.Query<FloatField>().ToList())
             {
-                if (field.bindingPath.StartsWith("FaQem."))
+                if (field.bindingPath.StartsWith("FaQem.", StringComparison.Ordinal))
                 {
                     LocalizationProvider.SetMinimum(field, field.bindingPath == "FaQem.PlaneAreaWeight" ? 0.000001f : 0f);
+                }
+                else if (field.bindingPath == "SkinningProtection.Strength")
+                {
+                    LocalizationProvider.SetMinimum(field, 0f);
+                }
+                else if (field.bindingPath == "SkinningProtection.MaxWeightDistance" ||
+                         field.bindingPath == "SkinningProtection.MaxDiscardedWeight")
+                {
+                    LocalizationProvider.SetRange(field, 0f, 1f);
                 }
             }
 
@@ -54,6 +68,8 @@ namespace Meshia.MeshSimplification.Editor
             var deviationField = root.Q<FloatField>("SurfaceDeviationField");
             void RefreshDeviation()
             {
+                deviationSlider.showMixedValue = deviation.hasMultipleDifferentValues;
+                deviationField.showMixedValue = deviation.hasMultipleDifferentValues;
                 deviationSlider.SetValueWithoutNotify(Mathf.Clamp(deviation.floatValue, 0f, .005f));
                 deviationField.SetValueWithoutNotify(deviation.floatValue);
             }
@@ -69,12 +85,6 @@ namespace Meshia.MeshSimplification.Editor
             deviationSlider.RegisterValueChangedCallback(evt => SetDeviation(Mathf.Round(evt.newValue * 100000f) / 100000f));
             deviationField.RegisterValueChangedCallback(evt => SetDeviation(evt.newValue));
             root.TrackPropertyValue(deviation, _ => RefreshDeviation());
-            void RefreshDeviationAfterUndo()
-            {
-                property.serializedObject.UpdateIfRequiredOrScript();
-                RefreshDeviation();
-                RefreshUvControls();
-            }
             RefreshDeviation();
 
             var faQemPropertyForUv = property.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
@@ -90,10 +100,12 @@ namespace Meshia.MeshSimplification.Editor
             var uvNames = new[] { "Low", "Medium", "High" };
             void RefreshUvControls()
             {
+                uvToggle.showMixedValue = uvEnabled.hasMultipleDifferentValues;
+                uvNumber.showMixedValue = uvWeight.hasMultipleDifferentValues;
                 uvToggle.SetValueWithoutNotify(uvEnabled.boolValue);
                 uvNumber.SetValueWithoutNotify(uvWeight.floatValue);
-                uvControls.style.display = uvEnabled.boolValue ? DisplayStyle.Flex : DisplayStyle.None;
-                var preset = System.Array.IndexOf(uvWeights, uvWeight.floatValue);
+                uvControls.style.display = uvEnabled.boolValue || uvEnabled.hasMultipleDifferentValues ? DisplayStyle.Flex : DisplayStyle.None;
+                var preset = Array.IndexOf(uvWeights, uvWeight.floatValue);
                 // A custom value has no exact slider position. Display the nearest
                 // preset, but keep its Custom label and never rewrite the saved value.
                 var position = preset >= 0 ? preset : uvWeight.floatValue < 3000f ? 0 : uvWeight.floatValue < 7500f ? 1 : 2;
@@ -129,7 +141,7 @@ namespace Meshia.MeshSimplification.Editor
             uvPreset.RegisterValueChangedCallback(evt =>
             {
                 if (evt.target != uvPreset) return;
-                var preset = System.Array.IndexOf(uvNames, evt.newValue);
+                var preset = Array.IndexOf(uvNames, evt.newValue);
                 if (preset < 0) return;
                 uvWeight.floatValue = uvWeights[preset];
                 property.serializedObject.ApplyModifiedProperties();
@@ -139,31 +151,36 @@ namespace Meshia.MeshSimplification.Editor
             root.TrackPropertyValue(uvJoint, _ => RefreshUvControls());
             root.TrackPropertyValue(uvWeight, _ => RefreshUvControls());
             RefreshUvControls();
-            root.RegisterCallback<AttachToPanelEvent>(_ => Undo.undoRedoPerformed += RefreshDeviationAfterUndo);
-            root.RegisterCallback<DetachFromPanelEvent>(_ => Undo.undoRedoPerformed -= RefreshDeviationAfterUndo);
 
             var enableSmartLinkToggle = root.Q<Toggle>("EnableSmartLinkToggle");
+            var enableSmartLinkProperty = property.FindPropertyRelative(nameof(MeshSimplifierOptions.EnableSmartLink));
             var smartLinkOptionsGroup = root.Q<GroupBox>("SmartLinkOptionsGroup");
             var faQemOptionsGroup = root.Q<Foldout>("FaQemOptionsGroup");
             var skinningProtectionEnabled = root.Q<Toggle>("SkinningProtectionEnabled");
             var skinningProtectionAuto = root.Q<Toggle>("SkinningProtectionAuto");
-            var skinningProtectionPolicy = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection))
-                .FindPropertyRelative(nameof(SkinningProtectionOptions.Policy));
+            var skinningProtectionProperty = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+            var skinningProtectionPolicy = skinningProtectionProperty.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy));
             var resetOptionsButton = root.Q<Button>("ResetOptionsButton");
 
-            LocalizationProvider.LocalizeBindedElements<MeshSimplifierOptions>(root);
-            smartLinkOptionsGroup.text = LocalizationProvider.Localization.Tr("Meshia.MeshSimplification.MeshSimplifierOptions.SmartLinkOptions");
-            faQemOptionsGroup.text = LocalizationProvider.Localization.Tr("Meshia.MeshSimplification.MeshSimplifierOptions.FaQemOptions");
+            void RefreshSmartLinkVisibility()
+            {
+                smartLinkOptionsGroup.style.display =
+                    enableSmartLinkProperty.boolValue || enableSmartLinkProperty.hasMultipleDifferentValues
+                        ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+            RefreshSmartLinkVisibility();
+            root.TrackPropertyValue(enableSmartLinkProperty, _ => RefreshSmartLinkVisibility());
+
             skinningProtectionEnabled.RegisterValueChangedCallback(changeEvent =>
             {
+                if (changeEvent.target != skinningProtectionEnabled) return;
                 var protection = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
-                if (changeEvent.newValue && protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue == 0f &&
+                if (changeEvent.newValue &&
+                    protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue == 0f &&
                     protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue == 0f &&
                     protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue == 0f)
                 {
-                    protection.boxedValue = SkinningProtectionOptions.Default;
-                    protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = true;
-                    property.serializedObject.ApplyModifiedProperties();
+                    WriteSkinningProtectionDefaults(protection, SkinningProtectionOptions.Default);
                 }
                 skinningProtectionPolicy.enumValueIndex = changeEvent.newValue
                     ? (int)SkinningProtectionPolicy.On
@@ -176,6 +193,7 @@ namespace Meshia.MeshSimplification.Editor
 
             skinningProtectionAuto.RegisterValueChangedCallback(changeEvent =>
             {
+                if (changeEvent.target != skinningProtectionAuto) return;
                 var protection = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
                 var wasLegacy = skinningProtectionPolicy.enumValueIndex == (int)SkinningProtectionPolicy.Legacy;
                 if (changeEvent.newValue && wasLegacy &&
@@ -183,10 +201,7 @@ namespace Meshia.MeshSimplification.Editor
                     protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue == 0f &&
                     protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue == 0f)
                 {
-                    var defaults = SkinningProtectionOptions.Default;
-                    protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue = defaults.Strength;
-                    protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue = defaults.MaxWeightDistance;
-                    protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue = defaults.MaxDiscardedWeight;
+                    WriteSkinningProtectionDefaults(protection, SkinningProtectionOptions.Default);
                 }
                 skinningProtectionPolicy.enumValueIndex = changeEvent.newValue
                     ? (int)SkinningProtectionPolicy.AutoDeforming
@@ -196,67 +211,134 @@ namespace Meshia.MeshSimplification.Editor
                 property.serializedObject.ApplyModifiedProperties();
                 RefreshSkinningProtection();
             });
+
             // Binding the legacy Enabled field directly dispatches change
             // events during refresh and can overwrite Auto or explicit On.
             // Display the resolved policy without treating refresh as input.
             void RefreshSkinningProtection()
             {
                 var protection = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+                var mixedPolicy = skinningProtectionPolicy.hasMultipleDifferentValues;
                 var policy = (SkinningProtectionPolicy)skinningProtectionPolicy.enumValueIndex;
-                var automatic = policy == SkinningProtectionPolicy.Auto || policy == SkinningProtectionPolicy.AutoDeforming;
-                root.Q<HelpBox>("LegacyAutomaticProtectionHelp").style.display = policy == SkinningProtectionPolicy.Auto ? DisplayStyle.Flex : DisplayStyle.None;
-                root.Q<Label>("AutomaticJointProtectionHelp").style.display = policy == SkinningProtectionPolicy.AutoDeforming ? DisplayStyle.Flex : DisplayStyle.None;
+                var automatic = !mixedPolicy && (policy == SkinningProtectionPolicy.Auto || policy == SkinningProtectionPolicy.AutoDeforming);
+                root.Q<HelpBox>("LegacyAutomaticProtectionHelp").style.display = !mixedPolicy && policy == SkinningProtectionPolicy.Auto ? DisplayStyle.Flex : DisplayStyle.None;
+                root.Q<Label>("AutomaticJointProtectionHelp").style.display = !mixedPolicy && policy == SkinningProtectionPolicy.AutoDeforming ? DisplayStyle.Flex : DisplayStyle.None;
+                skinningProtectionAuto.showMixedValue = mixedPolicy;
                 skinningProtectionAuto.SetValueWithoutNotify(automatic);
+                var enabledProp = protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled));
+                skinningProtectionEnabled.showMixedValue = mixedPolicy || (policy == SkinningProtectionPolicy.Legacy && enabledProp.hasMultipleDifferentValues);
                 skinningProtectionEnabled.SetValueWithoutNotify(policy == SkinningProtectionPolicy.On ||
-                    (policy == SkinningProtectionPolicy.Legacy &&
-                     protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue));
+                    (policy == SkinningProtectionPolicy.Legacy && enabledProp.boolValue));
                 skinningProtectionEnabled.SetEnabled(!automatic);
                 // Auto resolves against renderer bone data during preview/build.
                 // An unchecked manual override is not its effective protection state.
                 skinningProtectionEnabled.style.display = automatic ? DisplayStyle.None : DisplayStyle.Flex;
             }
             root.TrackPropertyValue(skinningProtectionPolicy, _ => RefreshSkinningProtection());
-            root.TrackPropertyValue(property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection))
-                .FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)), _ => RefreshSkinningProtection());
+            root.TrackPropertyValue(skinningProtectionProperty.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)), _ => RefreshSkinningProtection());
             RefreshSkinningProtection();
+
+            void RefreshAfterUndo()
+            {
+                try
+                {
+                    if (property?.serializedObject?.targetObject == null) return;
+                    property.serializedObject.UpdateIfRequiredOrScript();
+                    RefreshDeviation();
+                    RefreshUvControls();
+                    RefreshSkinningProtection();
+                    RefreshSmartLinkVisibility();
+                }
+                catch (ObjectDisposedException) { }
+                catch (InvalidOperationException) { }
+                catch (NullReferenceException) { }
+            }
+            root.RegisterCallback<AttachToPanelEvent>(_ =>
+            {
+                Undo.undoRedoPerformed -= RefreshAfterUndo;
+                Undo.undoRedoPerformed += RefreshAfterUndo;
+            });
+            root.RegisterCallback<DetachFromPanelEvent>(_ => Undo.undoRedoPerformed -= RefreshAfterUndo);
 
             faQemOptionsGroup.RegisterValueChangedCallback(changeEvent =>
             {
-                if (!changeEvent.newValue)
+                if (changeEvent.target != faQemOptionsGroup || !changeEvent.newValue)
                 {
                     return;
                 }
 
                 var faQemProperty = property.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
                 var versionProperty = faQemProperty.FindPropertyRelative("version");
-                if (versionProperty != null && versionProperty.intValue == 0)
+                if (versionProperty != null && !versionProperty.hasMultipleDifferentValues && versionProperty.intValue == 0)
                 {
-                    faQemProperty.boxedValue = FaQemOptions.Default;
+                    WriteFaQemOptions(faQemProperty, FaQemOptions.Default);
                     property.serializedObject.ApplyModifiedProperties();
+                    RefreshDeviation();
+                    RefreshUvControls();
                 }
             });
 
             enableSmartLinkToggle.RegisterValueChangedCallback(changeEvent =>
             {
+                if (changeEvent.target != enableSmartLinkToggle) return;
                 smartLinkOptionsGroup.style.display = changeEvent.newValue ? DisplayStyle.Flex : DisplayStyle.None;
-
             });
-
 
             resetOptionsButton.clicked += () =>
             {
-                var defaults = MeshSimplifierOptions.ConservativeAvatar;
-                property.boxedValue = defaults;
+                WriteMeshSimplifierOptions(property, MeshSimplifierOptions.ConservativeAvatar);
                 property.serializedObject.ApplyModifiedProperties();
                 RefreshDeviation();
                 RefreshUvControls();
+                RefreshSkinningProtection();
+                RefreshSmartLinkVisibility();
             };
-
-
-
 
             return root;
         }
-    }
 
+        private static void WriteSkinningProtectionDefaults(SerializedProperty protection, SkinningProtectionOptions defaults)
+        {
+            protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue = defaults.Strength;
+            protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue = defaults.MaxWeightDistance;
+            protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue = defaults.MaxDiscardedWeight;
+        }
+
+        private static void WriteFaQemOptions(SerializedProperty faQemProperty, FaQemOptions options)
+        {
+            var version = faQemProperty.FindPropertyRelative("version");
+            if (version != null) version.intValue = 1;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.PlaneAreaWeight)).floatValue = options.PlaneAreaWeight;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.BoundaryWeight)).floatValue = options.BoundaryWeight;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.NormalWeight)).floatValue = options.NormalWeight;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.AreaWeight)).floatValue = options.AreaWeight;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.UseInverseAreaWeighting)).boolValue = options.UseInverseAreaWeighting;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.PreserveAttributeSeams)).boolValue = options.PreserveAttributeSeams;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot)).floatValue = options.MinNormalDot;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation)).floatValue = options.MaxSurfaceDeviation;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvEnabled)).boolValue = options.ExperimentalUvEnabled;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalJointUv)).boolValue = options.ExperimentalJointUv;
+            faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvWeight)).floatValue = options.ExperimentalUvWeight;
+        }
+
+        private static void WriteMeshSimplifierOptions(SerializedProperty property, MeshSimplifierOptions options)
+        {
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.AllowUnsafeGeometry)).boolValue = options.AllowUnsafeGeometry;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.PreserveBorderEdges)).boolValue = options.PreserveBorderEdges;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.PreserveSurfaceCurvature)).boolValue = options.PreserveSurfaceCurvature;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.UseBarycentricCoordinateInterpolation)).boolValue = options.UseBarycentricCoordinateInterpolation;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.EnableSmartLink)).boolValue = options.EnableSmartLink;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.MinNormalDot)).floatValue = options.MinNormalDot;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.VertexLinkDistance)).floatValue = options.VertexLinkDistance;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.VertexLinkMinNormalDot)).floatValue = options.VertexLinkMinNormalDot;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.VertexLinkColorDistance)).floatValue = options.VertexLinkColorDistance;
+            property.FindPropertyRelative(nameof(MeshSimplifierOptions.VertexLinkUvDistance)).floatValue = options.VertexLinkUvDistance;
+            var skin = property.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+            skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = options.SkinningProtection.Enabled;
+            skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).enumValueIndex = (int)options.SkinningProtection.Policy;
+            skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = options.SkinningProtection.PreserveJointTransitions;
+            WriteSkinningProtectionDefaults(skin, options.SkinningProtection);
+            WriteFaQemOptions(property.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem)), options.FaQem);
+        }
+    }
 }

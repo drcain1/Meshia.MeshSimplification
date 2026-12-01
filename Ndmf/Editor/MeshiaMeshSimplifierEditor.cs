@@ -1,12 +1,12 @@
 #nullable enable
 using System.Diagnostics.CodeAnalysis;
-using System.IO;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Meshia.MeshSimplification.Editor;
 using Meshia.MeshSimplification.Editor.Localization;
+using nadena.dev.ndmf.runtime;
 
 namespace Meshia.MeshSimplification.Ndmf.Editor
 {
@@ -19,8 +19,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         public override VisualElement CreateInspectorGUI()
         {
-            visualTreeAsset ??= AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                AssetDatabase.GUIDToAssetPath("8132ade07e7e2b14dba6ea4ee4ef0867"));
+            if (visualTreeAsset == null)
+            {
+                visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                    AssetDatabase.GUIDToAssetPath("8132ade07e7e2b14dba6ea4ee4ef0867"));
+            }
             if (visualTreeAsset == null)
             {
                 return new HelpBox(LocalizationProvider.Tr("Meshia inspector UI asset could not be loaded."), HelpBoxMessageType.Error);
@@ -28,7 +31,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             visualTreeAsset.CloneTree(root);
-            LocalizationProvider.Bind(root);
+            LocalizationProvider.Bind(root, Repaint);
             LocalizationProvider.SetMinimum(root.Q<FloatField>("TargetValueField"), 0f);
             LocalizationProvider.BindEnum(root.Q<DropdownField>("TargetKindField"), serializedObject.FindProperty("target.Kind"));
             root.Bind(serializedObject);
@@ -50,9 +53,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 #endif
             ndmfNotImportedWarning.style.display = warningDisplayStyle;
 
-            var bakeMeshButtonContainer = root.Q<IMGUIContainer>("BakeMeshButtonContainer");
             var previewUvsButton = root.Q<Button>("PreviewUvsButton");
-            previewUvsButton.SetEnabled(targets.Length == 1 && TryGetTargetMesh((MeshiaMeshSimplifier)target, out _));
+            var bakeMeshButton = root.Q<Button>("BakeMeshButton");
+            void RefreshActionButtons()
+            {
+                var hasSingleMesh = targets.Length == 1 && target is MeshiaMeshSimplifier component &&
+                    component != null && TryGetTargetMesh(component, out _, out _);
+                previewUvsButton.SetEnabled(hasSingleMesh);
+                if (bakeMeshButton != null)
+                {
+                    bakeMeshButton.SetEnabled(hasSingleMesh);
+                    bakeMeshButton.style.display = hasSingleMesh ? DisplayStyle.Flex : DisplayStyle.None;
+                }
+            }
+            RefreshActionButtons();
+            root.TrackSerializedObjectValue(serializedObject, _ => RefreshActionButtons());
+
             previewUvsButton.clicked += () =>
             {
                 if (targets.Length != 1)
@@ -61,19 +77,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
 
                 var component = (MeshiaMeshSimplifier)target;
-                if (!TryGetTargetMesh(component, out var sourceMesh))
+                if (!TryGetTargetMesh(component, out var renderer, out var sourceMesh))
                 {
                     return;
                 }
 
                 serializedObject.ApplyModifiedProperties();
+                var avatarRoot = RuntimeUtil.FindAvatarInParents(component.transform)?.gameObject ?? component.gameObject;
+                var resolvedOptions = NdmfPlugin.ResolveOptions(avatarRoot, renderer, component.options, includeVisibilityCut: true);
                 var simplifiedMesh = new Mesh { name = $"{sourceMesh.name}-UV-Preview" };
                 try
                 {
                     var report = MeshSimplifier.SimplifyWithReport(
                         sourceMesh,
                         component.target,
-                        component.options,
+                        resolvedOptions,
                         simplifiedMesh);
                     MeshUvPreviewWindow.ShowComparison(sourceMesh, simplifiedMesh);
                     MeshUvPreviewWindow.ShowFallbackNotification(sourceMesh, report);
@@ -84,61 +102,70 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     throw;
                 }
             };
-            bakeMeshButtonContainer.onGUIHandler = () =>
+
+            if (bakeMeshButton != null)
             {
-                // TODO: Replace this with non-IMGUI implementation
-                // But how could we register callback for whether target mesh is currently available?
-                if (targets.Length == 1)
+                bakeMeshButton.clicked += () =>
                 {
-                    var ndmfMeshSimplifier = (MeshiaMeshSimplifier)target;
-                    if (TryGetTargetMesh(ndmfMeshSimplifier, out var targetMesh))
+                    if (targets.Length != 1)
                     {
-                        if (GUILayout.Button(LocalizationProvider.Tr("Bake mesh")))
-                        {
-                            var absolutePath = EditorUtility.SaveFilePanel(
-                                        title: LocalizationProvider.Tr("Save baked mesh"),
-                                        directory: "",
-                                        defaultName: $"{targetMesh.name}-Simplified.asset",
-                                        extension: "asset");
-
-                            if (!string.IsNullOrEmpty(absolutePath))
-                            {
-                                Mesh simplifiedMesh = new();
-
-                                MeshSimplifier.Simplify(targetMesh, ndmfMeshSimplifier.target, ndmfMeshSimplifier.options, simplifiedMesh);
-
-                                AssetDatabase.CreateAsset(simplifiedMesh, Path.Join("Assets/", Path.GetRelativePath(Application.dataPath, absolutePath)));
-                            }
-                        }
+                        return;
                     }
 
-                }
-            };
+                    var component = (MeshiaMeshSimplifier)target;
+                    if (!TryGetTargetMesh(component, out var renderer, out var targetMesh))
+                    {
+                        return;
+                    }
+
+                    var assetPath = EditorUtility.SaveFilePanelInProject(
+                        LocalizationProvider.Tr("Save baked mesh"),
+                        $"{targetMesh.name}-Simplified",
+                        "asset",
+                        LocalizationProvider.Tr("Save baked mesh"));
+                    if (string.IsNullOrEmpty(assetPath))
+                    {
+                        return;
+                    }
+
+                    serializedObject.ApplyModifiedProperties();
+                    var avatarRoot = RuntimeUtil.FindAvatarInParents(component.transform)?.gameObject ?? component.gameObject;
+                    var resolvedOptions = NdmfPlugin.ResolveOptions(avatarRoot, renderer, component.options, includeVisibilityCut: true);
+                    var simplifiedMesh = new Mesh { name = $"{targetMesh.name}-Simplified" };
+                    try
+                    {
+                        MeshSimplifier.Simplify(targetMesh, component.target, resolvedOptions, simplifiedMesh);
+                        AssetDatabase.CreateAsset(simplifiedMesh, assetPath);
+                        AssetDatabase.SaveAssets();
+                    }
+                    catch
+                    {
+                        DestroyImmediate(simplifiedMesh);
+                        throw;
+                    }
+                };
+            }
 
             return root;
         }
 
-        private static bool TryGetTargetMesh(MeshiaMeshSimplifier ndmfMeshSimplifier, [NotNullWhen(true)] out Mesh? targetMesh)
+        private static bool TryGetTargetMesh(MeshiaMeshSimplifier ndmfMeshSimplifier,
+            [NotNullWhen(true)] out Renderer? renderer, [NotNullWhen(true)] out Mesh? targetMesh)
         {
+            renderer = null;
             targetMesh = null;
-            if (ndmfMeshSimplifier.TryGetComponent<MeshFilter>(out var meshFilter))
+            if (!ndmfMeshSimplifier.TryGetComponent<Renderer>(out var found) ||
+                found is not (MeshRenderer or SkinnedMeshRenderer))
             {
-                targetMesh = meshFilter.sharedMesh;
-                if (targetMesh != null)
-                {
-                    return true;
-                }
+                return false;
             }
-            if (ndmfMeshSimplifier.TryGetComponent<SkinnedMeshRenderer>(out var skinnedMeshRenderer))
+            targetMesh = RendererUtility.GetMesh(found);
+            if (targetMesh == null)
             {
-                targetMesh = skinnedMeshRenderer.sharedMesh;
-                if (targetMesh != null)
-                {
-                    return true;
-                }
+                return false;
             }
-
-            return false;
+            renderer = found;
+            return true;
         }
     }
 }

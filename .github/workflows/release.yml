@@ -28,6 +28,6 @@ jobs:
           gh release create "fork-v$VERSION" "dist/$PACKAGE-$VERSION.zip" "dist/$PACKAGE-$VERSION-source.zip" package.json \
             --draft --target "$GITHUB_SHA" --title "Meshia drcain fork $VERSION" \
             --notes-file docs/FORK_DISTRIBUTION.md
-          if [[ "$VERSION" == *-* ]]; then
+          if [[ "$VERSION" =~ ^[^+]+- ]]; then
             gh release edit "fork-v$VERSION" --prerelease
           fi
