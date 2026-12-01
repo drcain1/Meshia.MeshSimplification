@@ -112,7 +112,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                         if (setting.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                             setting.Target.Value < prepared.Inputs[i].Mesh.GetTriangleCount())
                         {
-                            var replay = await prepared.GetReplay(i, setting, cancellation.Token);
+                            var replay = await WaitWithCancellation(prepared.GetReplay(i, setting), cancellation.Token);
                             ThrowIfDestroyedOrCancelled(i);
                             await replay.WriteAsync((int)setting.Target.Value, output.Mesh, cancellation.Token);
                         }
@@ -127,7 +127,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 for (var i = 0; i < pairs.Length; i++) ThrowIfDestroyedOrCancelled(i);
                 return new Node(this, group, renderers, prepared, settings, outputs, request, work.Count, publishers);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested ||
+                renderers.Any(r => r == null) ||
+                (prepared != null && (prepared.Originals.Any(m => m == null) || prepared.Inputs.Any(inp => inp.Mesh == null))))
             {
                 foreach (var output in outputs.Values) output.Dispose();
                 prepared?.Dispose();
@@ -145,6 +147,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 PreviewActivity.Finish(renderers, request);
                 throw;
             }
+        }
+
+        private static async Task<T> WaitWithCancellation<T>(Task<T> task, CancellationToken cancellationToken)
+        {
+            if (task.IsCompleted || !cancellationToken.CanBeCanceled) return await task;
+            var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+            {
+                var finished = await Task.WhenAny(task, cancelled.Task);
+                if (finished != task) cancellationToken.ThrowIfCancellationRequested();
+            }
+            return await task;
         }
 
         private static void PruneTriangleCountCache()
@@ -229,6 +243,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             private readonly bool[] supportsCuts;
             private readonly Pose[] poses;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
+            private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, bool[] supports,
                 Settings[] settings, Pose[] poses)
@@ -260,15 +275,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 !Context.IsInvalidated && renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && supportsCuts.SequenceEqual(supports) &&
                 poses.Length == currentPoses.Length && poses.Select((p, i) => p.Same(currentPoses[i])).All(same => same);
-            internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings, CancellationToken cancellationToken = default)
+            internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings)
             {
                 if (replays.TryGetValue(index, out var entry) && entry.settings.SameOptions(settings) &&
                     !entry.task.IsFaulted && !entry.task.IsCanceled)
                     return entry.task;
                 var inputMesh = Inputs[index].Mesh;
-                if (inputMesh == null)
-                    return Task.FromCanceled<MeshSimplifier.FaQemReplay>(cancellationToken.IsCancellationRequested ? cancellationToken : new CancellationToken(true));
-                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, cancellationToken);
+                if (inputMesh == null || replayCancellation.IsCancellationRequested)
+                    return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
+                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, replayCancellation.Token);
                 replays[index] = (settings, task);
                 return task;
             }
@@ -279,6 +294,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             public void Dispose()
             {
                 if (--references != 0) return;
+                replayCancellation.Cancel();
+                replayCancellation.Dispose();
                 Context.Invalidate();
                 foreach (var input in Inputs) input.Dispose();
             }
