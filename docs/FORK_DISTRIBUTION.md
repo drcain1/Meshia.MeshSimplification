@@ -119,6 +119,35 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.4` fixes cascading inspector measurement state for disabled
+meshes and preserves build analysis estimates across reversible mesh toggles.
+
+- **Disabled meshes in NDMF Preview**: gates preview output requests on active,
+  enabled, non-`EditorOnly` mesh renderers so inactive GameObjects or disabled
+  `Renderer` components (which NDMF Preview skips) no longer stay stuck on
+  `"Measuring the requested output. The count will update when ready."` or spin
+  on slider edits. After **Analyze Build**, disabled meshes use build/on-demand
+  measurements cleanly; disabling a mesh while a preview edit is pending cancels
+  the wait immediately.
+- **Reversible mesh toggles**: records a compact avatar active/enabled state
+  fingerprint (ignoring non-mesh renderers such as `ParticleSystemRenderer`) and
+  treats `GameObject.m_IsActive`, `Renderer.m_Enabled`, and Meshia component
+  toggles (plus their Undo/Redo) as reversible rather than permanently bumping
+  external geometry invalidation. Toggling an avatar mesh or Meshia `Enabled`
+  checkbox off still marks the build out of date while off, and turning it back
+  on immediately restores `Measured output` / `Estimated output` and clears the
+  out-of-date state. Toggling unrelated scene objects outside the avatar no
+  longer invalidates the avatar's analysis.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**456 / 456** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 6 new disabled-renderer, reversible
+Hierarchy/entry toggle, Undo/Redo, and `ParticleSystemRenderer` regression
+cases). `vpm.py release-check` and all **13 / 13** distribution tests passed.
+This remains a prerelease; no new VRChat in-game or published-feed installation
+test is claimed, and published archive/feed verification remain separate release
+gates.
+
 Version `1.3.0-beta.3` extends **Protected areas (experimental)** with
 **BlendShape** vertex protection alongside painted UV0 texture masks.
 
