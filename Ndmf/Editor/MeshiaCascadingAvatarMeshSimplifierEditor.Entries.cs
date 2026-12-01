@@ -291,7 +291,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var disabled = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DisableProtections));
             var skin = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Options))
                 .FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
-            Undo.SetCurrentGroupName(Tr("Change mesh protection"));
+            Undo.IncrementCurrentGroup();
+            var undoGroup = Undo.GetCurrentGroup();
+            var undoName = Tr("Change mesh protection");
+            Undo.SetCurrentGroupName(undoName);
             if (entry.DisableProtections || HasFullProtection(entry))
             {
                 // Gray -> green restores saved geometry settings and enables deformation
@@ -315,6 +318,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             else disabled.boolValue = true;
             serializedObject.ApplyModifiedProperties();
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undoGroup);
+            componentEditUndoGroups[undoGroup] = undoName;
+            Undo.IncrementCurrentGroup();
         }
 
         private void RefreshDeformationProtection(VisualElement itemRoot)
@@ -504,7 +511,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             // can belong to another pipeline stage or an obsolete preview node.
             int maximum;
             bool known;
-            if (entry.Enabled && TryGetEditableMesh(index, current.Settings, out var response))
+            if (entry.Enabled && TryGetExistingEditableMesh(index, current, out var response))
             {
                 maximum = response.SourceCount;
                 known = true;
@@ -545,6 +552,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var pending = pendingOutputIndex == index;
             var tooltip = Tr("Analyze Build to measure this mesh before editing its output.");
             var markerColor = EditorGUIUtility.isProSkin ? new Color(.35f, .68f, 1f) : new Color(.08f, .35f, .65f);
+            var hasBuildMesh = HasCurrentBuildMesh(index, out var buildMesh);
+            var entryUnchanged = hasBuildMesh && IsBuildEntryUnchanged(index, current);
+            var usePreview = CanRequestPreviewOutput(index);
             if (entry.Enabled && TryGetBuildAnalysisResult(Target, out var result) &&
                 string.IsNullOrEmpty(result.Error) && result.Allocations is { } baseline &&
                 index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0)
@@ -553,10 +563,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 output = baseline.Outputs[index];
                 var compatible = baseline.Settings == current.Settings;
                 var hasInputs = compatible && HasMeasuredInputs(current.Settings);
-                if (hasInputs && measuredMeshes!.Meshes.TryGetValue(index, out var mesh))
+                if ((hasInputs || entryUnchanged) && hasBuildMesh)
                 {
                     canEdit = true;
-                    if (mesh.TryGetOutput(count, out var cached)) { output = cached; measured = true; }
+                    if (buildMesh.TryGetOutput(count, out var cached)) { output = cached; measured = true; }
+                }
+                else if (hasBuildMesh && !usePreview)
+                {
+                    canEdit = true;
+                    if (TryGetCachedOnDemandMesh(index, current, out var onDemand) &&
+                        onDemand.TryGetOutput(count, out var cached))
+                    {
+                        output = cached;
+                        measured = true;
+                    }
                 }
                 if (!measured && compatible && result.Revision == CurrentAnalysisRevision && baseline.Counts[index] == count)
                     measured = true;
@@ -570,10 +590,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (measured && !canEdit)
                     tooltip += "\n" + Tr("Analyze Build to refresh measurements before editing output.");
             }
-            if (!canEdit && CanRequestPreviewOutput(index))
+            if (!canEdit && usePreview)
             {
                 canEdit = true;
-                if (TryGetEditableMesh(index, current.Settings, out var live) && live.TryGetOutput(count, out var liveOutput))
+                if (TryGetExistingEditableMesh(index, current, out var live) && live.TryGetOutput(count, out var liveOutput))
                 {
                     output = liveOutput;
                     measured = true;

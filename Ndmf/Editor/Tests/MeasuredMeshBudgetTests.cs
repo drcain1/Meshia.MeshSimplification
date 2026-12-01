@@ -573,6 +573,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     var row = new TemplateContainer { userData = index };
                     row.Add(new SliderInt(0, 12) { name = "TargetTriangleCountSlider" });
                     row.Add(new IntegerField { name = "TargetTriangleCountField" });
+                    row.Add(new Label { name = "MeasuredOutputHint" });
                     root.Add(row);
                     return row;
                 }).ToArray();
@@ -597,8 +598,81 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 }
                 component.Entries[0].Options.PreserveBorderEdges = !component.Entries[0].Options.PreserveBorderEdges;
                 Refresh();
+                Assert.IsTrue(rows.All(row => row.Q<SliderInt>().enabledSelf),
+                    "Toggling protection must keep sliders available while marking only the changed mesh out of date.");
+                Assert.AreEqual("?", rows[0].Q<Label>("MeasuredOutputHint").text);
+                Assert.AreEqual(DisplayStyle.Flex, rows[0].Q<Label>("MeasuredOutputHint").style.display.value);
+                Assert.IsTrue(rows.Skip(1).All(row => row.Q<Label>("MeasuredOutputHint").style.display.value == DisplayStyle.None),
+                    "Unchanged meshes retain their measured outputs.");
+                type.GetMethod("InvalidateMeshInputs", Stat).Invoke(null, null);
+                Refresh();
                 Assert.IsTrue(rows.All(row => !row.Q<SliderInt>().enabledSelf),
-                    "A shared snapshot must not survive into the next refresh after protection changes.");
+                    "External geometry invalidation must still require a fresh analysis.");
+            });
+        }
+
+        [Test]
+        public async Task TogglingProtectionWithoutPreviewKeepsSlidersAvailableAndRemeasuresOnDemand()
+        {
+            await WithInspectorAsync(async (component, inspector) =>
+            {
+                component.AutoAdjustEnabled = false;
+                var source = CutMeshPreparationTests.Grid();
+                var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
+                renderer.GetComponent<MeshFilter>().sharedMesh = source;
+                var sourceTris = source.triangles.Length / 3;
+                component.Entries[0].TargetTriangleCount = 120;
+                Seed(inspector, sourceTris, x => x);
+                var type = inspector.GetType();
+                var root = new VisualElement();
+                var rows = Enumerable.Range(0, component.Entries.Count).Select(index =>
+                {
+                    var row = new TemplateContainer { userData = index };
+                    row.Add(new SliderInt(0, sourceTris) { name = "TargetTriangleCountSlider" });
+                    row.Add(new IntegerField { name = "TargetTriangleCountField" });
+                    row.Add(new Label { name = "MeasuredOutputHint" });
+                    root.Add(row);
+                    return row;
+                }).ToArray();
+                void Refresh()
+                {
+                    var snapshot = type.GetMethod("CaptureAllocations", Inst).Invoke(inspector, null);
+                    type.GetMethod("RefreshAllocationRows", Inst).Invoke(inspector, new[] { root, snapshot });
+                }
+                try
+                {
+                    Refresh();
+                    Assert.IsTrue(rows.All(r => r.Q<SliderInt>().enabledSelf));
+
+                    // Cycle green -> yellow -> gray with NDMF Preview disabled.
+                    for (var cycle = 0; cycle < 2; cycle++)
+                    {
+                        type.GetMethod("CycleMeshProtection", Inst).Invoke(inspector, new object[] { 0 });
+                        Refresh();
+                        Assert.IsTrue(rows.All(r => r.Q<SliderInt>().enabledSelf && r.Q<IntegerField>().enabledSelf),
+                            "Toggling protection must not disable sliders even when NDMF Preview is off.");
+                        Assert.AreEqual("?", rows[0].Q<Label>("MeasuredOutputHint").text);
+                    }
+
+                    // Drag slider on the toggled mesh and confirm on-demand measurement updates it.
+                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 80 });
+                    var serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
+                    await (Task)type.GetMethod("ApplyOutputEditAsync", Inst).Invoke(inspector, new object[] { root, 0, 80, serial });
+                    Refresh();
+                    Assert.IsTrue(rows[0].Q<SliderInt>().enabledSelf);
+                    Assert.Less(component.Entries[0].TargetTriangleCount, 120);
+                    Assert.AreEqual(DisplayStyle.None, rows[0].Q<Label>("MeasuredOutputHint").style.display.value);
+
+                    // Undo allocation + Undo protection toggle must keep sliders available.
+                    Undo.PerformUndo();
+                    Undo.PerformUndo();
+                    Refresh();
+                    Assert.IsTrue(rows.All(r => r.Q<SliderInt>().enabledSelf));
+                }
+                finally
+                {
+                    Object.DestroyImmediate(source);
+                }
             });
         }
 
@@ -1055,7 +1129,9 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             var set = new MeasuredMeshSet
             {
                 Settings = (string)snapshot.GetType().GetField("Settings").GetValue(snapshot),
-                InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null)
+                InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                EntrySettings = (string[])snapshot.GetType().GetField("EntrySettings").GetValue(snapshot)
             };
             for (var i = 0; i < component.Entries.Count; i++)
             {
