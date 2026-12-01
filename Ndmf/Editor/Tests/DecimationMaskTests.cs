@@ -472,5 +472,354 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = locale;
             }
         }
+
+        [Test]
+        public void BlendShapeProtection_AllSelectedAndNameFilterModes_SelectMovedVerticesAndSeamTwins()
+        {
+            var mesh = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0, 0, 0), // 0: moved by vrc.v_aa
+                    new Vector3(1, 0, 0), // 1: static
+                    new Vector3(0, 1, 0), // 2: moved by EyeBlink_L frame 1
+                    new Vector3(0, 0, 0), // 3: coincident seam twin of vertex 0
+                    new Vector3(2, 0, 0), // 4: tiny noise (1e-6)
+                    new Vector3(2, 1, 0), // 5: static
+                },
+                triangles = new[] { 0, 1, 2, 3, 4, 5 },
+            };
+            var dAa = new Vector3[6]; dAa[0] = new Vector3(0, 0, 0.01f);
+            mesh.AddBlendShapeFrame("vrc.v_aa", 100f, dAa, null, null);
+            var dBlink0 = new Vector3[6];
+            var dBlink1 = new Vector3[6]; dBlink1[2] = new Vector3(0, -0.02f, 0);
+            mesh.AddBlendShapeFrame("EyeBlink_L", 50f, dBlink0, null, null);
+            mesh.AddBlendShapeFrame("EyeBlink_L", 100f, dBlink1, null, null);
+            var dNoise = new Vector3[6]; dNoise[4] = new Vector3(5e-4f, 0, 0);
+            mesh.AddBlendShapeFrame("SubtleMove", 100f, dNoise, null, null);
+
+            try
+            {
+                var allHigherThreshold = DecimationMasks.Select(mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.All,
+                        BlendShapeDeltaThreshold = 1e-3f,
+                    }
+                });
+                Assert.AreEqual(3, allHigherThreshold.Count, "All mode at 1e-3 threshold should protect vrc.v_aa (0 + seam twin 3) and EyeBlink_L frame 1 (2), ignoring 5e-4 SubtleMove.");
+                Assert.IsTrue(allHigherThreshold[0] && allHigherThreshold[2] && allHigherThreshold[3]);
+                Assert.IsFalse(allHigherThreshold[1] || allHigherThreshold[4] || allHigherThreshold[5]);
+
+                var allDefaultThreshold = DecimationMasks.Select(mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.All,
+                    }
+                });
+                Assert.AreEqual(4, allDefaultThreshold.Count);
+                Assert.IsTrue(allDefaultThreshold[4], "Default threshold (1e-5) should include 5e-4 vertex movement.");
+
+                var selected = DecimationMasks.Select(mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.Selected,
+                        BlendShapeNames = new System.Collections.Generic.List<string> { "vrc.v_aa" },
+                    }
+                });
+                Assert.AreEqual(2, selected.Count);
+                Assert.IsTrue(selected[0] && selected[3]);
+                Assert.IsFalse(selected[2]);
+
+                var wildcard = DecimationMasks.Select(mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.NameFilter,
+                        BlendShapeFilter = "vrc.v_*, *blink_?",
+                    }
+                });
+                Assert.AreEqual(3, wildcard.Count);
+                Assert.IsTrue(wildcard[0] && wildcard[2] && wildcard[3]);
+
+                var substring = DecimationMasks.Select(mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.NameFilter,
+                        BlendShapeFilter = "blink",
+                    }
+                });
+                Assert.AreEqual(1, substring.Count);
+                Assert.IsTrue(substring[2]);
+
+                var countsDefault = DecimationMasks.GetBlendShapeMovedVertexCounts(mesh, DecimationMask.DefaultBlendShapeDeltaThreshold);
+                CollectionAssert.AreEqual(new[] { 1, 1, 1 }, countsDefault);
+                var countsHigher = DecimationMasks.GetBlendShapeMovedVertexCounts(mesh, 1e-3f);
+                CollectionAssert.AreEqual(new[] { 1, 1, 0 }, countsHigher);
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void BlendShapeProtection_WorksWithoutUv0OrAfterUvChange_AndUnionsWithPaintedMask()
+        {
+            var go = new GameObject("BlendShape UV test", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var noUvMesh = new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.right, Vector3.up },
+                triangles = new[] { 0, 1, 2 },
+            };
+            noUvMesh.AddBlendShapeFrame("Move0", 100f, new[] { Vector3.forward * 0.01f, Vector3.zero, Vector3.zero }, null, null);
+
+            var uvMesh = CutMeshPreparationTests.Grid();
+            var preparedChangedUv = Object.Instantiate(uvMesh);
+            preparedChangedUv.uv = uvMesh.uv.Select(u => u * 0.5f).ToArray();
+            var shapeDelta = new Vector3[uvMesh.vertexCount];
+            shapeDelta[uvMesh.vertexCount - 1] = Vector3.up * 0.02f;
+            uvMesh.AddBlendShapeFrame("CornerMove", 100f, shapeDelta, null, null);
+            preparedChangedUv.AddBlendShapeFrame("CornerMove", 100f, shapeDelta, null, null);
+
+            var texture = new Texture2D(16, 16, TextureFormat.RGBA32, false, true) { wrapMode = TextureWrapMode.Clamp };
+            try
+            {
+                var noUvSelection = DecimationMasks.Select(noUvMesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.Selected,
+                        BlendShapeNames = new System.Collections.Generic.List<string> { "Move0" },
+                    }
+                });
+                Assert.AreEqual(1, noUvSelection.Count);
+                Assert.IsTrue(noUvSelection[0]);
+
+                go.GetComponent<MeshFilter>().sharedMesh = uvMesh;
+                var component = go.GetComponent<MeshiaMeshSimplifier>();
+                var blendMask = new DecimationMask
+                {
+                    Kind = DecimationMaskKind.BlendShape,
+                    BlendShapeMode = BlendShapeProtectionMode.Selected,
+                    BlendShapeNames = new System.Collections.Generic.List<string> { "CornerMove" },
+                };
+                component.ProtectedAreas.Add(blendMask);
+                var afterUvChange = DecimationMasks.Resolve(go.GetComponent<Renderer>(), preparedChangedUv);
+                Assert.AreEqual(1, afterUvChange!.Count, "BlendShape-only protection must not fail when an upstream step changes UVs.");
+                Assert.IsTrue(afterUvChange[uvMesh.vertexCount - 1]);
+
+                var pixels = Enumerable.Repeat(Color.black, 256).ToArray();
+                pixels[0] = Color.white;
+                texture.SetPixels(pixels);
+                texture.Apply();
+                var paintedOnly = DecimationMasks.Select(uvMesh, new[] { new DecimationMask { Texture = texture } });
+                Assert.IsFalse(paintedOnly[uvMesh.vertexCount - 1]);
+                var combined = DecimationMasks.Select(uvMesh, new[] { new DecimationMask { Texture = texture }, blendMask });
+                Assert.AreEqual(paintedOnly.Count + 1, combined.Count);
+                Assert.IsTrue(combined[uvMesh.vertexCount - 1]);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(noUvMesh);
+                Object.DestroyImmediate(uvMesh);
+                Object.DestroyImmediate(preparedChangedUv);
+                Object.DestroyImmediate(texture);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void BlendShapeProtection_FailsClosedForEmptySelectionMissingShapeOrUnmatchedFilter()
+        {
+            var go = new GameObject("BlendShape fail-closed", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var mesh = CutMeshPreparationTests.Grid();
+            var d = new Vector3[mesh.vertexCount]; d[0] = Vector3.up * 0.01f;
+            mesh.AddBlendShapeFrame("Smile", 100f, d, null, null);
+            try
+            {
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.GetComponent<Renderer>();
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Select at least one blendshape"));
+                var emptySelected = DecimationMasks.Resolve(renderer, mesh, new[]
+                {
+                    new DecimationMask { Kind = DecimationMaskKind.BlendShape, BlendShapeMode = BlendShapeProtectionMode.Selected }
+                });
+                Assert.AreEqual(mesh.vertexCount, emptySelected!.Count);
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("not found on this mesh"));
+                var missingShape = DecimationMasks.Resolve(renderer, mesh, new[]
+                {
+                    new DecimationMask
+                    {
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.Selected,
+                        BlendShapeNames = new System.Collections.Generic.List<string> { "Smile", "DeletedShape" },
+                    }
+                });
+                Assert.AreEqual(mesh.vertexCount, missingShape!.Count);
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Enter a blendshape filter"));
+                var emptyFilter = DecimationMasks.Resolve(renderer, mesh, new[]
+                {
+                    new DecimationMask { Kind = DecimationMaskKind.BlendShape, BlendShapeMode = BlendShapeProtectionMode.NameFilter, BlendShapeFilter = "   " }
+                });
+                Assert.AreEqual(mesh.vertexCount, emptyFilter!.Count);
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("No blendshapes matched filter"));
+                var unmatchedFilter = DecimationMasks.Resolve(renderer, mesh, new[]
+                {
+                    new DecimationMask { Kind = DecimationMaskKind.BlendShape, BlendShapeMode = BlendShapeProtectionMode.NameFilter, BlendShapeFilter = "Frown*" }
+                });
+                Assert.AreEqual(mesh.vertexCount, unmatchedFilter!.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BlendShapeProtection_NdmfBuildMatchesDirectReductionAndPreservesMovedVertices(bool cascading)
+        {
+            var root = new GameObject("BlendShape NDMF avatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var child = new GameObject("BlendShape mesh", typeof(MeshFilter), typeof(MeshRenderer));
+            child.transform.SetParent(root.transform);
+            var source = CutMeshPreparationTests.Grid();
+            var verts = source.vertices;
+            var minX = verts.Min(v => v.x);
+            var maxX = verts.Max(v => v.x);
+            var cutoffX = Mathf.Lerp(minX, maxX, 0.25f);
+            var delta = new Vector3[verts.Length];
+            var protectedPositions = new System.Collections.Generic.List<Vector3>();
+            for (var i = 0; i < verts.Length; i++)
+            {
+                if (verts[i].x <= cutoffX + 1e-4f)
+                {
+                    delta[i] = new Vector3(0, 0, 0.02f);
+                    protectedPositions.Add(verts[i]);
+                }
+            }
+            source.AddBlendShapeFrame("vrc.v_aa", 100f, delta, null, null);
+            child.GetComponent<MeshFilter>().sharedMesh = source;
+
+            var expected = new Mesh();
+            Mesh? output = null;
+            try
+            {
+                var mask = new DecimationMask
+                {
+                    Kind = DecimationMaskKind.BlendShape,
+                    BlendShapeMode = BlendShapeProtectionMode.NameFilter,
+                    BlendShapeFilter = "vrc.v_*",
+                };
+                var options = MeshSimplifierOptions.Default.WithoutProtections();
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 120 };
+                if (cascading)
+                {
+                    var settings = new GameObject("Settings"); settings.transform.SetParent(root.transform);
+                    var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                    component.Entries.Add(new MeshiaCascadingAvatarMeshSimplifierRendererEntry(child.GetComponent<Renderer>())
+                    {
+                        Enabled = true, TargetTriangleCount = 120, Options = options,
+                        ProtectedAreas = new System.Collections.Generic.List<DecimationMask> { mask }
+                    });
+                }
+                else
+                {
+                    var component = child.AddComponent<MeshiaMeshSimplifier>();
+                    component.target = target; component.options = options; component.ProtectedAreas.Add(mask);
+                }
+
+                var protection = DecimationMasks.Select(source, new[] { mask });
+                Assert.AreEqual(protectedPositions.Count, protection.Count);
+                MeshSimplifier.SimplifyWithReport(source, target, options, null, expected, protection);
+                if (expected.triangles.Length / 3 > 121)
+                    UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("retained.*triangles"));
+
+                var context = new nadena.dev.ndmf.BuildContext(root, null, false);
+                typeof(NdmfPlugin).GetMethod("Simplify", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                    .Invoke(null, new object[] { context });
+                output = child.GetComponent<MeshFilter>().sharedMesh;
+
+                CollectionAssert.AreEqual(expected.vertices, output.vertices);
+                CollectionAssert.AreEqual(expected.triangles, output.triangles);
+                Assert.Less(output.triangles.Length, source.triangles.Length);
+                Assert.AreEqual(source.blendShapeCount, output.blendShapeCount);
+                foreach (var pos in protectedPositions)
+                {
+                    Assert.IsTrue(output.vertices.Any(v => (v - pos).sqrMagnitude < 1e-8f),
+                        $"Protected blendshape vertex {pos} was lost or moved.");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(expected);
+                if (output != null && output != source) Object.DestroyImmediate(output);
+                Object.DestroyImmediate(source);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void BlendShapeProtection_UpdatesConfigurationSignatureAndCacheOnChanges()
+        {
+            var go = new GameObject("BlendShape cache test", typeof(MeshFilter), typeof(MeshRenderer));
+            var mesh = CutMeshPreparationTests.Grid();
+            var dA = new Vector3[mesh.vertexCount]; dA[0] = Vector3.up * 0.01f;
+            var dB = new Vector3[mesh.vertexCount]; dB[1] = Vector3.up * 0.02f; dB[2] = Vector3.up * 0.0005f;
+            mesh.AddBlendShapeFrame("ShapeA", 100f, dA, null, null);
+            mesh.AddBlendShapeFrame("ShapeB", 100f, dB, null, null);
+            try
+            {
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.GetComponent<Renderer>();
+                var mask = new DecimationMask
+                {
+                    Kind = DecimationMaskKind.BlendShape,
+                    BlendShapeMode = BlendShapeProtectionMode.Selected,
+                    BlendShapeNames = new System.Collections.Generic.List<string> { "ShapeA" },
+                };
+                var masks = new[] { mask };
+
+                var cfg1 = DecimationMasks.Configuration(masks);
+                var sig1 = DecimationMasks.ContentSignature(masks);
+                var sel1 = DecimationMasks.Resolve(renderer, mesh, masks)!;
+                Assert.AreEqual(1, sel1.Count);
+
+                mask.BlendShapeNames.Add("ShapeB");
+                Assert.AreNotEqual(cfg1, DecimationMasks.Configuration(masks));
+                Assert.AreNotEqual(sig1, DecimationMasks.ContentSignature(masks));
+                var sel2 = DecimationMasks.Resolve(renderer, mesh, masks)!;
+                Assert.AreEqual(3, sel2.Count);
+
+                mask.BlendShapeDeltaThreshold = 0.001f;
+                var sel3 = DecimationMasks.Resolve(renderer, mesh, masks)!;
+                Assert.AreEqual(2, sel3.Count, "Raising threshold above 0.0005 must invalidate cache and exclude vertex 2.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
     }
 }

@@ -1013,8 +1013,110 @@ msgstr "FA-QEM only. Other algorithms keep this mesh unchanged."
 msgid "Assign a mask or remove this entry. This mesh is kept unchanged."
 msgstr "Assign a mask or remove this entry. This mesh is kept unchanged."
 
-msgid "Painted protection masks remain active; disable them in Protected areas."
-msgstr "Painted protection masks remain active; disable them in Protected areas."
+msgid "Protected areas remain active; disable them in Protected areas."
+msgstr "Protected areas remain active; disable them in Protected areas."
+
+msgid "Protect blendshape area"
+msgstr "Protect blendshape area"
+
+msgid "Mode"
+msgstr "Mode"
+
+msgid "Painted texture"
+msgstr "Painted texture"
+
+msgid "BlendShape"
+msgstr "BlendShape"
+
+msgid "Selection"
+msgstr "Selection"
+
+msgid "All blendshapes"
+msgstr "All blendshapes"
+
+msgid "Selected blendshapes"
+msgstr "Selected blendshapes"
+
+msgid "Name filter"
+msgstr "Name filter"
+
+msgid "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
+msgstr "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
+
+msgid "Move threshold"
+msgstr "Move threshold"
+
+msgid "Minimum vertex movement distance (in mesh units) to protect a vertex."
+msgstr "Minimum vertex movement distance (in mesh units) to protect a vertex."
+
+msgid "No mesh found."
+msgstr "No mesh found."
+
+msgid "This mesh has no blendshapes."
+msgstr "This mesh has no blendshapes."
+
+msgid "All {0:N0} blendshapes on this mesh"
+msgstr "All {0:N0} blendshapes on this mesh"
+
+msgid "Select blendshapes..."
+msgstr "Select blendshapes..."
+
+msgid "Select blendshapes ({0:N0})..."
+msgstr "Select blendshapes ({0:N0})..."
+
+msgid "Clear"
+msgstr "Clear"
+
+msgid "{0:N0} shapes"
+msgstr "{0:N0} shapes"
+
+msgid "{0:N0} / {1:N0} shapes"
+msgstr "{0:N0} / {1:N0} shapes"
+
+msgid "{0:N0} matched · {1:N0} missing"
+msgstr "{0:N0} matched · {1:N0} missing"
+
+msgid "{0:N0} / {1:N0} shapes matched"
+msgstr "{0:N0} / {1:N0} shapes matched"
+
+msgid "Select blendshapes or remove this entry. This mesh is kept unchanged."
+msgstr "Select blendshapes or remove this entry. This mesh is kept unchanged."
+
+msgid "Some selected blendshapes are missing. This mesh is kept unchanged."
+msgstr "Some selected blendshapes are missing. This mesh is kept unchanged."
+
+msgid "Enter a name filter or remove this entry. This mesh is kept unchanged."
+msgstr "Enter a name filter or remove this entry. This mesh is kept unchanged."
+
+msgid "No blendshapes matched the filter. This mesh is kept unchanged."
+msgstr "No blendshapes matched the filter. This mesh is kept unchanged."
+
+msgid "Protects vertices moved by the selected blendshapes."
+msgstr "Protects vertices moved by the selected blendshapes."
+
+msgid "Select BlendShapes"
+msgstr "Select BlendShapes"
+
+msgid "Select shown"
+msgstr "Select shown"
+
+msgid "Clear shown"
+msgstr "Clear shown"
+
+msgid "Clear all"
+msgstr "Clear all"
+
+msgid "Selected only"
+msgstr "Selected only"
+
+msgid "Missing on mesh"
+msgstr "Missing on mesh"
+
+msgid "{0:N0} verts"
+msgstr "{0:N0} verts"
+
+msgid "{0:N0} selected · {1:N0} shown"
+msgstr "{0:N0} selected · {1:N0} shown"
 
 msgid "Meshia options UI asset could not be loaded."
 msgstr "Meshia options UI asset could not be loaded."

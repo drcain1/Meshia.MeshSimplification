@@ -348,7 +348,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (!entry.DisableProtections && entry.Options.SkinningProtection.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming)
                     toggle.tooltip += "\n" + Tr("Automatic bone-weight selection is enabled.");
                 if (entry.DisableProtections && entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled))
-                    toggle.tooltip += "\n" + Tr("Painted protection masks remain active; disable them in Protected areas.");
+                    toggle.tooltip += "\n" + Tr("Protected areas remain active; disable them in Protected areas.");
                 toggle.tooltip += "\n" + Tr("Shows your settings. Individual options are in the cog menu.");
             }
         }

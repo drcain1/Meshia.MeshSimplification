@@ -1008,8 +1008,110 @@ msgstr "FA-QEM専用。他のアルゴリズムではこのメッシュを削減
 msgid "Assign a mask or remove this entry. This mesh is kept unchanged."
 msgstr "マスクを指定するか、この項目を削除してください。メッシュは削減されません。"
 
-msgid "Painted protection masks remain active; disable them in Protected areas."
-msgstr "塗った領域の保護は有効のままです。解除するには保護する領域でオフにしてください。"
+msgid "Protected areas remain active; disable them in Protected areas."
+msgstr "保護する領域の設定は有効のままです。解除するには「保護する領域」でオフにしてください。"
+
+msgid "Protect blendshape area"
+msgstr "ブレンドシェイプ領域を保護"
+
+msgid "Mode"
+msgstr "方式"
+
+msgid "Painted texture"
+msgstr "ペイントテクスチャ"
+
+msgid "BlendShape"
+msgstr "ブレンドシェイプ"
+
+msgid "Selection"
+msgstr "対象"
+
+msgid "All blendshapes"
+msgstr "すべてのブレンドシェイプ"
+
+msgid "Selected blendshapes"
+msgstr "選択したブレンドシェイプ"
+
+msgid "Name filter"
+msgstr "名前フィルター"
+
+msgid "Comma-separated names or wildcards (*, ?), e.g. vrc.v_*, Eye*"
+msgstr "カンマ区切りまたはワイルドカード（*, ?）。例: vrc.v_*, Eye*"
+
+msgid "Move threshold"
+msgstr "移動しきい値"
+
+msgid "Minimum vertex movement distance (in mesh units) to protect a vertex."
+msgstr "頂点を保護する最小の移動距離（メッシュ単位）。"
+
+msgid "No mesh found."
+msgstr "メッシュが見つかりません。"
+
+msgid "This mesh has no blendshapes."
+msgstr "このメッシュにはブレンドシェイプがありません。"
+
+msgid "All {0:N0} blendshapes on this mesh"
+msgstr "このメッシュの全 {0:N0} 件のブレンドシェイプ"
+
+msgid "Select blendshapes..."
+msgstr "ブレンドシェイプを選択..."
+
+msgid "Select blendshapes ({0:N0})..."
+msgstr "ブレンドシェイプを選択（{0:N0}件）..."
+
+msgid "Clear"
+msgstr "クリア"
+
+msgid "{0:N0} shapes"
+msgstr "{0:N0} 件"
+
+msgid "{0:N0} / {1:N0} shapes"
+msgstr "{0:N0} / {1:N0} 件"
+
+msgid "{0:N0} matched · {1:N0} missing"
+msgstr "{0:N0} 件一致 · {1:N0} 件不明"
+
+msgid "{0:N0} / {1:N0} shapes matched"
+msgstr "{0:N0} / {1:N0} 件一致"
+
+msgid "Select blendshapes or remove this entry. This mesh is kept unchanged."
+msgstr "ブレンドシェイプを選択するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "Some selected blendshapes are missing. This mesh is kept unchanged."
+msgstr "選択したブレンドシェイプの一部が見つかりません。メッシュは削減されません。"
+
+msgid "Enter a name filter or remove this entry. This mesh is kept unchanged."
+msgstr "名前フィルターを入力するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "No blendshapes matched the filter. This mesh is kept unchanged."
+msgstr "フィルターに一致するブレンドシェイプがありません。メッシュは削減されません。"
+
+msgid "Protects vertices moved by the selected blendshapes."
+msgstr "選択したブレンドシェイプで移動する頂点を保護します。"
+
+msgid "Select BlendShapes"
+msgstr "ブレンドシェイプを選択"
+
+msgid "Select shown"
+msgstr "表示中を選択"
+
+msgid "Clear shown"
+msgstr "表示中を解除"
+
+msgid "Clear all"
+msgstr "すべて解除"
+
+msgid "Selected only"
+msgstr "選択中のみ"
+
+msgid "Missing on mesh"
+msgstr "メッシュに存在しない"
+
+msgid "{0:N0} verts"
+msgstr "{0:N0} 頂点"
+
+msgid "{0:N0} selected · {1:N0} shown"
+msgstr "{0:N0} 件選択 · {1:N0} 件表示"
 
 msgid "Meshia options UI asset could not be loaded."
 msgstr "MeshiaオプションのUIアセットを読み込めませんでした。"

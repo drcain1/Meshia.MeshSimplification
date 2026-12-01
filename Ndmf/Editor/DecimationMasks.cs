@@ -1,7 +1,9 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using nadena.dev.ndmf.preview;
 using UnityEditor;
 using UnityEngine;
@@ -20,7 +22,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal readonly ComputeContext Geometry = new("Meshia protected-area selection");
         }
 
+        private sealed class BlendShapeCountsCacheEntry
+        {
+            internal Mesh Mesh = null!;
+            internal float Threshold;
+            internal int[] Counts = Array.Empty<int>();
+            internal readonly ComputeContext Geometry = new("Meshia blendshape vertex counts");
+        }
+
         private static readonly List<CacheEntry> Cache = new();
+        private static readonly List<BlendShapeCountsCacheEntry> BlendShapeCountsCache = new();
+        private static readonly char[] FilterSeparators = { ',', ';' };
+
         static DecimationMasks()
         {
             Undo.undoRedoPerformed += Clear;
@@ -33,17 +46,45 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             for (var i = 0; i < Cache.Count; i++)
                 Cache[i].Geometry.Invalidate();
             Cache.Clear();
+            for (var i = 0; i < BlendShapeCountsCache.Count; i++)
+                BlendShapeCountsCache[i].Geometry.Invalidate();
+            BlendShapeCountsCache.Clear();
+        }
+
+        private static string FormatThreshold(float threshold)
+            => threshold.ToString("R", CultureInfo.InvariantCulture);
+
+        private static string FormatBlendShapeNames(IEnumerable<string>? names)
+        {
+            if (names == null) return "";
+            return string.Join("\u001f", names
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(n => n, StringComparer.Ordinal));
+        }
+
+        private static string MaskSignature(DecimationMask m, bool includeTextureContent)
+        {
+            if (m.Kind == DecimationMaskKind.BlendShape)
+            {
+                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatBlendShapeNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}";
+            }
+
+            if (!includeTextureContent)
+            {
+                return $"P:{m.Enabled}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.SourceMesh?.GetInstanceID()}";
+            }
+
+            return $"P:{m.MaterialSlot}:{m.SourceMesh?.GetInstanceID()}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}";
         }
 
         internal static string Configuration(IEnumerable<DecimationMask>? masks) => masks == null
             ? ""
-            : string.Join(";", masks.Where(m => m != null).Select(m =>
-                $"{m.Enabled}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.SourceMesh?.GetInstanceID()}"));
+            : string.Join(";", masks.Where(m => m != null).Select(m => MaskSignature(m, includeTextureContent: false)));
 
         internal static string ContentSignature(IEnumerable<DecimationMask>? masks) => masks == null
             ? ""
-            : string.Join(";", masks.Where(m => m != null && m.Enabled).Select(m =>
-                $"{m.MaterialSlot}:{m.SourceMesh?.GetInstanceID()}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}"));
+            : string.Join(";", masks.Where(m => m != null && m.Enabled).Select(m => MaskSignature(m, includeTextureContent: true)));
 
         internal static List<DecimationMask>? Find(Renderer renderer, ComputeContext? context = null)
         {
@@ -88,26 +129,33 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var authoring = RendererUtility.GetMesh(renderer);
             if (authoring != null)
                 context?.Observe(authoring);
+            var hasPaintedMasks = false;
             foreach (var mask in masks)
             {
-                if (mask.SourceMesh != null)
-                    context?.Observe(mask.SourceMesh);
-                if (mask.Texture != null)
-                    context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount, t.width, t.height, t.wrapModeU, t.wrapModeV));
+                if (mask.Kind == DecimationMaskKind.PaintedTexture)
+                {
+                    hasPaintedMasks = true;
+                    if (mask.SourceMesh != null)
+                        context?.Observe(mask.SourceMesh);
+                    if (mask.Texture != null)
+                        context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount, t.width, t.height, t.wrapModeU, t.wrapModeV));
+                }
             }
-            var key = $"{authoring?.GetInstanceID()}|" + string.Join(";", masks.Select(m =>
-                $"{m.SourceMesh?.GetInstanceID()}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}"));
+            var key = $"{(hasPaintedMasks ? authoring?.GetInstanceID() : 0)}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
             var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
             if (cached != null)
                 return cached.Selection;
             ProtectedVertexSelection selection;
             try
             {
-                if (authoring == null)
-                    throw new InvalidOperationException("The renderer has no source mesh.");
-                if (masks.Any(m => m.SourceMesh != null && !SameLayout(m.SourceMesh, input)) ||
-                    (!ReferenceEquals(authoring, input) && !SameLayout(authoring, input)))
-                    throw new InvalidOperationException("An earlier build step changed this mesh's UV layout or material slots.");
+                if (hasPaintedMasks)
+                {
+                    if (authoring == null)
+                        throw new InvalidOperationException("The renderer has no source mesh.");
+                    if (masks.Any(m => m.Kind == DecimationMaskKind.PaintedTexture && m.SourceMesh != null && !SameLayout(m.SourceMesh, input)) ||
+                        (!ReferenceEquals(authoring, input) && !SameLayout(authoring, input)))
+                        throw new InvalidOperationException("An earlier build step changed this mesh's UV layout or material slots.");
+                }
                 selection = Select(input, masks);
             }
             catch (Exception error)
@@ -123,11 +171,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             var entry = new CacheEntry { Mesh = input, Key = key, Selection = selection };
             entry.Geometry.Observe(input);
-            if (authoring != null && !ReferenceEquals(authoring, input))
-                entry.Geometry.Observe(authoring);
-            foreach (var mask in masks)
-                if (mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
-                    entry.Geometry.Observe(mask.SourceMesh);
+            if (hasPaintedMasks)
+            {
+                if (authoring != null && !ReferenceEquals(authoring, input))
+                    entry.Geometry.Observe(authoring);
+                foreach (var mask in masks)
+                    if (mask.Kind == DecimationMaskKind.PaintedTexture && mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
+                        entry.Geometry.Observe(mask.SourceMesh);
+            }
             Cache.Add(entry);
             return selection;
         }
@@ -137,6 +188,143 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (selection != null && selection.Count > 0 && target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount)
                 return new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = mesh.GetTriangleCount() };
             return target;
+        }
+
+        internal static bool HasFilterTokens(string? filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter)) return false;
+            foreach (var raw in filter.Split(FilterSeparators))
+                if (!string.IsNullOrWhiteSpace(raw))
+                    return true;
+            return false;
+        }
+
+        internal static bool MatchesBlendShapeFilter(string shapeName, string? filter)
+        {
+            if (string.IsNullOrEmpty(shapeName) || string.IsNullOrWhiteSpace(filter))
+                return false;
+            var tokens = filter.Split(FilterSeparators);
+            for (var i = 0; i < tokens.Length; i++)
+            {
+                var token = tokens[i].Trim();
+                if (token.Length == 0) continue;
+                if (token.IndexOf('*') >= 0 || token.IndexOf('?') >= 0)
+                {
+                    var pattern = "^" + Regex.Escape(token).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+                    if (Regex.IsMatch(shapeName, pattern, RegexOptions.IgnoreCase))
+                        return true;
+                }
+                else if (shapeName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal static int[] ResolveBlendShapeIndices(Mesh mesh, DecimationMask mask, out List<string>? missingNames)
+        {
+            missingNames = null;
+            var count = mesh.blendShapeCount;
+            switch (mask.BlendShapeMode)
+            {
+                case BlendShapeProtectionMode.All:
+                {
+                    var all = new int[count];
+                    for (var i = 0; i < count; i++) all[i] = i;
+                    return all;
+                }
+                case BlendShapeProtectionMode.Selected:
+                {
+                    if (mask.BlendShapeNames == null || mask.BlendShapeNames.Count == 0)
+                        return Array.Empty<int>();
+                    var seenNames = new HashSet<string>(StringComparer.Ordinal);
+                    var indices = new List<int>();
+                    for (var i = 0; i < mask.BlendShapeNames.Count; i++)
+                    {
+                        var name = mask.BlendShapeNames[i];
+                        if (string.IsNullOrWhiteSpace(name) || !seenNames.Add(name))
+                            continue;
+                        var index = mesh.GetBlendShapeIndex(name);
+                        if (index >= 0)
+                        {
+                            indices.Add(index);
+                        }
+                        else
+                        {
+                            missingNames ??= new List<string>();
+                            missingNames.Add(name);
+                        }
+                    }
+                    indices.Sort();
+                    return indices.ToArray();
+                }
+                case BlendShapeProtectionMode.NameFilter:
+                {
+                    if (!HasFilterTokens(mask.BlendShapeFilter) || count == 0)
+                        return Array.Empty<int>();
+                    var indices = new List<int>();
+                    for (var i = 0; i < count; i++)
+                    {
+                        if (MatchesBlendShapeFilter(mesh.GetBlendShapeName(i), mask.BlendShapeFilter))
+                            indices.Add(i);
+                    }
+                    return indices.ToArray();
+                }
+                default:
+                    throw new InvalidOperationException($"Unsupported blendshape protection mode '{mask.BlendShapeMode}'.");
+            }
+        }
+
+        internal static int[] GetBlendShapeMovedVertexCounts(Mesh mesh, float threshold)
+        {
+            var clampedThreshold = float.IsNaN(threshold) || float.IsInfinity(threshold) || threshold < 0f
+                ? DecimationMask.DefaultBlendShapeDeltaThreshold
+                : threshold;
+            var cached = BlendShapeCountsCache.Find(c => c.Mesh == mesh && c.Threshold.Equals(clampedThreshold) && !c.Geometry.IsInvalidated);
+            if (cached != null)
+                return cached.Counts;
+
+            var shapeCount = mesh.blendShapeCount;
+            var vertexCount = mesh.vertexCount;
+            var counts = new int[shapeCount];
+            if (shapeCount > 0 && vertexCount > 0)
+            {
+                var thresholdSq = (double)clampedThreshold * clampedThreshold;
+                var deltaBuffer = new Vector3[vertexCount];
+                var moved = new bool[vertexCount];
+                for (var shapeIndex = 0; shapeIndex < shapeCount; shapeIndex++)
+                {
+                    Array.Clear(moved, 0, vertexCount);
+                    var frameCount = mesh.GetBlendShapeFrameCount(shapeIndex);
+                    for (var frame = 0; frame < frameCount; frame++)
+                    {
+                        mesh.GetBlendShapeFrameVertices(shapeIndex, frame, deltaBuffer, null, null);
+                        for (var v = 0; v < vertexCount; v++)
+                        {
+                            if (moved[v]) continue;
+                            var d = deltaBuffer[v];
+                            var sq = (double)d.x * d.x + (double)d.y * d.y + (double)d.z * d.z;
+                            if (sq > thresholdSq || double.IsNaN(sq))
+                                moved[v] = true;
+                        }
+                    }
+                    var total = 0;
+                    for (var v = 0; v < vertexCount; v++)
+                        if (moved[v]) total++;
+                    counts[shapeIndex] = total;
+                }
+            }
+
+            if (BlendShapeCountsCache.Count >= 16)
+            {
+                BlendShapeCountsCache[0].Geometry.Invalidate();
+                BlendShapeCountsCache.RemoveAt(0);
+            }
+            var entry = new BlendShapeCountsCacheEntry { Mesh = mesh, Threshold = clampedThreshold, Counts = counts };
+            entry.Geometry.Observe(mesh);
+            BlendShapeCountsCache.Add(entry);
+            return counts;
         }
 
         private static bool SameLayout(Mesh source, Mesh input)
@@ -176,12 +364,63 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         internal static ProtectedVertexSelection Select(Mesh mesh, IEnumerable<DecimationMask> masks)
         {
-            var uv = mesh.uv;
-            if (uv.Length != mesh.vertexCount)
-                throw new InvalidOperationException("UV0 is missing.");
-            var selected = new bool[mesh.vertexCount];
+            var vertexCount = mesh.vertexCount;
+            var selected = new bool[vertexCount];
+            Vector2[]? uv = null;
+            Vector3[]? deltaBuffer = null;
+
             foreach (var mask in masks.Where(m => m != null && m.Enabled))
             {
+                if (mask.Kind == DecimationMaskKind.BlendShape)
+                {
+                    if (float.IsNaN(mask.BlendShapeDeltaThreshold) || float.IsInfinity(mask.BlendShapeDeltaThreshold) || mask.BlendShapeDeltaThreshold < 0f)
+                        throw new InvalidOperationException("Blendshape move threshold must be a finite non-negative number.");
+
+                    var indices = ResolveBlendShapeIndices(mesh, mask, out var missingNames);
+                    switch (mask.BlendShapeMode)
+                    {
+                        case BlendShapeProtectionMode.Selected:
+                            if (mask.BlendShapeNames == null || !mask.BlendShapeNames.Any(n => !string.IsNullOrWhiteSpace(n)))
+                                throw new InvalidOperationException("Select at least one blendshape or remove the empty entry.");
+                            if (missingNames != null && missingNames.Count > 0)
+                                throw new InvalidOperationException($"Selected blendshape '{missingNames[0]}' was not found on this mesh.");
+                            break;
+                        case BlendShapeProtectionMode.NameFilter:
+                            if (!HasFilterTokens(mask.BlendShapeFilter))
+                                throw new InvalidOperationException("Enter a blendshape filter or remove the empty entry.");
+                            if (indices.Length == 0)
+                                throw new InvalidOperationException($"No blendshapes matched filter '{mask.BlendShapeFilter.Trim()}'.");
+                            break;
+                    }
+
+                    if (indices.Length == 0 || vertexCount == 0)
+                        continue;
+
+                    deltaBuffer ??= new Vector3[vertexCount];
+                    var thresholdSq = (double)mask.BlendShapeDeltaThreshold * mask.BlendShapeDeltaThreshold;
+                    for (var i = 0; i < indices.Length; i++)
+                    {
+                        var shapeIndex = indices[i];
+                        var frameCount = mesh.GetBlendShapeFrameCount(shapeIndex);
+                        for (var frame = 0; frame < frameCount; frame++)
+                        {
+                            mesh.GetBlendShapeFrameVertices(shapeIndex, frame, deltaBuffer, null, null);
+                            for (var v = 0; v < vertexCount; v++)
+                            {
+                                if (selected[v]) continue;
+                                var d = deltaBuffer[v];
+                                var sq = (double)d.x * d.x + (double)d.y * d.y + (double)d.z * d.z;
+                                if (sq > thresholdSq || double.IsNaN(sq))
+                                    selected[v] = true;
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                uv ??= mesh.uv;
+                if (uv.Length != vertexCount)
+                    throw new InvalidOperationException("UV0 is missing.");
                 if (mask.Texture == null)
                     throw new InvalidOperationException("Assign a mask texture or remove the empty mask entry.");
                 if (mask.MaterialSlot < 0 || mask.MaterialSlot >= mesh.subMeshCount)
