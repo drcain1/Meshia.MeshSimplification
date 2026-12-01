@@ -72,6 +72,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     // Commit the toggle independently of the fields below.
                     property.serializedObject.ApplyModifiedProperties();
                     DecimationMasks.Clear();
+                    SceneView.RepaintAll();
                 }
 
                 line.y += Row;
@@ -83,6 +84,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     kindProp.enumValueIndex = (int)nextKind;
                     property.serializedObject.ApplyModifiedProperties();
                     DecimationMasks.Clear();
+                    SceneView.RepaintAll();
                     kind = nextKind;
                 }
 
@@ -212,6 +214,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 modeProp.enumValueIndex = (int)nextMode;
                 property.serializedObject.ApplyModifiedProperties();
                 DecimationMasks.Clear();
+                SceneView.RepaintAll();
                 mode = nextMode;
             }
 
@@ -273,6 +276,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     filterProp.stringValue = nextFilter;
                     property.serializedObject.ApplyModifiedProperties();
                     DecimationMasks.Clear();
+                    SceneView.RepaintAll();
                 }
             }
 
