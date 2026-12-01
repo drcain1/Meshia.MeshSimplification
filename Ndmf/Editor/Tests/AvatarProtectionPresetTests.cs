@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Meshia.MeshSimplification.Editor.Localization;
 using Meshia.MeshSimplification.Ndmf.Editor;
+using nadena.dev.ndmf.preview;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -12,6 +13,21 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
 {
     public class AvatarProtectionPresetTests
     {
+        private int previousDisablePreviewDepth;
+
+        [SetUp]
+        public void SetUp()
+        {
+            previousDisablePreviewDepth = NDMFPreview.DisablePreviewDepth;
+            NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth;
+        }
+
         [TestCase("Outfit", "Chest", false)]
         [TestCase("Hair_front", "Chest", true)]
         [TestCase("Outfit", "Hair_root", true)]
