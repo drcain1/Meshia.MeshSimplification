@@ -119,7 +119,7 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
-Version `1.4.0-beta.1` is an experimental beta building on `1.3.0-beta.1` painted
+Version `1.3.0-beta.2` is an experimental beta building on `1.3.0-beta.1` painted
 protection masks with broad runtime, NDMF/preview, mask, and inspector fixes plus
 performance improvements.
 
