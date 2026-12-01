@@ -38,5 +38,7 @@ namespace Meshia.MeshSimplification.Ndmf
         public string BlendShapeFilter = string.Empty;
         [Min(0f)]
         public float BlendShapeDeltaThreshold = DefaultBlendShapeDeltaThreshold;
+        [Min(0f)]
+        public float BlendShapeExpandRadius;
     }
 }

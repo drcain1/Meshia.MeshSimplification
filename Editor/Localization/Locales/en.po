@@ -1049,6 +1049,12 @@ msgstr "Move threshold (mm)"
 msgid "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
 msgstr "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
 
+msgid "Expand area (mm)"
+msgstr "Expand area (mm)"
+
+msgid "Expands protection along the mesh surface around moved vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+msgstr "Expands protection along the mesh surface around moved vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+
 msgid "No mesh found."
 msgstr "No mesh found."
 

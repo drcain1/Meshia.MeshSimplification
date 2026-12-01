@@ -67,7 +67,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (m.Kind == DecimationMaskKind.BlendShape)
             {
-                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatBlendShapeNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}";
+                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatBlendShapeNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
             }
 
             if (!includeTextureContent)
@@ -368,6 +368,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var selected = new bool[vertexCount];
             Vector2[]? uv = null;
             Vector3[]? deltaBuffer = null;
+            Vector3[]? positions = null;
+            SurfaceGraph? surfaceGraph = null;
 
             foreach (var mask in masks.Where(m => m != null && m.Enabled))
             {
@@ -375,6 +377,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     if (float.IsNaN(mask.BlendShapeDeltaThreshold) || float.IsInfinity(mask.BlendShapeDeltaThreshold) || mask.BlendShapeDeltaThreshold < 0f)
                         throw new InvalidOperationException("Blendshape move threshold must be a finite non-negative number.");
+                    if (float.IsNaN(mask.BlendShapeExpandRadius) || float.IsInfinity(mask.BlendShapeExpandRadius) || mask.BlendShapeExpandRadius < 0f)
+                        throw new InvalidOperationException("Blendshape expand radius must be a finite non-negative number.");
 
                     var indices = ResolveBlendShapeIndices(mesh, mask, out var missingNames);
                     switch (mask.BlendShapeMode)
@@ -398,6 +402,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
                     deltaBuffer ??= new Vector3[vertexCount];
                     var thresholdSq = (double)mask.BlendShapeDeltaThreshold * mask.BlendShapeDeltaThreshold;
+                    var expandRadius = mask.BlendShapeExpandRadius;
+                    var entrySelected = expandRadius > 0f ? new bool[vertexCount] : selected;
+                    var anyMoved = false;
+
                     for (var i = 0; i < indices.Length; i++)
                     {
                         var shapeIndex = indices[i];
@@ -407,13 +415,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                             mesh.GetBlendShapeFrameVertices(shapeIndex, frame, deltaBuffer, null, null);
                             for (var v = 0; v < vertexCount; v++)
                             {
-                                if (selected[v]) continue;
+                                if (entrySelected[v]) continue;
                                 var d = deltaBuffer[v];
                                 var sq = (double)d.x * d.x + (double)d.y * d.y + (double)d.z * d.z;
                                 if (sq > thresholdSq || double.IsNaN(sq))
-                                    selected[v] = true;
+                                {
+                                    entrySelected[v] = true;
+                                    anyMoved = true;
+                                }
                             }
                         }
+                    }
+
+                    if (expandRadius > 0f && anyMoved)
+                    {
+                        positions ??= mesh.vertices;
+                        surfaceGraph ??= SurfaceGraph.Build(mesh, positions);
+                        surfaceGraph.Expand(entrySelected, expandRadius, selected);
                     }
                     continue;
                 }
@@ -441,7 +459,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             // Preserve coincident split vertices as well, without welding their different attributes.
-            var positions = mesh.vertices;
+            positions ??= mesh.vertices;
             var protectedPositions = new HashSet<Vector3>();
             for (var i = 0; i < selected.Length; i++)
                 if (selected[i])
@@ -450,6 +468,147 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (protectedPositions.Contains(positions[i]))
                     selected[i] = true;
             return new ProtectedVertexSelection(selected);
+        }
+
+        // Position-welded surface graph for geodesic radius expansion around blendshape vertices:
+        // flows across UV/normal seams without jumping across air gaps to disconnected parts.
+        private sealed class SurfaceGraph
+        {
+            private readonly int[] vertexToGroup;
+            private readonly int groupCount;
+            private readonly List<(int neighbor, float length)>[] adjacency;
+
+            private SurfaceGraph(int[] vertexToGroup, int groupCount, List<(int neighbor, float length)>[] adjacency)
+            {
+                this.vertexToGroup = vertexToGroup;
+                this.groupCount = groupCount;
+                this.adjacency = adjacency;
+            }
+
+            internal static SurfaceGraph Build(Mesh mesh, Vector3[] positions)
+            {
+                var vertexCount = positions.Length;
+                var vertexToGroup = new int[vertexCount];
+                var groupPositions = new List<Vector3>(vertexCount);
+                var posToGroup = new Dictionary<Vector3, int>(vertexCount);
+                for (var v = 0; v < vertexCount; v++)
+                {
+                    var p = positions[v];
+                    if (!posToGroup.TryGetValue(p, out var group))
+                    {
+                        group = groupPositions.Count;
+                        posToGroup[p] = group;
+                        groupPositions.Add(p);
+                    }
+                    vertexToGroup[v] = group;
+                }
+
+                var groupCount = groupPositions.Count;
+                var adjacency = new List<(int neighbor, float length)>[groupCount];
+                for (var i = 0; i < groupCount; i++)
+                    adjacency[i] = new List<(int, float)>(6);
+
+                void AddEdge(int ga, int gb)
+                {
+                    if (ga == gb) return;
+                    var len = Vector3.Distance(groupPositions[ga], groupPositions[gb]);
+                    if (float.IsNaN(len) || float.IsInfinity(len)) return;
+                    adjacency[ga].Add((gb, len));
+                    adjacency[gb].Add((ga, len));
+                }
+
+                for (var sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                    var tris = mesh.GetTriangles(sub);
+                    for (var i = 0; i < tris.Length; i += 3)
+                    {
+                        var ga = vertexToGroup[tris[i]];
+                        var gb = vertexToGroup[tris[i + 1]];
+                        var gc = vertexToGroup[tris[i + 2]];
+                        AddEdge(ga, gb);
+                        AddEdge(gb, gc);
+                        AddEdge(gc, ga);
+                    }
+                }
+
+                return new SurfaceGraph(vertexToGroup, groupCount, adjacency);
+            }
+
+            internal void Expand(bool[] seedVertices, float radius, bool[] destination)
+            {
+                var dist = new float[groupCount];
+                for (var i = 0; i < groupCount; i++) dist[i] = float.PositiveInfinity;
+
+                var heap = new List<(float dist, int node)>();
+                void HeapPush(float d, int node)
+                {
+                    heap.Add((d, node));
+                    var idx = heap.Count - 1;
+                    while (idx > 0)
+                    {
+                        var parent = (idx - 1) >> 1;
+                        if (heap[parent].dist <= heap[idx].dist) break;
+                        (heap[parent], heap[idx]) = (heap[idx], heap[parent]);
+                        idx = parent;
+                    }
+                }
+                (float dist, int node) HeapPop()
+                {
+                    var top = heap[0];
+                    var last = heap.Count - 1;
+                    heap[0] = heap[last];
+                    heap.RemoveAt(last);
+                    var idx = 0;
+                    while (true)
+                    {
+                        var left = (idx << 1) + 1;
+                        if (left >= heap.Count) break;
+                        var right = left + 1;
+                        var smallest = right < heap.Count && heap[right].dist < heap[left].dist ? right : left;
+                        if (heap[idx].dist <= heap[smallest].dist) break;
+                        (heap[idx], heap[smallest]) = (heap[smallest], heap[idx]);
+                        idx = smallest;
+                    }
+                    return top;
+                }
+
+                for (var v = 0; v < seedVertices.Length; v++)
+                {
+                    if (!seedVertices[v]) continue;
+                    var g = vertexToGroup[v];
+                    if (dist[g] > 0f)
+                    {
+                        dist[g] = 0f;
+                        HeapPush(0f, g);
+                    }
+                }
+
+                var limit = radius * (1f + 1e-5f);
+                while (heap.Count > 0)
+                {
+                    var (d, u) = HeapPop();
+                    if (d > limit) break;
+                    if (d > dist[u]) continue;
+                    var edges = adjacency[u];
+                    for (var i = 0; i < edges.Count; i++)
+                    {
+                        var (v, len) = edges[i];
+                        var nd = d + len;
+                        if (nd <= limit && nd < dist[v])
+                        {
+                            dist[v] = nd;
+                            HeapPush(nd, v);
+                        }
+                    }
+                }
+
+                for (var v = 0; v < destination.Length; v++)
+                {
+                    if (dist[vertexToGroup[v]] <= limit)
+                        destination[v] = true;
+                }
+            }
         }
 
         private static Color32[] ReadMask(Texture2D texture)

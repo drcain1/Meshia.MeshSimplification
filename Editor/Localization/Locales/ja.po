@@ -1044,6 +1044,12 @@ msgstr "移動しきい値 (mm)"
 msgid "Minimum vertex movement in millimeters (at 1x mesh scale) to protect a vertex. 0 protects any moved vertex."
 msgstr "頂点を保護する最小の移動距離（等倍スケール時の mm）。0 で移動するすべての頂点を保護します。"
 
+msgid "Expand area (mm)"
+msgstr "範囲を拡張 (mm)"
+
+msgid "Expands protection along the mesh surface around moved vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+msgstr "移動する頂点の周囲をメッシュ表面に沿って指定距離（等倍スケール時の mm）だけ追加で保護します。0 で無効になります。"
+
 msgid "No mesh found."
 msgstr "メッシュが見つかりません。"
 

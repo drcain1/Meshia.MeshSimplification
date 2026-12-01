@@ -821,5 +821,81 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 DecimationMasks.Clear();
             }
         }
+
+        [Test]
+        public void BlendShapeProtection_ExpandRadiusGrowsAlongSurfaceAcrossSeamsWithoutJumpingAirGaps()
+        {
+            // Strip along X in 10 mm (0.01 m) steps:
+            //   x=0 (verts 0, 1) -- x=10mm (verts 2, 3) [UV seam split: verts 4, 5 at same pos] -- x=20mm (verts 6, 7) -- x=30mm (verts 8, 9)
+            // Plus a disconnected island (verts 10, 11, 12) sitting only 2 mm away across air in Z!
+            var mesh = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0.00f, 0.00f, 0f), // 0 (seed)
+                    new Vector3(0.00f, 0.01f, 0f), // 1 (seed)
+                    new Vector3(0.01f, 0.00f, 0f), // 2 (10 mm from seed)
+                    new Vector3(0.01f, 0.01f, 0f), // 3 (10 mm from seed)
+                    new Vector3(0.01f, 0.00f, 0f), // 4 (seam twin of 2)
+                    new Vector3(0.01f, 0.01f, 0f), // 5 (seam twin of 3)
+                    new Vector3(0.02f, 0.00f, 0f), // 6 (20 mm from seed, across UV seam)
+                    new Vector3(0.02f, 0.01f, 0f), // 7 (20 mm from seed, across UV seam)
+                    new Vector3(0.03f, 0.00f, 0f), // 8 (30 mm from seed)
+                    new Vector3(0.03f, 0.01f, 0f), // 9 (30 mm from seed)
+                    new Vector3(0.00f, 0.00f, 0.002f), // 10 (disconnected island, 2 mm in air)
+                    new Vector3(0.00f, 0.01f, 0.002f), // 11 (disconnected island)
+                    new Vector3(0.01f, 0.00f, 0.002f), // 12 (disconnected island)
+                },
+                triangles = new[]
+                {
+                    0, 1, 2,  1, 3, 2, // quad 0..10mm
+                    4, 5, 6,  5, 7, 6, // quad 10..20mm (after UV seam split)
+                    6, 7, 8,  7, 9, 8, // quad 20..30mm
+                    10, 11, 12,        // disconnected air-gap triangle
+                },
+            };
+            var delta = new Vector3[13];
+            delta[0] = new Vector3(0, 0, 0.005f);
+            delta[1] = new Vector3(0, 0, 0.005f);
+            mesh.AddBlendShapeFrame("Lip", 100f, delta, null, null);
+
+            var go = new GameObject("BlendShape expand test", typeof(MeshFilter), typeof(MeshRenderer));
+            try
+            {
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.GetComponent<Renderer>();
+                var mask = new DecimationMask
+                {
+                    Kind = DecimationMaskKind.BlendShape,
+                    BlendShapeMode = BlendShapeProtectionMode.Selected,
+                    BlendShapeNames = new System.Collections.Generic.List<string> { "Lip" },
+                    BlendShapeExpandRadius = 0f,
+                };
+                var masks = new[] { mask };
+
+                var sel0 = DecimationMasks.Resolve(renderer, mesh, masks)!;
+                Assert.AreEqual(2, sel0.Count);
+                Assert.IsTrue(sel0[0] && sel0[1]);
+                Assert.IsFalse(sel0[2]);
+
+                var cfg0 = DecimationMasks.Configuration(masks);
+                var sig0 = DecimationMasks.ContentSignature(masks);
+
+                mask.BlendShapeExpandRadius = 0.02f; // 20 mm along surface
+                Assert.AreNotEqual(cfg0, DecimationMasks.Configuration(masks));
+                Assert.AreNotEqual(sig0, DecimationMasks.ContentSignature(masks));
+
+                var sel20 = DecimationMasks.Resolve(renderer, mesh, masks)!;
+                Assert.AreEqual(8, sel20.Count, "20 mm surface expand must protect 0..20mm across the UV seam without jumping to 30mm or the air-gap island.");
+                for (var i = 0; i <= 7; i++) Assert.IsTrue(sel20[i], $"Vertex {i} should be protected.");
+                for (var i = 8; i <= 12; i++) Assert.IsFalse(sel20[i], $"Vertex {i} must not be protected.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
     }
 }

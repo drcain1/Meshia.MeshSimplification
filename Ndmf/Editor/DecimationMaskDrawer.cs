@@ -28,7 +28,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             new[] { typeof(Vector2Int), typeof(Color) },
             null);
 
-        public override float GetPropertyHeight(SerializedProperty property, GUIContent label) => Row * 8 + 6;
+        public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
+        {
+            var kindProp = property.FindPropertyRelative(nameof(DecimationMask.Kind));
+            var rows = kindProp != null && (DecimationMaskKind)kindProp.enumValueIndex == DecimationMaskKind.BlendShape ? 9 : 8;
+            return Row * rows + 6;
+        }
         public override VisualElement CreatePropertyGUI(SerializedProperty property) => new IMGUIContainer(() =>
         {
             try
@@ -196,6 +201,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var namesProp = property.FindPropertyRelative(nameof(DecimationMask.BlendShapeNames));
             var filterProp = property.FindPropertyRelative(nameof(DecimationMask.BlendShapeFilter));
             var thresholdProp = property.FindPropertyRelative(nameof(DecimationMask.BlendShapeDeltaThreshold));
+            var expandProp = property.FindPropertyRelative(nameof(DecimationMask.BlendShapeExpandRadius));
 
             var mode = (BlendShapeProtectionMode)modeProp.enumValueIndex;
             EditorGUI.BeginChangeCheck();
@@ -288,6 +294,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     : Mathf.Max(0f, nextMm) * 0.001f;
                 property.serializedObject.ApplyModifiedProperties();
                 DecimationMasks.Clear();
+                SceneView.RepaintAll();
+            }
+
+            line.y += Row;
+            var currentExpandMm = float.IsNaN(expandProp.floatValue) || float.IsInfinity(expandProp.floatValue)
+                ? 0f
+                : (float)Math.Round(Mathf.Max(0f, expandProp.floatValue) * 1000.0, 4);
+            EditorGUI.BeginChangeCheck();
+            var nextExpandMm = EditorGUI.FloatField(
+                line,
+                new GUIContent(
+                    Tr("Expand area (mm)"),
+                    Tr("Expands protection along the mesh surface around moved vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion.")),
+                currentExpandMm);
+            if (EditorGUI.EndChangeCheck())
+            {
+                expandProp.floatValue = float.IsNaN(nextExpandMm) || float.IsInfinity(nextExpandMm)
+                    ? 0f
+                    : Mathf.Max(0f, nextExpandMm) * 0.001f;
+                property.serializedObject.ApplyModifiedProperties();
+                DecimationMasks.Clear();
+                SceneView.RepaintAll();
             }
 
             var matchedCount = 0;
