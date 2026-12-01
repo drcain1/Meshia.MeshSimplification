@@ -1,4 +1,5 @@
 #nullable enable
+#if ENABLE_MODULAR_AVATAR
 
 using System;
 using Anatawa12.AvatarOptimizer.API;
@@ -16,6 +17,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
             DownstreamTriangleEstimator.RegisterAaoCounter(CountSurvivingTriangles);
         }
 
+        private static int CountMeshTriangles(Mesh mesh)
+        {
+            var indexCount = 0;
+            for (var subMeshIndex = 0; subMeshIndex < mesh.subMeshCount; subMeshIndex++)
+            {
+                var subMesh = mesh.GetSubMesh(subMeshIndex);
+                if (subMesh.topology == MeshTopology.Triangles)
+                {
+                    indexCount += subMesh.indexCount;
+                }
+            }
+            return indexCount / 3;
+        }
+
         private static int CountSurvivingTriangles(SkinnedMeshRenderer renderer)
         {
             var mesh = renderer.sharedMesh;
@@ -23,8 +38,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
             {
                 return 0;
             }
+            if (!mesh.isReadable)
+            {
+                return CountMeshTriangles(mesh);
+            }
 
             using var removalProvider = MeshRemovalProvider.GetForRenderer(renderer);
+            if (removalProvider == null)
+            {
+                return CountMeshTriangles(mesh);
+            }
+
             var survivingTriangleCount = 0;
             var triangle = new int[3];
 
@@ -36,12 +60,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
                 }
 
                 var indices = mesh.GetIndices(subMeshIndex);
-                if (removalProvider == null)
-                {
-                    survivingTriangleCount += indices.Length / 3;
-                    continue;
-                }
-
                 for (var index = 0; index + 2 < indices.Length; index += 3)
                 {
                     triangle[0] = indices[index];
@@ -58,3 +76,4 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
         }
     }
 }
+#endif

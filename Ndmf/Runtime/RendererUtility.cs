@@ -52,5 +52,20 @@ namespace Meshia.MeshSimplification.Ndmf
                     throw new ArgumentException($"Unsupported type of renderer: {renderer.GetType()}");
             }
         }
+
+        public static bool IsEditorOnlyInHierarchy(GameObject? gameObject)
+        {
+            if (gameObject == null) return false;
+            var current = gameObject.transform;
+            while (current != null)
+            {
+                if (current.CompareTag("EditorOnly"))
+                {
+                    return true;
+                }
+                current = current.parent;
+            }
+            return false;
+        }
     }
 }

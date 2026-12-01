@@ -38,7 +38,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             using var subscription = context.InvokeOnInvalidate(cancellation, c => c.Cancel());
             try
             {
-                var originals = pairs.Select(p => RendererUtility.GetRequiredMesh(p.Item2)).ToArray();
+                var originals = new Mesh[pairs.Length];
+                for (var i = 0; i < pairs.Length; i++)
+                {
+                    if (pairs[i].Item1 == null || pairs[i].Item2 == null ||
+                        RendererUtility.GetMesh(pairs[i].Item2) is not { } originalMesh)
+                    {
+                        cancellation.Cancel();
+                        cancellation.Token.ThrowIfCancellationRequested();
+                    }
+                    originals[i] = RendererUtility.GetRequiredMesh(pairs[i].Item2);
+                }
+
                 var settings = new Settings[pairs.Length];
                 var publishers = new SliderMeasurementPublisher?[pairs.Length];
                 var supportsCuts = new bool[pairs.Length];
@@ -81,31 +92,42 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 // Limit peak native memory on cold previews. Outdated requests stop
                 // scheduling further meshes and never publish stale triangle counts.
                 var cursor = 0;
+                bool IsInputDestroyed(int idx)
+                    => renderers[idx] == null || prepared.Originals[idx] == null || prepared.Inputs[idx].Mesh == null;
+                void ThrowIfDestroyedOrCancelled(int idx)
+                {
+                    if (IsInputDestroyed(idx)) cancellation.Cancel();
+                    cancellation.Token.ThrowIfCancellationRequested();
+                }
                 async Task Worker()
                 {
                     while (cursor < work.Count)
                     {
                         cancellation.Token.ThrowIfCancellationRequested();
                         var i = work[cursor++];
+                        ThrowIfDestroyedOrCancelled(i);
                         var output = new Output(new Mesh());
                         outputs.Add(renderers[i], output);
                         var setting = settings[i];
                         if (setting.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                             setting.Target.Value < prepared.Inputs[i].Mesh.GetTriangleCount())
                         {
-                            var replay = await prepared.GetReplay(i, setting);
-                            cancellation.Token.ThrowIfCancellationRequested();
+                            var replay = await prepared.GetReplay(i, setting, cancellation.Token);
+                            ThrowIfDestroyedOrCancelled(i);
                             await replay.WriteAsync((int)setting.Target.Value, output.Mesh, cancellation.Token);
                         }
-                        else await MeshSimplifier.SimplifyAsync(prepared.Inputs[i].Mesh, setting.Target,
-                            setting.Options, setting.Bones, output.Mesh, cancellation.Token);
+                        else
+                        {
+                            await MeshSimplifier.SimplifyAsync(prepared.Inputs[i].Mesh, setting.Target,
+                                setting.Options, setting.Bones, output.Mesh, cancellation.Token);
+                        }
                     }
                 }
                 await Task.WhenAll(Worker(), Worker());
-                cancellation.Token.ThrowIfCancellationRequested();
+                for (var i = 0; i < pairs.Length; i++) ThrowIfDestroyedOrCancelled(i);
                 return new Node(this, group, renderers, prepared, settings, outputs, request, work.Count, publishers);
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
                 foreach (var output in outputs.Values) output.Dispose();
                 prepared?.Dispose();
@@ -123,6 +145,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 PreviewActivity.Finish(renderers, request);
                 throw;
             }
+        }
+
+        private static void PruneTriangleCountCache()
+        {
+            if (TriangleCountCache.Count < 64) return;
+            List<Renderer>? dead = null;
+            foreach (var key in TriangleCountCache.Keys)
+            {
+                if (key == null)
+                {
+                    dead ??= new List<Renderer>();
+                    dead.Add(key!);
+                }
+            }
+            if (dead == null) return;
+            foreach (var key in dead) TriangleCountCache.Remove(key);
         }
 
         protected virtual bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original) => true;
@@ -171,7 +209,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 if (renderer is SkinnedMeshRenderer skin)
                 {
                     bones = skin.bones.Select(b => b == null ? default : b.localToWorldMatrix).ToArray();
-                    weights = Enumerable.Range(0, skin.sharedMesh.blendShapeCount).Select(skin.GetBlendShapeWeight).ToArray();
+                    var shapeCount = skin.sharedMesh != null ? skin.sharedMesh.blendShapeCount : 0;
+                    weights = shapeCount > 0
+                        ? Enumerable.Range(0, shapeCount).Select(skin.GetBlendShapeWeight).ToArray()
+                        : Array.Empty<float>();
                 }
                 else { bones = Array.Empty<Matrix4x4>(); weights = Array.Empty<float>(); }
             }
@@ -219,11 +260,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 !Context.IsInvalidated && renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && supportsCuts.SequenceEqual(supports) &&
                 poses.Length == currentPoses.Length && poses.Select((p, i) => p.Same(currentPoses[i])).All(same => same);
-            internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings)
+            internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings, CancellationToken cancellationToken = default)
             {
-                if (replays.TryGetValue(index, out var entry) && entry.settings.SameOptions(settings) && !entry.task.IsFaulted)
+                if (replays.TryGetValue(index, out var entry) && entry.settings.SameOptions(settings) &&
+                    !entry.task.IsFaulted && !entry.task.IsCanceled)
                     return entry.task;
-                var task = MeshSimplifier.PrepareFaQemReplayAsync(Inputs[index].Mesh, settings.Options, settings.Bones);
+                var inputMesh = Inputs[index].Mesh;
+                if (inputMesh == null)
+                    return Task.FromCanceled<MeshSimplifier.FaQemReplay>(cancellationToken.IsCancellationRequested ? cancellationToken : new CancellationToken(true));
+                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, cancellationToken);
                 replays[index] = (settings, task);
                 return task;
             }
@@ -245,7 +290,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             private int references = 1;
             internal Output(Mesh mesh) => Mesh = mesh;
             internal Output Retain() { references++; return this; }
-            public void Dispose() { if (--references == 0) UnityEngine.Object.DestroyImmediate(Mesh); }
+            public void Dispose() { if (--references == 0 && Mesh != null) UnityEngine.Object.DestroyImmediate(Mesh); }
         }
 
         private sealed class Node : IRenderFilterNode
@@ -275,21 +320,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 => owner.Build(group, pairs.ToArray(), context, this, changes);
             public void OnFrame(Renderer original, Renderer proxy)
             {
-                if (Outputs.TryGetValue(original, out var output)) RendererUtility.SetMesh(proxy, output.Mesh);
+                if (original != null && proxy != null && Outputs.TryGetValue(original, out var output) && output.Mesh != null)
+                    RendererUtility.SetMesh(proxy, output.Mesh);
             }
             public void OnFrameGroup()
             {
                 if (displayed) return;
                 displayed = true;
+                PruneTriangleCountCache();
                 for (var i = 0; i < renderers.Length; i++)
-                    if (Outputs.TryGetValue(renderers[i], out var output))
-                    {
-                        TriangleCountCache[renderers[i]] = (Inputs.Originals[i].GetTriangleCount(), output.Mesh.GetTriangleCount());
-                        var index = i;
-                        if (publishers[i]?.Invoke(Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
-                            Inputs.Inputs[i].Mesh.GetTriangleCount(), (int)Settings[i].Target.Value, output.Mesh.GetTriangleCount()) is { } measurement)
-                            measurements.Add(measurement);
-                    }
+                {
+                    var renderer = renderers[i];
+                    if (renderer == null || !Outputs.TryGetValue(renderer, out var output) || output.Mesh == null) continue;
+                    var originalMesh = Inputs.Originals[i];
+                    var inputMesh = Inputs.Inputs[i].Mesh;
+                    if (originalMesh == null || inputMesh == null) continue;
+                    var simplifiedCount = output.Mesh.GetTriangleCount();
+                    TriangleCountCache[renderer] = (originalMesh.GetTriangleCount(), simplifiedCount);
+                    var index = i;
+                    if (publishers[i]?.Invoke(Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
+                        inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount) is { } measurement)
+                        measurements.Add(measurement);
+                }
                 PreviewActivity.Finish(renderers, request);
             }
             private async Task<FaQemCountProfile> MeasureProfileAsync(int index)

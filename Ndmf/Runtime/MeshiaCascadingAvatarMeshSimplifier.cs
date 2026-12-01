@@ -50,16 +50,21 @@ namespace Meshia.MeshSimplification.Ndmf
 
         public void RefreshEntries()
         {
+            RefreshEntriesIfNeeded(null);
+        }
+
+        internal bool RefreshEntriesIfNeeded(Action? beforeModify)
+        {
             using (ListPool<Renderer>.Get(out var ownedRenderers))
             {
                 GetOwnedRenderers(ownedRenderers);
                 var currentEntries = Entries.Select(t => t.GetTargetRenderer(this));
                 var addedEntries = ownedRenderers.Except(currentEntries).Where(MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsValidTarget).Select(renderer => new MeshiaCascadingAvatarMeshSimplifierRendererEntry(renderer!)).ToArray();
-
+                if (addedEntries.Length == 0) return false;
+                beforeModify?.Invoke();
                 Entries.AddRange(addedEntries);
+                return true;
             }
-
-
         }
 
         private void GetOwnedRenderers(List<Renderer> ownedRenderers)
@@ -155,6 +160,11 @@ namespace Meshia.MeshSimplification.Ndmf
         /// <summary>Resolves the independent humanoid joint selection into this renderer's mesh bone indices.</summary>
         public static MeshSimplifierOptions GetJointProtectionOptions(GameObject avatarRoot,
             MeshiaCascadingAvatarMeshSimplifier component, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+            => GetJointProtectionOptions(avatarRoot, component, entry, null);
+
+        internal static MeshSimplifierOptions GetJointProtectionOptions(GameObject? avatarRoot,
+            MeshiaCascadingAvatarMeshSimplifier component, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Transform[]? mappedBones)
         {
             var options = entry.Options;
             if (entry.DisableProtections) return options.WithoutProtections();
@@ -164,7 +174,7 @@ namespace Meshia.MeshSimplification.Ndmf
             var renderer = entry.GetTargetRenderer(component) as SkinnedMeshRenderer;
             if (animator != null && animator.isHuman && renderer != null)
             {
-                var bones = renderer.bones;
+                var bones = mappedBones ?? renderer.bones;
                 for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
                 {
                     if ((entry.PreserveJointTransitionsBones & (1ul << i)) == 0) continue;
@@ -175,7 +185,11 @@ namespace Meshia.MeshSimplification.Ndmf
                         if (bones[slot] == bone && !options.SkinningProtection.JointProtectionBoneIndices.Contains(slot))
                         {
                             if (options.SkinningProtection.JointProtectionBoneIndices.Length == options.SkinningProtection.JointProtectionBoneIndices.Capacity)
-                                throw new InvalidOperationException("Too many mesh bone slots selected for joint protection. Select fewer Joint Protection Bones.");
+                            {
+                                Debug.LogWarning($"Meshia: '{renderer.name}' exceeded the {options.SkinningProtection.JointProtectionBoneIndices.Capacity}-slot joint protection list; falling back to protecting all joint transitions.", renderer);
+                                options.SkinningProtection.JointProtectionBoneIndices.Clear();
+                                return options;
+                            }
                             options.SkinningProtection.JointProtectionBoneIndices.Add(slot);
                         }
                 }
@@ -187,23 +201,29 @@ namespace Meshia.MeshSimplification.Ndmf
         }
 
         public static BitArray? GetPreserveBorderEdgesBoneIndices(GameObject avatarRoot, MeshiaCascadingAvatarMeshSimplifier avatarMeshSimplifier, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
-        {
-            if (entry.DisableProtections) return null;
-            if (avatarRoot.TryGetComponent(out Animator avatarAnimator) && entry.GetTargetRenderer(avatarMeshSimplifier) is SkinnedMeshRenderer skinnedMeshRenderer)
-            {
-                var bones = skinnedMeshRenderer.bones;
-                var preserveBorderEdgeBoneIndices = new BitArray(bones.Length);
+            => GetPreserveBorderEdgesBoneIndices(avatarRoot, avatarMeshSimplifier, entry, null);
 
-                for (ulong boneMask = entry.PreserveBorderEdgesBones; boneMask != 0ul; boneMask &= boneMask - 1)
+        internal static BitArray? GetPreserveBorderEdgesBoneIndices(GameObject? avatarRoot, MeshiaCascadingAvatarMeshSimplifier avatarMeshSimplifier, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, Transform[]? mappedBones)
+        {
+            if (entry.DisableProtections || avatarRoot == null) return null;
+            if (avatarRoot.TryGetComponent(out Animator avatarAnimator) && avatarAnimator.isHuman && entry.GetTargetRenderer(avatarMeshSimplifier) is SkinnedMeshRenderer skinnedMeshRenderer)
+            {
+                var bones = mappedBones ?? skinnedMeshRenderer.bones;
+                var preserveBorderEdgeBoneIndices = new BitArray(bones.Length);
+                const ulong validHumanBoneMask = (1ul << (int)HumanBodyBones.LastBone) - 1ul;
+
+                for (ulong boneMask = entry.PreserveBorderEdgesBones & validHumanBoneMask; boneMask != 0ul; boneMask &= boneMask - 1)
                 {
                     var bone = (HumanBodyBones)math.tzcnt(boneMask);
                     var boneTransform = avatarAnimator.GetBoneTransform(bone);
                     if (boneTransform != null)
                     {
-                        var boneIndex = Array.IndexOf(bones, boneTransform);
-                        if (boneIndex != -1)
+                        for (var boneIndex = 0; boneIndex < bones.Length; boneIndex++)
                         {
-                            preserveBorderEdgeBoneIndices.Set(boneIndex, true);
+                            if (bones[boneIndex] == boneTransform)
+                            {
+                                preserveBorderEdgeBoneIndices.Set(boneIndex, true);
+                            }
                         }
                     }
                 }
@@ -213,8 +233,6 @@ namespace Meshia.MeshSimplification.Ndmf
             {
                 return null;
             }
-
-
         }
     }
 
@@ -359,20 +377,7 @@ namespace Meshia.MeshSimplification.Ndmf
 
         internal bool IsValid(MeshiaCascadingAvatarMeshSimplifier container) => IsValidTarget(GetTargetRenderer(container));
 
-        internal static bool IsEditorOnlyInHierarchy(GameObject gameObject)
-        {
-            if (gameObject == null) return false;
-            Transform current = gameObject.transform;
-            while (current != null)
-            {
-                if (current.CompareTag("EditorOnly"))
-                {
-                    return true;
-                }
-                current = current.parent;
-            }
-            return false;
-        }
+        internal static bool IsEditorOnlyInHierarchy(GameObject gameObject) => RendererUtility.IsEditorOnlyInHierarchy(gameObject);
 
         internal void ResolveReference(Component container)
         {

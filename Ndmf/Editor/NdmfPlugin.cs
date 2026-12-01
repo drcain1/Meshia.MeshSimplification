@@ -37,7 +37,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Renderer = renderer; OriginalSource = source; Target = target; Options = options; PreserveBones = preserveBones;
                 Prepared = CutMeshPreparation.Prepare(renderer, source, target, options);
                 Source = Prepared.Mesh;
-                Simplified = new Mesh();
+                try
+                {
+                    Simplified = new Mesh();
+                }
+                catch
+                {
+                    Prepared.Dispose();
+                    throw;
+                }
             }
         }
 
@@ -81,47 +89,60 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 try
                 {
                     var autoProtectedRenderers = SelectAutomaticSkinningProtection(context.AvatarRootObject);
+                    var seenRenderers = new HashSet<Renderer>();
                     foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MeshiaMeshSimplifier>(true))
                     {
-                        if (!component.enabled || !component.TryGetComponent<Renderer>(out var renderer)) continue;
-                        var source = RendererUtility.GetRequiredMesh(renderer);
-                        var options = component.options;
-                        options.SkinningProtection = options.SkinningProtection.Resolve(options.SkinningProtection.Policy == SkinningProtectionPolicy.AutoDeforming
-                            ? HasDeformingSkinning(renderer as SkinnedMeshRenderer) : autoProtectedRenderers.Contains(renderer));
-                        options = AutomaticJointProtection.Resolve(context.AvatarRootObject, renderer, options);
+                        if (!component.enabled || RendererUtility.IsEditorOnlyInHierarchy(component.gameObject)) continue;
+                        if (!component.TryGetComponent<Renderer>(out var renderer) || renderer is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                        if (RendererUtility.GetMesh(renderer) is not { } source || source.GetTriangleCount() == 0) continue;
+                        if (!seenRenderers.Add(renderer))
+                        {
+                            Debug.LogWarning($"Meshia: renderer '{renderer.name}' is targeted by more than one simplifier component; keeping the first configuration and skipping duplicates.", renderer);
+                            continue;
+                        }
+                        var options = ResolveOptions(context.AvatarRootObject, renderer, component.options, autoProtectedRenderers);
                         var work = new Work(renderer, source, component.target, options, null);
                         works.Add(work);
                     }
 #if ENABLE_MODULAR_AVATAR
                     foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
                     {
+                        if (!component.enabled) continue;
                         foreach (var entry in component.Entries)
                         {
                             if (!entry.IsValid(component) || !entry.Enabled) continue;
                             var renderer = entry.GetTargetRenderer(component)!;
+                            if (!seenRenderers.Add(renderer))
+                            {
+                                Debug.LogWarning($"Meshia: renderer '{renderer.name}' is targeted by more than one simplifier entry; keeping the first configuration and skipping duplicates.", renderer);
+                                continue;
+                            }
                             var source = RendererUtility.GetRequiredMesh(renderer);
                             var target = entry.CreateTarget(source.GetTriangleCount());
-                            var options = MeshiaCascadingAvatarMeshSimplifier.GetJointProtectionOptions(context.AvatarRootObject, component, entry);
-                            options.SkinningProtection = options.SkinningProtection.Resolve(options.SkinningProtection.Policy == SkinningProtectionPolicy.AutoDeforming
-                                ? HasDeformingSkinning(renderer as SkinnedMeshRenderer) : autoProtectedRenderers.Contains(renderer));
-                            options = AutomaticJointProtection.Resolve(context.AvatarRootObject, renderer, options);
-                            var work = new Work(renderer, source, target,
-                                options,
-                                MeshiaCascadingAvatarMeshSimplifier.GetPreserveBorderEdgesBoneIndices(context.AvatarRootObject, component, entry));
+                            var (options, preserveBones) = ResolveCascadingEntryOptions(
+                                context.AvatarRootObject, component, entry, cachedAutoProtected: autoProtectedRenderers);
+                            var work = new Work(renderer, source, target, options, preserveBones);
                             works.Add(work);
                         }
                     }
 #endif
                     if (works.Count > 0)
                     {
-                        var renderers = new List<Renderer>(); var sources = new List<Mesh>(); var inputs = new List<Mesh>();
+                        var workByRenderer = new Dictionary<Renderer, Work>(works.Count);
+                        for (var i = 0; i < works.Count; i++) workByRenderer[works[i].Renderer] = works[i];
+                        var renderers = new List<Renderer>();
+                        var sources = new List<Mesh>();
+                        var inputs = new List<Mesh>();
+                        var indexByRenderer = new Dictionary<Renderer, int>();
                         var extra = new List<CutMeshPreparation>();
                         try
                         {
                             foreach (var renderer in context.AvatarRootObject.GetComponentsInChildren<Renderer>(true))
                             {
-                                if (renderer is not (SkinnedMeshRenderer or MeshRenderer) || RendererUtility.GetMesh(renderer) is not { } source) continue;
-                                var work = works.Find(w => w.Renderer == renderer);
+                                if (renderer is not (SkinnedMeshRenderer or MeshRenderer) ||
+                                    RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject) ||
+                                    RendererUtility.GetMesh(renderer) is not { } source) continue;
+                                workByRenderer.TryGetValue(renderer, out var work);
                                 var prepared = work?.Prepared;
                                 if (prepared == null)
                                 {
@@ -129,13 +150,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                                         new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = source.GetTriangleCount() }, MeshSimplifierOptions.Default);
                                     extra.Add(prepared);
                                 }
+                                indexByRenderer[renderer] = renderers.Count;
                                 renderers.Add(renderer); sources.Add(source); inputs.Add(prepared.Mesh);
                             }
                             var masks = CutOverlapProtection.CalculateResolved(renderers, inputs, sources);
                             foreach (var work in works)
                             {
-                                var index = renderers.IndexOf(work.Renderer);
-                                if (index >= 0 && work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                                if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                    indexByRenderer.TryGetValue(work.Renderer, out var index))
                                     work.Options = CutOverlapProtection.ApplyResolved(work.Options, masks[index]);
                             }
                         }
@@ -180,17 +202,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         internal static MeshSimplifierOptions ResolveOptions(GameObject avatarRoot, Renderer renderer,
             MeshSimplifierOptions options)
+            => ResolveOptions(avatarRoot, renderer, options, cachedAutoProtected: null, includeVisibilityCut: false, mappedBones: null);
+
+        internal static MeshSimplifierOptions ResolveOptions(GameObject avatarRoot, Renderer renderer,
+            MeshSimplifierOptions options, bool includeVisibilityCut)
+            => ResolveOptions(avatarRoot, renderer, options, cachedAutoProtected: null, includeVisibilityCut: includeVisibilityCut, mappedBones: null);
+
+        internal static MeshSimplifierOptions ResolveOptions(GameObject avatarRoot, Renderer renderer,
+            MeshSimplifierOptions options, HashSet<Renderer>? cachedAutoProtected,
+            bool includeVisibilityCut = false, Transform[]? mappedBones = null)
         {
             var automatic = options.SkinningProtection.Policy == SkinningProtectionPolicy.AutoDeforming
                 ? HasDeformingSkinning(renderer as SkinnedMeshRenderer)
                 : options.SkinningProtection.Policy == SkinningProtectionPolicy.Auto && avatarRoot != null &&
-                  SelectAutomaticSkinningProtection(avatarRoot).Contains(renderer);
+                  (cachedAutoProtected ?? SelectAutomaticSkinningProtection(avatarRoot)).Contains(renderer);
             options.SkinningProtection = options.SkinningProtection.Resolve(automatic);
-            return AutomaticJointProtection.Resolve(avatarRoot, renderer, options);
+            options = AutomaticJointProtection.Resolve(avatarRoot, renderer, options, mappedBones: mappedBones);
+            if (includeVisibilityCut) options = VisibilityCutProtection.Resolve(renderer, options);
+            return options;
         }
 
         internal static MeshSimplifierOptions ResolvePreviewOptions(ComputeContext context,
-            GameObject avatarRoot, Renderer renderer, MeshSimplifierOptions options)
+            GameObject avatarRoot, Renderer renderer, MeshSimplifierOptions options, Transform[]? mappedBones = null)
         {
             var autoSelected = false;
             if (options.SkinningProtection.Policy == SkinningProtectionPolicy.AutoDeforming)
@@ -206,8 +239,45 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             else if (options.SkinningProtection.Policy == SkinningProtectionPolicy.Auto && avatarRoot != null)
                 autoSelected = SelectAutomaticSkinningProtection(avatarRoot, context).Contains(renderer);
             options.SkinningProtection = options.SkinningProtection.Resolve(autoSelected);
-            return AutomaticJointProtection.Resolve(avatarRoot, renderer, options, context);
+            return AutomaticJointProtection.Resolve(avatarRoot, renderer, options, context, mappedBones);
         }
+
+#if ENABLE_MODULAR_AVATAR
+        internal static (MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices) ResolveCascadingEntryOptions(
+            GameObject avatarRoot, MeshiaCascadingAvatarMeshSimplifier component,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            ComputeContext? context = null, Renderer? visibilityRenderer = null,
+            HashSet<Renderer>? cachedAutoProtected = null)
+        {
+            var renderer = entry.GetTargetRenderer(component);
+            Transform[]? mappedBones = null;
+            if (renderer is SkinnedMeshRenderer skinned)
+            {
+                if (context != null) context.Observe(skinned, r => r.bones, (a, b) => System.Linq.Enumerable.SequenceEqual(a, b));
+                mappedBones = AutomaticJointProtection.MapClothingBones(avatarRoot, skinned.bones, context);
+            }
+            if (context != null && avatarRoot != null)
+            {
+                var animator = context.GetComponent<Animator>(avatarRoot);
+                if (animator != null)
+                {
+                    context.Observe(animator);
+                    if (animator.avatar != null) context.Observe(animator.avatar);
+                }
+            }
+            var options = MeshiaCascadingAvatarMeshSimplifier.GetJointProtectionOptions(avatarRoot, component, entry, mappedBones);
+            var preserveBones = MeshiaCascadingAvatarMeshSimplifier.GetPreserveBorderEdgesBoneIndices(avatarRoot, component, entry, mappedBones);
+            if (renderer != null)
+            {
+                options = context != null
+                    ? ResolvePreviewOptions(context, avatarRoot, renderer, options, mappedBones)
+                    : ResolveOptions(avatarRoot, renderer, options, cachedAutoProtected, includeVisibilityCut: false, mappedBones: mappedBones);
+            }
+            if (visibilityRenderer != null)
+                options = VisibilityCutProtection.Resolve(visibilityRenderer, options, context);
+            return (options, preserveBones);
+        }
+#endif
 
         // Bone influences, not renderer names or a unique body classification, determine eligibility.
         internal static bool HasDeformingSkinning(SkinnedMeshRenderer? renderer)
@@ -282,25 +352,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 previewContext?.Observe(renderer);
                 if (renderer.sharedMesh == null) continue;
                 previewContext?.Observe(renderer.sharedMesh);
+                previewContext?.Observe(renderer, r => r.bones, (a, b) => System.Linq.Enumerable.SequenceEqual(a, b));
                 var bones = renderer.bones;
                 var mapping = new int[bones.Length];
                 for (var i = 0; i < mapping.Length; i++)
                     mapping[i] = bones[i] != null && humanoidByTransform.TryGetValue(bones[i], out var human)
                         ? (int)human
                         : (int)HumanBodyBones.LastBone;
-                var weights = renderer.sharedMesh.boneWeights;
-                var indices = new int[weights.Length * 4];
-                var values = new float[indices.Length];
-                for (var i = 0; i < weights.Length; i++)
-                {
-                    var weight = weights[i];
-                    var offset = i * 4;
-                    indices[offset] = weight.boneIndex0; values[offset] = weight.weight0;
-                    indices[offset + 1] = weight.boneIndex1; values[offset + 1] = weight.weight1;
-                    indices[offset + 2] = weight.boneIndex2; values[offset + 2] = weight.weight2;
-                    indices[offset + 3] = weight.boneIndex3; values[offset + 3] = weight.weight3;
-                }
-                if (HumanoidSkinningCoverage.Evaluate(weights.Length, 4, mapping, indices, values).IsAnatomicalBody)
+                using var bonesPerVertex = renderer.sharedMesh.GetBonesPerVertex();
+                using var boneWeights = renderer.sharedMesh.GetAllBoneWeights();
+                if (HumanoidSkinningCoverage.Evaluate(mapping, bonesPerVertex, boneWeights).IsAnatomicalBody)
                     candidates.Add(renderer);
             }
 

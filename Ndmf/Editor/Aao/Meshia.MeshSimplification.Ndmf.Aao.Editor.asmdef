@@ -17,8 +17,7 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [
-        "ENABLE_AVATAR_OPTIMIZER",
-        "ENABLE_MODULAR_AVATAR"
+        "ENABLE_AVATAR_OPTIMIZER"
     ],
     "versionDefines": [
         {

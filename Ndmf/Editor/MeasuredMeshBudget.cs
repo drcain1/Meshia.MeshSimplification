@@ -39,6 +39,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Outputs[requested] = produced;
         }
 
+        internal bool HasCountProfile => countProfile != null || measureProfileAsync != null;
+
         internal bool TryGetOutput(int requested, out int output)
         {
             if (disposed) throw new ObjectDisposedException(nameof(MeasuredMeshResponse));
@@ -173,7 +175,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var high = current;
             var low = 1;
             var trial = Math.Max(low, current - reduction);
-            for (var attempt = 0; attempt < 8 && low < high; attempt++)
+            var maxAttempts = mesh.HasCountProfile ? 20 : 8;
+            for (var attempt = 0; attempt < maxAttempts && low < high; attempt++)
             {
                 if (!stillCurrent()) throw new OperationCanceledException();
                 var output = await mesh.MeasureAsync(trial);
@@ -208,7 +211,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var best = current;
             var bestOutput = produced;
             var trial = (int)Math.Min(high, (long)current + desiredOutput - produced);
-            for (var attempt = 0; low < high && attempt < 8; attempt++)
+            var maxAttempts = mesh.HasCountProfile ? 20 : 8;
+            for (var attempt = 0; low < high && attempt < maxAttempts; attempt++)
             {
                 if (!stillCurrent()) throw new OperationCanceledException();
                 var output = await mesh.MeasureAsync(trial);
@@ -326,10 +330,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (outputChange < 0)
                 return PlanReductions(meshes, targets, -outputChange, cancel, startingTargets, startingOutputs, finalScales);
+            if (outputChange == 0) return new Dictionary<int, int>();
+            return PlanIncreases(meshes, targets, outputChange, cancel, finalScales);
+        }
+
+        private static Dictionary<int, int> PlanIncreases(IReadOnlyList<MeasuredMeshResponse> meshes,
+            IReadOnlyList<int> targets, long increase, Func<bool>? cancel,
+            IReadOnlyDictionary<int, double>? finalScales)
+        {
             var plan = new Dictionary<int, int>();
-            if (outputChange == 0) return plan;
-            var direction = Math.Sign(outputChange);
-            var remaining = Math.Abs(outputChange);
+            var remaining = increase;
             var ordered = meshes.OrderByDescending(m => targets[m.Index] / (double)Math.Max(1, m.Measure(targets[m.Index]))).ToArray();
             foreach (var mesh in ordered)
             {
@@ -340,12 +350,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (meshRemaining <= 0) continue;
                 var current = targets[mesh.Index];
                 var produced = mesh.Measure(current);
-                var room = direction < 0 ? current - 1 : mesh.SourceCount - current;
+                var room = mesh.SourceCount - current;
                 if (room <= 0) continue;
                 var step = (int)Math.Min(room, Math.Max(1L, Math.Max(current / 4, meshRemaining)));
-                var trial = current + direction * step;
+                var trial = current + step;
                 var output = mesh.Measure(trial);
-                var gain = direction * (long)(output - produced);
+                var gain = (long)(output - produced);
                 if (gain <= 0) continue;
 
                 // Refine an oversized response with at most three measured probes.
@@ -354,30 +364,29 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var upper = trial;
                 long lowerGain = 0, upperGain = gain;
                 var bestTarget = trial;
-                var bestGain = direction > 0 && gain > meshRemaining ? 0 : gain;
+                var bestGain = gain > meshRemaining ? 0 : gain;
                 for (var attempt = 0; gain > meshRemaining && attempt < 3; attempt++)
                 {
                     // Interpolate only between this mesh's measured bracket ends.
                     // Fall back to the middle if a nonmonotonic result breaks it.
-                    var width = Math.Abs(upper - lower);
+                    var width = upper - lower;
                     if (width <= 1) break;
                     var fraction = upperGain > lowerGain
                         ? Math.Max(0, Math.Min(1, (meshRemaining - lowerGain) / (double)(upperGain - lowerGain))) : .5;
                     var offset = Math.Max(1, Math.Min(width - 1, (int)Math.Round(width * fraction)));
-                    var midpoint = lower + Math.Sign(upper - lower) * offset;
+                    var midpoint = lower + offset;
                     if (midpoint == lower || midpoint == upper) break;
                     if (cancel?.Invoke() == true) throw new OperationCanceledException();
-                    var middleGain = direction * (long)(mesh.Measure(midpoint) - produced);
-                    if (middleGain > 0 && (direction < 0 || middleGain <= meshRemaining) &&
+                    var middleGain = (long)(mesh.Measure(midpoint) - produced);
+                    if (middleGain > 0 && middleGain <= meshRemaining &&
                         Math.Abs(middleGain - meshRemaining) < Math.Abs(bestGain - meshRemaining))
                     { bestTarget = midpoint; bestGain = middleGain; }
                     if (middleGain == meshRemaining) break;
                     if (middleGain > meshRemaining) { upper = midpoint; upperGain = middleGain; }
                     else { lower = midpoint; lowerGain = middleGain; }
                 }
-                // A reduction may go slightly below the goal; never accept a larger
-                // miss than the gap we are trying to close. Increases cannot overshoot.
-                if (bestGain <= 0 || (bestGain > meshRemaining && (direction > 0 || bestGain - meshRemaining >= meshRemaining))) continue;
+                // Increases cannot overshoot.
+                if (bestGain <= 0 || bestGain > meshRemaining) continue;
                 plan[mesh.Index] = bestTarget;
                 remaining = Math.Max(0, remaining - (long)Math.Floor(bestGain * scale));
                 if (remaining == 0) break;

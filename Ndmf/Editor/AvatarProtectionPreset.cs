@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using nadena.dev.ndmf.runtime;
 using UnityEngine;
 
 namespace Meshia.MeshSimplification.Ndmf.Editor
@@ -14,7 +15,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     {
         internal static void Apply(MeshiaCascadingAvatarMeshSimplifier component, AvatarProtectionLevel level)
         {
-            var root = component.transform.parent != null ? component.transform.parent.gameObject : component.gameObject;
+            var root = RuntimeUtil.FindAvatarInParents(component.transform)?.gameObject
+                ?? component.GetComponentInParent<Animator>()?.gameObject
+                ?? (component.transform.parent != null ? component.transform.parent.gameObject : component.gameObject);
             var animator = root.GetComponent<Animator>();
             var handBones = new HashSet<Transform>();
             var handNames = new HashSet<string>();

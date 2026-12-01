@@ -71,6 +71,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     survivingTriangleCount = sourceTriangleCount;
                 }
                 cacheEntry = new CacheEntry(sourceMesh, sourceTriangleCount, survivingTriangleCount);
+                PruneDeadEntries();
                 AaoCache[skinnedRenderer] = cacheEntry;
             }
 
@@ -78,6 +79,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 currentTriangleCount,
                 preparedSourceCount ?? cacheEntry.SourceTriangleCount,
                 cacheEntry.SurvivingTriangleCount);
+        }
+
+        private static void PruneDeadEntries()
+        {
+            if (AaoCache.Count < 32) return;
+            List<SkinnedMeshRenderer>? dead = null;
+            foreach (var key in AaoCache.Keys)
+            {
+                if (key == null)
+                {
+                    dead ??= new List<SkinnedMeshRenderer>();
+                    dead.Add(key!);
+                }
+            }
+            if (dead == null) return;
+            foreach (var key in dead) AaoCache.Remove(key);
         }
 
         internal static int ScaleTriangleCount(
