@@ -16,7 +16,7 @@ namespace Meshia.MeshSimplification
         public NativeArray<float3> VertexPositionBuffer;
         [ReadOnly]
         public NativeBitArray VertexIsDiscardedBits;
-        public MeshSimplifierOptions Options;
+        public float VertexLinkDistance;
         public AllocatorManager.AllocatorHandle SubMeshSmartLinkListAllocator;
         public NativeArray<UnsafeList<int2>> SubMeshSmartLinkLists;
 
@@ -38,7 +38,7 @@ namespace Meshia.MeshSimplification
                 }
                 var vertexPosition = subMeshVertexPositions[subMeshVertexIndex];
 
-                kdTree.QueryPointsInSphere(subMeshVertexPositions, vertexPosition, Options.VertexLinkDistance, ref linkOpponentVertices);
+                kdTree.QueryPointsInSphere(subMeshVertexPositions, vertexPosition, VertexLinkDistance, ref linkOpponentVertices);
 
                 foreach (var linkOpponentVertexIndex in linkOpponentVertices)
                 {

@@ -66,6 +66,44 @@ namespace Meshia.MeshSimplification
                 }
             }
 
+            return EvaluateGroups(groupMass, totalPositive);
+        }
+
+        internal static HumanoidSkinningCoverageResult Evaluate(
+            ReadOnlySpan<int> boneToHumanoid,
+            Unity.Collections.NativeArray<byte> bonesPerVertex,
+            Unity.Collections.NativeArray<BoneWeight1> boneWeights)
+        {
+            if (bonesPerVertex.Length <= 0 || boneWeights.Length <= 0)
+                return Fail(HumanoidSkinningCoverageFailure.EmptyMesh, 0f);
+
+            var groupMass = new float[RequiredGroups];
+            var totalPositive = 0f;
+            var offset = 0;
+            for (var vertex = 0; vertex < bonesPerVertex.Length; vertex++)
+            {
+                var count = bonesPerVertex[vertex];
+                if (offset + count > boneWeights.Length)
+                    return Fail(HumanoidSkinningCoverageFailure.InvalidMapping, 0f);
+                for (var slot = 0; slot < count; slot++)
+                {
+                    var bw = boneWeights[offset++];
+                    var weight = bw.weight;
+                    var bone = bw.boneIndex;
+                    if (weight < 0f || float.IsNaN(weight) || float.IsInfinity(weight) || bone < 0 || bone >= boneToHumanoid.Length)
+                        return Fail(HumanoidSkinningCoverageFailure.InvalidMapping, 0f);
+                    if (weight <= MinimumInfluence) continue;
+                    totalPositive += weight;
+                    var group = GroupFor(boneToHumanoid[bone]);
+                    if (group >= 0) groupMass[group] += weight;
+                }
+            }
+
+            return EvaluateGroups(groupMass, totalPositive);
+        }
+
+        static HumanoidSkinningCoverageResult EvaluateGroups(float[] groupMass, float totalPositive)
+        {
             if (!(totalPositive > MinimumInfluence)) return Fail(HumanoidSkinningCoverageFailure.MissingTorso, 0f);
             var groups = new bool[RequiredGroups];
             for (var i = 0; i < groups.Length; i++) groups[i] = groupMass[i] / totalPositive >= MinimumGroupMass;

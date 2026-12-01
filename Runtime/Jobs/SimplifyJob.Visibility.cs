@@ -1,5 +1,6 @@
 using System;
 using Unity.Collections;
+using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
 
 namespace Meshia.MeshSimplification
@@ -7,14 +8,32 @@ namespace Meshia.MeshSimplification
     partial struct SimplifyJob
     {
         const byte FaQemVisibilityBoundaryVertex = 8;
+        private UnsafeHashSet<uint> VisibilityBoneLookup;
+
         readonly bool HasVisibilityBones => Options.SkinningProtection.PreserveAllBoneMembership ||
             Options.SkinningProtection.VisibilityBoneIndices.Length > 0;
+
+        UnsafeHashSet<uint> BuildVisibilityBoneLookup()
+        {
+            if (Options.SkinningProtection.PreserveAllBoneMembership ||
+                Options.SkinningProtection.VisibilityBoneIndices.Length == 0)
+            {
+                return default;
+            }
+
+            var count = Options.SkinningProtection.VisibilityBoneIndices.Length;
+            var lookup = new UnsafeHashSet<uint>(count, Allocator.Temp);
+            for (var i = 0; i < count; i++)
+            {
+                lookup.Add((uint)Options.SkinningProtection.VisibilityBoneIndices[i]);
+            }
+            return lookup;
+        }
+
         readonly bool IsVisibilityBone(uint index)
         {
             if (Options.SkinningProtection.PreserveAllBoneMembership) return true;
-            var selected = Options.SkinningProtection.VisibilityBoneIndices;
-            for (var i = 0; i < selected.Length; i++) if (selected[i] == index) return true;
-            return false;
+            return VisibilityBoneLookup.IsCreated && VisibilityBoneLookup.Contains(index);
         }
 
         readonly bool SameVisibility(ReadOnlySpan<uint> a, ReadOnlySpan<float> wa,

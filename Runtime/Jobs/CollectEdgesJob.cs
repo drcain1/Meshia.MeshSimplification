@@ -22,6 +22,10 @@ namespace Meshia.MeshSimplification
             }
             foreach (var triangle in Triangles)
             {
+                if (triangle.x == triangle.y || triangle.y == triangle.z || triangle.z == triangle.x)
+                {
+                    continue;
+                }
                 Edges.Add(triangle.xy);
                 Edges.Add(triangle.yz);
                 Edges.Add(triangle.zx);

@@ -15,8 +15,10 @@ namespace Meshia.MeshSimplification
 
         public void Execute()
         {
+            VertexContainingSubMeshIndices.Clear();
             VertexContainingSubMeshIndices.Resize(Mesh.vertexCount, NativeArrayOptions.ClearMemory);
-            for (int subMeshIndex = 0; subMeshIndex < Mesh.subMeshCount; subMeshIndex++)
+            var limit = Mesh.subMeshCount < 32 ? Mesh.subMeshCount : 32;
+            for (int subMeshIndex = 0; subMeshIndex < limit; subMeshIndex++)
             {
                 ProcessSubMesh(subMeshIndex);
             }

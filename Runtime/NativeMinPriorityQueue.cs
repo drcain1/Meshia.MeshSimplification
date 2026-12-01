@@ -86,14 +86,8 @@ namespace Meshia.MeshSimplification
             return priorityQueueData->TryPeek(out element);
         }
 
-        public readonly void EnqueueRange(ReadOnlySpan<T> elements)
-        {
-#if ENABLE_UNITY_COLLECTIONS_CHECKS
-            AtomicSafetyHandle.CheckWriteAndBumpSecondaryVersion(m_Safety);
-#endif
-            priorityQueueData->EnqueueRange(elements);
-        }
-        public readonly void Clear()
+        public readonly void Clear() => ClearInternal();
+        private readonly void ClearInternal()
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             AtomicSafetyHandle.CheckWriteAndBumpSecondaryVersion(m_Safety);

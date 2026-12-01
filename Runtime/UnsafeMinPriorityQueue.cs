@@ -41,19 +41,6 @@ namespace Meshia.MeshSimplification
             AllocatorManager.Free(allocator, queue);
         }
 
-
-
-        /// <summary>
-        /// Convert existing <see cref="NativeList{T}"/> to <see cref="UnsafeMinPriorityQueue{T}"/>. modifying <paramref name="list"/> after call this method will be resulted in unexpected behaviour.
-        /// </summary>
-        /// <param name="list"></param>
-        /// <returns></returns>
-        public static UnsafeMinPriorityQueue<T>* ConvertFromExistingList(UnsafeList<T>* list)
-        {
-            var queue = (UnsafeMinPriorityQueue<T>*)list;
-            queue->Heapify();
-            return queue;
-        }
         /// <summary>
         ///  Adds the specified element with associated priority to the <see cref="UnsafeMinPriorityQueue{T}"/>.
         /// </summary>
@@ -131,33 +118,6 @@ namespace Meshia.MeshSimplification
             return false;
         }
 
-        public void EnqueueRange(ReadOnlySpan<T> elements)
-        {
-            int newCount = Count + elements.Length;
-            if (nodes.Capacity < newCount)
-            {
-                nodes.SetCapacity(newCount);
-            }
-
-            if (nodes.IsEmpty)
-            {
-                fixed (T* ptr = elements)
-                {
-                    nodes.AddRangeNoResize(ptr, elements.Length);
-                }
-                Heapify();
-            }
-            else
-            {
-                foreach (var element in elements)
-                {
-                    Enqueue(element);
-                }
-            }
-
-
-        }
-
         public void Clear() => nodes.Clear();
         /// <summary>
         /// Removes the node from the root of the heap
@@ -165,13 +125,13 @@ namespace Meshia.MeshSimplification
         private void RemoveRootNode()
         {
             int lastNodeIndex = nodes.Length - 1;
+            var lastNode = nodes[lastNodeIndex];
+            nodes.Length = lastNodeIndex;
 
             if (lastNodeIndex > 0)
             {
-                var lastNode = nodes[lastNodeIndex];
                 MoveDown(lastNode, 0);
             }
-            nodes.Length -= 1;
         }
         /// <summary>
         /// Gets the index of an element's parent.

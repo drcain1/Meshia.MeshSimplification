@@ -4,7 +4,6 @@ using System.Collections;
 using System.Threading;
 using System.Threading.Tasks;
 using Unity.Collections;
-using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
 using UnityEngine;
 
@@ -50,11 +49,17 @@ namespace Meshia.MeshSimplification
                 {
                     original = Mesh.AcquireReadOnlyMeshData(source);
                     hasOriginal = true;
-                    blendShapes = BlendShapeData.GetMeshBlendShapes(source, Unity.Collections.Allocator.Persistent);
-                    preserve = new NativeBitArray(bones?.Length ?? 0, Unity.Collections.Allocator.Persistent, NativeArrayOptions.ClearMemory);
-                    if (bones != null)
-                        for (var i = 0; i < bones.Length; i++) preserve.Set(i, bones[i]);
-                    simplifier = new MeshSimplifier(Unity.Collections.Allocator.Persistent) { RecordFaQemCounts = true, RecordFaQemReplay = recordReplay };
+                    // Count and replay preparation never write an output mesh, so skip loading
+                    // and merging blendshape deltas while preserving the deformation-presence check.
+                    blendShapes = new NativeList<BlendShapeData>(0, Unity.Collections.Allocator.Persistent);
+                    preserve = CopyPreserveBones(bones, Unity.Collections.Allocator.Persistent);
+                    simplifier = new MeshSimplifier(Unity.Collections.Allocator.Persistent)
+                    {
+                        RecordFaQemCounts = true,
+                        RecordFaQemReplay = recordReplay,
+                        HasSourceBlendShapes = source.blendShapeCount > 0,
+                        SkipOutputOnlyWork = true,
+                    };
                     hasSimplifier = true;
                     Pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve, false);
                     Pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, Pending);
@@ -82,8 +87,7 @@ namespace Meshia.MeshSimplification
                 if (preserve.IsCreated) preserve.Dispose();
                 if (blendShapes.IsCreated)
                 {
-                    foreach (var shape in blendShapes) shape.Dispose();
-                    blendShapes.Dispose();
+                    DisposeBlendShapes(blendShapes);
                 }
                 if (hasOriginal) original.Dispose();
             }

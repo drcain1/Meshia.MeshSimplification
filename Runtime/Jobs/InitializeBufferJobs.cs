@@ -36,19 +36,6 @@ namespace Meshia.MeshSimplification
     }
 
     [BurstCompile]
-    struct InitializeVertexBitArrayJob : IJob
-    {
-        [ReadOnly]
-        public Mesh.MeshData MeshData;
-        public NativeBitArray Buffer;
-        public void Execute()
-        {
-            Buffer.Resize(MeshData.vertexCount, NativeArrayOptions.UninitializedMemory);
-            Buffer.Clear();
-        }
-    }
-
-    [BurstCompile]
     struct InitializeTriangleListJob<T> : IJob
         where T : unmanaged
     {

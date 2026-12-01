@@ -9,6 +9,7 @@ namespace Meshia.MeshSimplification
     {
         public NativeArray<float3> VertexPositionBuffer;
         public NativeArray<float4> VertexNormalBuffer;
+        public NativeArray<float> VertexBlendWeightBuffer;
         public NativeArray<uint> VertexBlendIndicesBuffer;
         public NativeArray<ErrorQuadric> VertexErrorQuadrics;
         public NativeParallelMultiHashMap<int, int> VertexContainingTriangles;
@@ -20,10 +21,11 @@ namespace Meshia.MeshSimplification
 
         PreservedVertexPredicator PreservedVertexPredicator => new()
         {
+            VertexBlendWeightBuffer = VertexBlendWeightBuffer,
             VertexBlendIndicesBuffer = VertexBlendIndicesBuffer,
             VertexIsBorderEdgeBits = VertexIsBorderEdgeBits,
             PreserveBorderEdgesBoneIndices = PreserveBorderEdgesBoneIndices,
-            VertexBoneCount = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length,
+            VertexBoneCount = VertexPositionBuffer.Length > 0 ? VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length : 0,
             PreserveBorderEdges = PreserveBorderEdges,
         };
 
@@ -67,18 +69,20 @@ namespace Meshia.MeshSimplification
                 }
 
                 var determinant = q.Determinant1();
-                if (determinant != 0)
+                if (math.isfinite(determinant) && math.abs(determinant) > 1e-12f)
                 {
-                    position = new float3
+                    var candidatePosition = new float3
                     {
                         x = -1 / determinant * q.Determinant2(),
                         y = 1 / determinant * q.Determinant3(),
                         z = -1 / determinant * q.Determinant4(),
                     };
-
-                    goto ComputeVertexError;
+                    if (math.all(math.isfinite(candidatePosition)))
+                    {
+                        position = candidatePosition;
+                        goto ComputeVertexError;
+                    }
                 }
-                else
                 {
                     var positionZ = (positionX + positionY) * 0.5f;
                     var errorX = q.ComputeError(positionX);
@@ -124,6 +128,12 @@ namespace Meshia.MeshSimplification
                 var curvatureError = PreserveSurfaceCurvature ? ComputeCurvatureError(vertices) : 0;
 
                 cost = vertexError + curvatureError;
+                if (!math.isfinite(cost) || !math.all(math.isfinite(position)))
+                {
+                    position = float.NaN;
+                    cost = float.PositiveInfinity;
+                    return false;
+                }
                 return true;
             }
 
@@ -135,24 +145,23 @@ namespace Meshia.MeshSimplification
             {
                 var distance = math.distance(VertexPositionBuffer[vertices.x], VertexPositionBuffer[vertices.y]);
                 using UnsafeHashSet<int> vertexXContainingTriangles = new(8, Allocator.Temp);
-
+                using UnsafeHashSet<int> vertexXAndYSet = new(4, Allocator.Temp);
                 using UnsafeList<int> vertexXOrYContainingTriangles = new(16, Allocator.Temp);
-
+                using UnsafeList<int> vertexXAndYContainingTriangles = new(8, Allocator.Temp);
 
                 foreach (var vertexXContainingTriangle in VertexContainingTriangles.GetValuesForKey(vertices.x))
                 {
                     vertexXContainingTriangles.Add(vertexXContainingTriangle);
-                    vertexXOrYContainingTriangles.Add(vertexXContainingTriangle);
                 }
-
-
-                using UnsafeList<int> vertexXAndYContainingTriangles = new(8, Allocator.Temp);
 
                 foreach (var vertexYContainingTriangle in VertexContainingTriangles.GetValuesForKey(vertices.y))
                 {
                     if (vertexXContainingTriangles.Contains(vertexYContainingTriangle))
                     {
-                        vertexXAndYContainingTriangles.Add(vertexYContainingTriangle);
+                        if (vertexXAndYSet.Add(vertexYContainingTriangle))
+                        {
+                            vertexXAndYContainingTriangles.Add(vertexYContainingTriangle);
+                        }
                     }
                     else
                     {
@@ -160,22 +169,30 @@ namespace Meshia.MeshSimplification
                     }
                 }
 
-                vertexXContainingTriangles.Dispose();
+                foreach (var vertexXContainingTriangle in vertexXContainingTriangles)
+                {
+                    if (!vertexXAndYSet.Contains(vertexXContainingTriangle))
+                    {
+                        vertexXOrYContainingTriangles.Add(vertexXContainingTriangle);
+                    }
+                }
 
-                var maxDot = 0f;
+                var maxCurvature = 0f;
 
                 foreach (var vertexXOrYContainingTriangle in vertexXOrYContainingTriangles)
                 {
                     var vertexXOrYContainingTriangleNormal = TriangleNormals[vertexXOrYContainingTriangle];
+                    if (math.lengthsq(vertexXOrYContainingTriangleNormal) == 0f) continue;
 
                     foreach (var vertexXAndYContainingTriangle in vertexXAndYContainingTriangles)
                     {
                         var vertexXAndYContainingTriangleNormal = TriangleNormals[vertexXAndYContainingTriangle];
-                        var dot = math.dot(vertexXOrYContainingTriangleNormal, vertexXAndYContainingTriangleNormal);
-                        maxDot = math.max(dot, maxDot);
+                        if (math.lengthsq(vertexXAndYContainingTriangleNormal) == 0f) continue;
+                        var dot = math.clamp(math.dot(vertexXOrYContainingTriangleNormal, vertexXAndYContainingTriangleNormal), -1f, 1f);
+                        maxCurvature = math.max(1f - dot, maxCurvature);
                     }
                 }
-                return distance * maxDot;
+                return distance * maxCurvature;
             }
         }
     }
