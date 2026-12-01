@@ -320,7 +320,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             serializedObject.ApplyModifiedProperties();
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
-            componentEditUndoGroups[undoGroup] = undoName;
+            reversibleEditUndoGroups.Add(undoGroup);
             Undo.IncrementCurrentGroup();
         }
 
@@ -578,7 +578,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         measured = true;
                     }
                 }
-                if (!measured && compatible && result.Revision == CurrentAnalysisRevision && baseline.Counts[index] == count)
+                if (!measured && compatible && IsAnalysisCurrent(result, current) && baseline.Counts[index] == count)
                     measured = true;
                 pending |= hasInputs && count != baseline.Counts[index] && !measured &&
                     failedEstimate != string.Join(",", current.Counts);

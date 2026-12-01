@@ -1119,6 +1119,226 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             });
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DisabledRendererDoesNotStickInPreviewMeasuringAndFallsBackCleanly(bool disableGameObject)
+        {
+            await WithInspectorAsync(async (component, inspector) =>
+            {
+                component.AutoAdjustEnabled = false;
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
+                var source = CutMeshPreparationTests.Grid();
+                var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
+                renderer.GetComponent<MeshFilter>().sharedMesh = source;
+                var sourceTris = source.triangles.Length / 3;
+                component.Entries[0].TargetTriangleCount = 120;
+                var type = inspector.GetType();
+                var row = new TemplateContainer { userData = 0 };
+                row.Add(new SliderInt(0, sourceTris) { name = "TargetTriangleCountSlider" });
+                row.Add(new IntegerField { name = "TargetTriangleCountField" });
+                row.Add(new TextField { name = "UnknownOutputField", value = "—" });
+                row.Add(new Label { name = "MeasuredOutputHint" });
+                var root = new VisualElement();
+                root.Add(row);
+                void SetEnabled(bool enabled)
+                {
+                    if (disableGameObject) renderer.gameObject.SetActive(enabled);
+                    else renderer.enabled = enabled;
+                }
+                void Refresh()
+                {
+                    var snapshot = type.GetMethod("CaptureAllocations", Inst).Invoke(inspector, null);
+                    type.GetMethod("RefreshAllocationRows", Inst).Invoke(inspector, new[] { root, snapshot });
+                }
+                try
+                {
+                    // Before Analyze Build: disabled renderer is skipped by NDMF preview and must never stick on "…".
+                    SetEnabled(false);
+                    Assert.IsFalse((bool)type.GetMethod("CanRequestPreviewOutput", Inst).Invoke(inspector, new object[] { 0 }));
+                    Refresh();
+                    var hint = row.Q<Label>("MeasuredOutputHint");
+                    Assert.AreEqual("?", hint.text);
+                    StringAssert.DoesNotContain("Measuring", hint.tooltip);
+                    Assert.IsFalse(row.Q<SliderInt>().enabledSelf);
+                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 80 });
+                    Assert.AreEqual(-1, type.GetField("pendingOutputIndex", Inst).GetValue(inspector));
+
+                    // After Analyze Build: disabled renderer uses build/on-demand measurements cleanly without sticking.
+                    Seed(inspector, sourceTris, x => x);
+                    Refresh();
+                    Assert.IsTrue(row.Q<SliderInt>().enabledSelf);
+                    Assert.AreEqual(DisplayStyle.None, hint.style.display.value);
+
+                    type.GetMethod("CycleMeshProtection", Inst).Invoke(inspector, new object[] { 0 });
+                    Refresh();
+                    Assert.IsTrue(row.Q<SliderInt>().enabledSelf);
+                    Assert.AreEqual("?", hint.text);
+                    Assert.IsTrue((bool)type.GetMethod("CanCreateOnDemandMesh", Inst).Invoke(inspector, new object[] { 0 }));
+
+                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 80 });
+                    var serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
+                    await (Task)type.GetMethod("ApplyOutputEditAsync", Inst).Invoke(inspector, new object[] { root, 0, 80, serial });
+                    Assert.AreEqual(-1, type.GetField("pendingOutputIndex", Inst).GetValue(inspector));
+                    Assert.Less(component.Entries[0].TargetTriangleCount, 120);
+
+                    // Disabling a renderer while a preview edit is pending must cancel the pending state instead of spinning forever.
+                    ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                    type.GetField("measuredMeshes", Inst).SetValue(inspector, null);
+                    SetEnabled(true);
+                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 60 });
+                    Assert.AreEqual(0, type.GetField("pendingOutputIndex", Inst).GetValue(inspector));
+                    serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
+                    SetEnabled(false);
+                    await (Task)type.GetMethod("ApplyOutputEditAsync", Inst).Invoke(inspector, new object[] { root, 0, 60, serial });
+                    Assert.AreEqual(-1, type.GetField("pendingOutputIndex", Inst).GetValue(inspector));
+                }
+                finally
+                {
+                    Object.DestroyImmediate(source);
+                }
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TogglingMeshGameObjectOffAndOnRestoresEstimatedOutputAndLastBuild(bool useUndo)
+        {
+            WithInspector((component, inspector) =>
+            {
+                component.AutoAdjustEnabled = false;
+                component.TargetTriangleCount = 26;
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
+                Seed(inspector, 24, x => x);
+                var type = inspector.GetType();
+                var root = inspector.CreateInspectorGUI();
+                var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
+                var unrelated = new GameObject("Unrelated Scene Object");
+                void Refresh() => type.GetMethod("RefreshBudgetGuidance", Inst).Invoke(inspector, new object[] { root });
+                void SetActiveWithUndo(GameObject go, bool active)
+                {
+                    Undo.IncrementCurrentGroup();
+                    var so = new SerializedObject(go);
+                    so.FindProperty("m_IsActive").boolValue = active;
+                    so.ApplyModifiedProperties();
+                    Undo.FlushUndoRecordObjects();
+                    Undo.IncrementCurrentGroup();
+                }
+                try
+                {
+                    Refresh();
+                    var allocation = root.Q<Label>("AllocationSummary");
+                    var buildResult = root.Q<Label>("BuildResultSummary");
+                    var budgetSummary = root.Q<Label>("BudgetSummary");
+                    StringAssert.Contains("Measured output: 24", allocation.text);
+                    Assert.AreEqual(DisplayStyle.None, buildResult.style.display.value);
+                    StringAssert.Contains("Within budget", budgetSummary.text);
+
+                    // Toggling an unrelated object outside the avatar must not invalidate the avatar analysis.
+                    SetActiveWithUndo(unrelated, false);
+                    Refresh();
+                    StringAssert.Contains("Measured output: 24", allocation.text);
+                    Assert.AreEqual(DisplayStyle.None, buildResult.style.display.value);
+
+                    // Turning an avatar mesh GameObject off marks the build out of date while off.
+                    SetActiveWithUndo(renderer.gameObject, false);
+                    Refresh();
+                    StringAssert.Contains("analyze to update", allocation.text);
+                    StringAssert.Contains("Out of date", buildResult.text);
+                    Assert.AreEqual(DisplayStyle.Flex, buildResult.style.display.value);
+                    Assert.IsFalse((bool)type.GetMethod("CanRequestPreviewOutput", Inst).Invoke(inspector, new object[] { 0 }));
+
+                    // Turning it back on (or Undoing) immediately restores the measured output and build freshness.
+                    if (useUndo) Undo.PerformUndo();
+                    else SetActiveWithUndo(renderer.gameObject, true);
+                    Refresh();
+                    StringAssert.Contains("Measured output: 24", allocation.text);
+                    Assert.AreEqual(DisplayStyle.None, buildResult.style.display.value);
+                    StringAssert.Contains("Within budget", budgetSummary.text);
+
+                    // Also restore live estimated output when allocations were changed before toggling off and on.
+                    var inputs = (MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector);
+                    type.GetMethod("SetManualAllocation", Inst).Invoke(inspector, new object[] { 0, 3 });
+                    inputs.Meshes[0].Measure(3);
+                    Refresh();
+                    StringAssert.Contains("~21", allocation.text);
+
+                    SetActiveWithUndo(renderer.gameObject, false);
+                    Refresh();
+                    StringAssert.Contains("analyze to update", allocation.text);
+
+                    if (useUndo) Undo.PerformUndo();
+                    else SetActiveWithUndo(renderer.gameObject, true);
+                    Refresh();
+                    StringAssert.Contains("~21", allocation.text);
+
+                    // Genuine non-visibility external edits must still permanently invalidate measured inputs.
+                    Undo.IncrementCurrentGroup();
+                    var transformSo = new SerializedObject(renderer.transform);
+                    transformSo.FindProperty("m_LocalPosition").vector3Value = Vector3.one;
+                    transformSo.ApplyModifiedProperties();
+                    Undo.FlushUndoRecordObjects();
+                    Undo.IncrementCurrentGroup();
+                    var restoreSo = new SerializedObject(renderer.transform);
+                    restoreSo.FindProperty("m_LocalPosition").vector3Value = Vector3.zero;
+                    restoreSo.ApplyModifiedProperties();
+                    Undo.FlushUndoRecordObjects();
+                    Refresh();
+                    StringAssert.Contains("analyze to update", allocation.text);
+                }
+                finally
+                {
+                    Undo.ClearUndo(renderer.gameObject);
+                    Undo.ClearUndo(renderer.transform);
+                    Undo.ClearUndo(unrelated);
+                    Object.DestroyImmediate(unrelated);
+                }
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TogglingEntryEnabledOffAndOnRestoresEstimatedOutputAndLastBuild(bool useUndo)
+        {
+            WithInspector((component, inspector) =>
+            {
+                component.AutoAdjustEnabled = false;
+                component.TargetTriangleCount = 26;
+                Seed(inspector, 24, x => x);
+                var type = inspector.GetType();
+                var root = inspector.CreateInspectorGUI();
+                void Refresh() => type.GetMethod("RefreshBudgetGuidance", Inst).Invoke(inspector, new object[] { root });
+                void SetEntryEnabled(bool enabled)
+                {
+                    Undo.IncrementCurrentGroup();
+                    var so = new SerializedObject(component);
+                    so.FindProperty(nameof(MeshiaCascadingAvatarMeshSimplifier.Entries))
+                        .GetArrayElementAtIndex(0)
+                        .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Enabled))
+                        .boolValue = enabled;
+                    so.ApplyModifiedProperties();
+                    Undo.FlushUndoRecordObjects();
+                    Undo.IncrementCurrentGroup();
+                }
+
+                Refresh();
+                var allocation = root.Q<Label>("AllocationSummary");
+                var buildResult = root.Q<Label>("BuildResultSummary");
+                StringAssert.Contains("Measured output: 24", allocation.text);
+                Assert.AreEqual(DisplayStyle.None, buildResult.style.display.value);
+
+                SetEntryEnabled(false);
+                Refresh();
+                StringAssert.Contains("analyze to update", allocation.text);
+                StringAssert.Contains("Out of date", buildResult.text);
+
+                if (useUndo) Undo.PerformUndo();
+                else SetEntryEnabled(true);
+                Refresh();
+                StringAssert.Contains("Measured output: 24", allocation.text);
+                Assert.AreEqual(DisplayStyle.None, buildResult.style.display.value);
+            });
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

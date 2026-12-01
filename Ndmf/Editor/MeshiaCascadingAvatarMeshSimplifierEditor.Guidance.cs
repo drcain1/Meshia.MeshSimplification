@@ -6,7 +6,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEngine;
+using UnityEngine.Pool;
 using UnityEditor;
+using nadena.dev.ndmf.runtime;
 using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
 using Meshia.MeshSimplification.Ndmf.Editor.Preview;
 using UnityEngine.UIElements;
@@ -83,7 +85,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             // A complete, current build supersedes per-mesh preview estimates, even
             // when the final avatar is over budget. The analyzed count reports that.
             if (TryGetBuildAnalysisResult(Target, out var analysis) &&
-                analysis.Revision == CurrentAnalysisRevision && string.IsNullOrEmpty(analysis.Error))
+                string.IsNullOrEmpty(analysis.Error) &&
+                IsAnalysisCurrent(analysis, CaptureAllocations()))
             {
                 panel.style.display = DisplayStyle.None;
                 return;
@@ -142,7 +145,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (hasAnalysis)
             {
                 failed = !string.IsNullOrEmpty(analysis.Error);
-                outOfDate = analysis.Revision != CurrentAnalysisRevision;
+                outOfDate = !IsAnalysisCurrent(analysis, currentAllocations);
                 // Upgrade a still-current session result without requiring a build.
                 // A stale legacy result has no trustworthy allocation baseline.
                 if (!failed && !outOfDate && analysis.Allocations == null)
@@ -227,7 +230,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var estimatedFinal = hasPreview ? GetTotalEstimatedFinalTriangleCount(true) : 0;
                 if (DownstreamTriangleEstimator.IsAaoAvailable && hasPreview)
                     details.Add(Format("AAO estimate: {0:N0}", estimatedFinal));
-                if (hasPreview && TryGetAnalyzedCalibration(Target, out var calibration, out var calibrationStale))
+                if (hasPreview && TryGetAnalyzedCalibration(Target, currentAllocations, out var calibration, out var calibrationStale))
                 {
                     var calibratedFinal = DownstreamTriangleEstimator.ApplyAnalyzedDelta(estimatedFinal,
                         calibration.EstimatedBeforeDownstreamTriangleCount, calibration.TriangleCount);
@@ -263,7 +266,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     {
                         if (HasMeasuredInputs(currentAllocations.Settings) && measuredMeshes!.Meshes.TryGetValue(index, out var response) &&
                             response.TryGetOutput(entry.TargetTriangleCount, out var cached)) { count = cached; fresh = true; }
-                        else fresh = analysis.Revision == CurrentAnalysisRevision && baseline.Counts[index] == entry.TargetTriangleCount;
+                        else fresh = IsAnalysisCurrent(analysis, currentAllocations) && baseline.Counts[index] == entry.TargetTriangleCount;
                     }
                     group = 0;
                     text = fresh
@@ -328,6 +331,68 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             => JsonUtility.ToJson(entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! })
                + "|" + DecimationMasks.ContentSignature(entry.ProtectedAreas);
 
+        private string CaptureAvatarState()
+        {
+            var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform)?.gameObject
+                ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
+            ulong hash1 = 14695981039346656037UL;
+            ulong hash2 = 1099511628211UL;
+            void AddInt(int value)
+            {
+                unchecked
+                {
+                    hash1 = (hash1 ^ (uint)value) * 1099511628211UL;
+                    hash2 = (hash2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
+                }
+            }
+            void AddString(string? text)
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    AddInt(0);
+                    return;
+                }
+                AddInt(text!.Length);
+                for (var i = 0; i < text.Length; i++) AddInt(text[i]);
+            }
+
+            AddInt(Target.enabled ? 1 : 0);
+            AddInt(Target.gameObject.activeInHierarchy ? 1 : 0);
+            AddInt(avatarRoot.activeInHierarchy ? 1 : 0);
+
+            using (ListPool<Transform>.Get(out var transforms))
+            {
+                avatarRoot.GetComponentsInChildren(true, transforms);
+                AddInt(transforms.Count);
+                for (var i = 0; i < transforms.Count; i++)
+                {
+                    var t = transforms[i];
+                    var go = t.gameObject;
+                    AddString(go.name);
+                    AddInt(t.childCount);
+                    AddInt(go.activeSelf ? 1 : 0);
+                    AddInt(go.CompareTag("EditorOnly") ? 1 : 0);
+                }
+            }
+
+            using (ListPool<Renderer>.Get(out var renderers))
+            {
+                avatarRoot.GetComponentsInChildren(true, renderers);
+                AddInt(renderers.Count);
+                for (var i = 0; i < renderers.Count; i++)
+                {
+                    var r = renderers[i];
+                    AddInt(r is SkinnedMeshRenderer ? 2 : r is MeshRenderer ? 1 : 0);
+                    AddInt(r.enabled ? 1 : 0);
+                    var mesh = RendererUtility.GetMesh(r);
+                    AddInt(mesh != null ? mesh.GetInstanceID() : 0);
+                    AddInt(mesh != null ? mesh.GetTriangleCount() : 0);
+                }
+            }
+
+            return $"{hash1:x16}{hash2:x16}";
+        }
+
         private AllocationSnapshot CaptureAllocations()
         {
             // Compare allocation edits separately from algorithm/protection/exclusion
@@ -337,6 +402,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
             settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
+            settings += "|state:" + CaptureAvatarState();
             var entries = Target.Entries;
             var counts = new int[entries.Count];
             var entrySettings = new string[entries.Count];
@@ -361,7 +427,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 .Where(i => current.Counts[i] != baseline.Counts[i]).ToArray();
             if (changed.Length == 0)
             {
-                return analysis.Revision == CurrentAnalysisRevision
+                return IsAnalysisCurrent(analysis, current)
                     ? Format("Measured output: {0:N0} / {1:N0}", analysis.TriangleCount, Target.TargetTriangleCount)
                     : null;
             }

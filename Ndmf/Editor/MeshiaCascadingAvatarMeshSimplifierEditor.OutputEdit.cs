@@ -56,7 +56,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 // Keep the user's latest request while protection changes rebuild
                 // the preview. Never invert the old protection's count curve.
                 if (serial == outputEditSerial && CanRequestPreviewOutput(index)) ScheduleOutputEdit(root);
-                else if (serial == outputEditSerial) pendingOutputIndex = -1;
+                else if (serial == outputEditSerial)
+                {
+                    pendingOutputIndex = -1;
+                    if (this != null && target != null && root.panel != null && !s_analysisInProgress)
+                        RefreshBudgetGuidance(root);
+                }
                 return;
             }
             var budget = Target.TargetTriangleCount;
@@ -73,7 +78,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             if (!Current())
             {
-                if (serial == outputEditSerial) pendingOutputIndex = -1;
+                if (serial == outputEditSerial)
+                {
+                    pendingOutputIndex = -1;
+                    if (this != null && target != null && root.panel != null && !s_analysisInProgress)
+                        RefreshBudgetGuidance(root);
+                }
                 return;
             }
             estimateRunning = true;
