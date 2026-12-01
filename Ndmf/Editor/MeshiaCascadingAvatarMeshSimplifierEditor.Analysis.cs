@@ -141,8 +141,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (TryGetBuildAnalysisResult(Target, out var previous))
                     {
                         startingAnalysis = previous;
-                        startingAnalysisVerified = previous.Revision == CurrentAnalysisRevision &&
-                            previous.Allocations is { } snapshot && snapshot.Counts.SequenceEqual(CaptureAllocations().Counts);
+                        startingAnalysisVerified = IsAnalysisCurrent(previous, CaptureAllocations());
                     }
                     retainedStartingMeshes = measuredMeshes;
                     fitStartingOutputs = prepared.Value.Allocations?.Outputs;
@@ -451,10 +450,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private void EnsureFinalResponseSettings(string settings)
         {
-            if (finalResponseInputRevision == meshInputRevision && finalResponseSettings == settings) return;
+            if (finalResponseInputRevision == externalInputRevision && finalResponseSettings == settings) return;
             finalResponseScales.Clear();
             finalResponseSettings = settings;
-            finalResponseInputRevision = meshInputRevision;
+            finalResponseInputRevision = externalInputRevision;
         }
 
         private BuildAnalysisResult? PrepareBuildEstimate()
@@ -586,8 +585,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return result;
         }
 
-        private static bool TryGetAnalyzedCalibration(
+        private bool TryGetAnalyzedCalibration(
             MeshiaCascadingAvatarMeshSimplifier target,
+            AllocationSnapshot current,
             out BuildAnalysisResult calibration,
             out bool stale)
         {
@@ -596,7 +596,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 calibration.EstimatedBeforeDownstreamTriangleCount > 0 &&
                 string.IsNullOrEmpty(calibration.Error))
             {
-                stale = calibration.Revision != CurrentAnalysisRevision;
+                stale = !IsAnalysisCurrent(calibration, current);
                 return true;
             }
 

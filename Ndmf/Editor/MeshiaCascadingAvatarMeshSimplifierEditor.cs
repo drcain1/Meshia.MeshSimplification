@@ -81,11 +81,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static int meshInputRevision;
         private static int externalInputRevision;
         // Only our isolated allocation operations may retain measured inputs on
-        // Undo. Component-only settings/protection edits keep external geometry
-        // captures reusable so sliders stay available without a full rebuild.
+        // Undo. Component-only settings/protection edits and reversible
+        // GameObject/Renderer visibility toggles keep external geometry
+        // captures reusable so sliders stay available and toggling meshes off
+        // and back on restores the analyzed estimate without a full rebuild.
         private static readonly Dictionary<int, string> allocationUndoGroups = new();
-        private static readonly Dictionary<int, string> componentEditUndoGroups = new();
+        private static readonly HashSet<int> reversibleEditUndoGroups = new();
+        private static readonly HashSet<int> externalEditUndoGroups = new();
+        private static bool externalVisibilityRefreshQueued;
         private static event Action? undoRedoApplied;
+        private static event Action? externalVisibilityChanged;
         private VisualElement? inspectorRoot;
         private bool estimateScheduled;
         private bool estimateRunning;
@@ -143,26 +148,50 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             BuildAnalysisKeyCache.Clear();
         }
 
+        private static bool IsReversibleVisibilityModification(in PropertyModification modification)
+            => (modification.target is GameObject && modification.propertyPath == "m_IsActive") ||
+               (modification.target is Renderer && modification.propertyPath == "m_Enabled");
+
+        private static void ScheduleExternalVisibilityRefresh()
+        {
+            if (externalVisibilityRefreshQueued) return;
+            externalVisibilityRefreshQueued = true;
+            EditorApplication.delayCall += () =>
+            {
+                externalVisibilityRefreshQueued = false;
+                externalVisibilityChanged?.Invoke();
+            };
+        }
+
         private static UndoPropertyModification[] OnPostprocessModifications(UndoPropertyModification[] modifications)
         {
             var onlyAllocationChanged = true;
-            var onlyComponentChanged = modifications.Length > 0;
+            var onlyReversibleChanged = modifications.Length > 0;
+            var hasVisibilityChange = false;
             if (!s_analysisInProgress)
             {
                 for (var i = 0; i < modifications.Length; i++)
                 {
                     var current = modifications[i].currentValue;
-                    if (current.target is not MeshiaCascadingAvatarMeshSimplifier)
+                    if (current.target is MeshiaCascadingAvatarMeshSimplifier)
                     {
-                        onlyAllocationChanged = false;
-                        onlyComponentChanged = false;
-                        break;
+                        if (!(current.propertyPath.EndsWith("TargetTriangleCount", StringComparison.Ordinal) ||
+                              current.propertyPath == "BuildTriangleReserve" ||
+                              current.propertyPath == "AutoAdjustEnabled"))
+                        {
+                            onlyAllocationChanged = false;
+                        }
                     }
-                    if (!(current.propertyPath.EndsWith("TargetTriangleCount", StringComparison.Ordinal) ||
-                          current.propertyPath == "BuildTriangleReserve" ||
-                          current.propertyPath == "AutoAdjustEnabled"))
+                    else if (IsReversibleVisibilityModification(current))
                     {
                         onlyAllocationChanged = false;
+                        hasVisibilityChange = true;
+                    }
+                    else
+                    {
+                        onlyAllocationChanged = false;
+                        onlyReversibleChanged = false;
+                        break;
                     }
                 }
                 if (!onlyAllocationChanged)
@@ -170,16 +199,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     meshInputRevision++;
                     var group = Undo.GetCurrentGroup();
                     allocationUndoGroups.Remove(group);
-                    if (onlyComponentChanged)
+                    if (onlyReversibleChanged && !externalEditUndoGroups.Contains(group))
                     {
-                        componentEditUndoGroups[group] = Undo.GetCurrentGroupName();
+                        reversibleEditUndoGroups.Add(group);
                     }
                     else
                     {
                         externalInputRevision++;
-                        componentEditUndoGroups.Remove(group);
+                        reversibleEditUndoGroups.Remove(group);
+                        externalEditUndoGroups.Add(group);
                     }
                 }
+                if (hasVisibilityChange) ScheduleExternalVisibilityRefresh();
             }
             if (onlyAllocationChanged) InvalidateTriangleAnalysisRevisionOnly();
             else InvalidateTriangleAnalysis();
@@ -201,16 +232,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static void OnUndoRedo(in UndoRedoInfo undo)
         {
             var isAllocationOnly = allocationUndoGroups.TryGetValue(undo.undoGroup, out var name) && name == undo.undoName;
-            var isComponentOnly = !isAllocationOnly &&
-                componentEditUndoGroups.TryGetValue(undo.undoGroup, out var componentName) && componentName == undo.undoName;
+            var isReversibleOnly = !isAllocationOnly &&
+                reversibleEditUndoGroups.Contains(undo.undoGroup) &&
+                !externalEditUndoGroups.Contains(undo.undoGroup);
             if (!isAllocationOnly)
             {
-                if (isComponentOnly) InvalidateComponentSettingsOnly();
+                if (isReversibleOnly) InvalidateComponentSettingsOnly();
                 else InvalidateMeshInputs();
             }
             if (isAllocationOnly) InvalidateTriangleAnalysisRevisionOnly();
             else InvalidateTriangleAnalysis();
             undoRedoApplied?.Invoke();
+        }
+
+        private void RefreshAfterExternalVisibilityChange()
+        {
+            if (this == null || target == null || inspectorRoot?.panel == null || s_analysisInProgress) return;
+            if (pendingOutputIndex >= 0 && !CanRequestPreviewOutput(pendingOutputIndex) &&
+                !TryGetExistingEditableMesh(pendingOutputIndex, CaptureAllocations(), out _) &&
+                !CanCreateOnDemandMesh(pendingOutputIndex))
+            {
+                outputEditSerial++;
+                pendingOutputIndex = -1;
+            }
+            RefreshPreviewShortfalls(inspectorRoot);
+            RefreshBudgetGuidance(inspectorRoot);
         }
 
         private void RefreshAfterUndoRedo()
@@ -232,6 +278,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private void OnDisable()
         {
             undoRedoApplied -= RefreshAfterUndoRedo;
+            externalVisibilityChanged -= RefreshAfterExternalVisibilityChange;
             inspectorRoot = null;
             outputEditSerial++;
             pendingOutputIndex = -1;
@@ -248,7 +295,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private bool HasMeasuredInputs(string settings) => measuredMeshes != null &&
-            measuredMeshes.InputRevision == meshInputRevision && measuredMeshes.Settings == settings;
+            measuredMeshes.ExternalInputRevision == externalInputRevision &&
+            measuredMeshes.Settings == settings;
+
+        private bool IsAnalysisCurrent(BuildAnalysisResult analysis, AllocationSnapshot current)
+        {
+            if (analysis.Allocations is not { } baseline)
+                return analysis.Revision == CurrentAnalysisRevision;
+            if (baseline.Settings != current.Settings ||
+                baseline.Counts.Length != current.Counts.Length ||
+                !baseline.Counts.SequenceEqual(current.Counts))
+                return false;
+            return analysis.Revision == CurrentAnalysisRevision || HasMeasuredInputs(current.Settings);
+        }
 
         private bool HasCurrentBuildMesh(int index, out MeasuredMeshResponse mesh)
         {
@@ -284,7 +343,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Target.gameObject.activeInHierarchy && Target.Entries[index].Enabled &&
             Target.Entries[index].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
             MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() &&
-            Target.Entries[index].GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+            Target.Entries[index].GetTargetRenderer(Target) is { } renderer &&
+            renderer.gameObject.activeInHierarchy && renderer.enabled &&
+            !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject) &&
+            RendererUtility.GetMesh(renderer) is { } mesh && mesh.GetTriangleCount() > 0;
 
         private bool CanCreateOnDemandMesh(int index) => !CanRequestPreviewOutput(index) &&
             index >= 0 && index < Target.Entries.Count && Target.Entries[index].Enabled &&
@@ -341,6 +403,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             undoRedoApplied -= RefreshAfterUndoRedo;
             undoRedoApplied += RefreshAfterUndoRedo;
+            externalVisibilityChanged -= RefreshAfterExternalVisibilityChange;
+            externalVisibilityChanged += RefreshAfterExternalVisibilityChange;
             if (target is MeshiaCascadingAvatarMeshSimplifier)
             {
                 observedBudget = Target.TargetTriangleCount;
@@ -471,7 +535,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 EditorUtility.SetDirty(Target);
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);
-                componentEditUndoGroups[undoGroup] = undoLabel;
+                reversibleEditUndoGroups.Add(undoGroup);
                 Undo.IncrementCurrentGroup();
                 serializedObject.Update();
                 entriesListView.Rebuild();
