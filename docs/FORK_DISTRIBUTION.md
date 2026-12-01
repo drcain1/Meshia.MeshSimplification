@@ -141,16 +141,20 @@ performance improvements.
   non-readable meshes.
 - **Runtime, inspector, and docs**: fixes `SNorm`/`UNorm` vertex attribute
   conversion, NaN/duplicate blend-weight merging, seam-flag centering,
-  non-triangle submesh writing, and native-allocation error-path leaks; fixes
-  inspector Undo grouping, multi-object options editing, and UV preview window
-  cleanup; cleans unused locale entries while keeping English/Japanese parity;
-  incorporates the `d4rkAvatarOptimizer` compatibility notice in `README.md`.
+  non-triangle submesh writing, and native-allocation error-path leaks; keeps
+  mesh sliders available after toggling protection status (preserving unchanged
+  meshes' build measurements and re-measuring changed meshes lazily on demand);
+  fixes inspector Undo grouping, multi-object options editing, and UV preview
+  window cleanup; cleans unused locale entries while keeping English/Japanese
+  parity; incorporates the `d4rkAvatarOptimizer` compatibility notice in
+  `README.md`.
 
 Validation: Unity 2022.3.22f1 with Burst enabled passed all **918 / 918**
-EditMode tests (0 failures, 0 skips) prior to the preview-replay cancellation
-fix, followed by **41 / 41** targeted preview, skinning policy, protected-vertex,
-and mask checks (including a new regression covering superseded slider drags
-during replay preparation) and live Edit Mode slider preview verification.
+EditMode tests (0 failures, 0 skips) prior to the preview-replay and
+protection-toggle slider fixes, followed by **98 / 98** targeted budget,
+preview, and mask tests (including new regressions for superseded slider drags
+and toggling protection without preview) plus **63 / 63** inspector localization
+tests on `main` and live Edit Mode slider preview verification.
 `vpm.py release-check` and all **13 / 13** distribution tests passed. This
 remains a prerelease; no new VRChat in-game or published-feed installation test
 is claimed, and published archive/feed verification remain separate release gates.
