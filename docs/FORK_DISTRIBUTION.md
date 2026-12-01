@@ -119,6 +119,39 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.3` extends **Protected areas (experimental)** with
+**BlendShape** vertex protection alongside painted UV0 texture masks.
+
+- **BlendShape protection mode**: each entry under **Protected areas (experimental)**
+  now switches between **Painted texture** and **BlendShape** (existing painted
+  mask settings remain compatible and can be combined with blendshape entries on
+  the same mesh).
+- **Flexible blendshape selection**: supports **All blendshapes**, **Selected
+  blendshapes** via a virtualized searchable multi-select picker (with search,
+  Select/Clear shown, Selected only filter, missing-shape cleanup, and cached
+  per-shape moved-vertex counts), and **Name filter** (case-insensitive
+  comma/semicolon-separated substrings or `*`/`?` wildcards such as
+  `vrc.v_*, Eye*`).
+- **Move threshold & surface expansion**: exposes **Move threshold (mm)**
+  (default `0.01` mm at 1x mesh scale; `0` protects any moved vertex) and
+  **Expand area (mm)**, which grows protection along the connected mesh surface
+  across UV/normal seams using geodesic surface distance without jumping across
+  air gaps to disconnected parts.
+- **Preview, build, overlay, and docs**: unifies blendshape protection across
+  Edit Mode preview, NDMF builds, budget analysis/on-demand slider re-measurement,
+  UV preview, and live Scene-view **Show area** overlay (with fallback display
+  for thin/isolated protected vertices); fails closed on empty/missing/unmatched
+  selections; updates English/Japanese inspector localization and `README.md`.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**450 / 450** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 7 new blendshape protection and
+surface-expansion regression cases), live Edit Mode / Play Mode checks, and
+NDMF build vs. direct reduction parity checks. `vpm.py release-check` and all
+**13 / 13** distribution tests passed. This remains a prerelease; no new VRChat
+in-game or published-feed installation test is claimed, and published
+archive/feed verification remain separate release gates.
+
 Version `1.3.0-beta.2` is an experimental beta building on `1.3.0-beta.1` painted
 protection masks with broad runtime, NDMF/preview, mask, and inspector fixes plus
 performance improvements.
