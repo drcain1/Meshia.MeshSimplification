@@ -242,6 +242,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             if (!root.Q<Foldout>("BudgetBreakdown").value) return;
+            var hasLooserPeerDeviation = Target.Entries.Any(e =>
+                e.Enabled && e.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                !e.DisableProtections && e.Options.FaQem.MaxSurfaceDeviation >= 0.001f);
             var rows = new List<(int index, Renderer renderer, int group, int count, string text)>();
             for (var index = 0; index < Target.Entries.Count; index++)
             {
@@ -251,6 +254,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var hasPreview = MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var preview);
                 var original = mesh.GetTriangleCount();
                 var count = entry.Enabled && hasPreview ? preview.simplified : original;
+                var hasMeasuredCount = entry.Enabled && hasPreview;
                 var group = !entry.Enabled ? 1 : hasPreview ? 0 : 2;
                 var text = !entry.Enabled
                     ? Format("{0}: not being simplified; {1:N0} source triangles.", renderer.name, original)
@@ -261,6 +265,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0)
                 {
                     count = baseline.Outputs[index];
+                    hasMeasuredCount = true;
                     var fresh = false;
                     if (baseline.Settings == currentAllocations.Settings)
                     {
@@ -273,18 +278,53 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         ? Format("{0}: output {1:N0}; original {2:N0}.", renderer.name, count, original)
                         : Format("{0}: last measured {1:N0}; original {2:N0}. Analyze to update.", renderer.name, count, original);
                 }
+                if (entry.Enabled)
+                {
+                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation);
+                    if (!string.IsNullOrEmpty(hint)) text += " " + hint;
+                }
                 if (entry.Fixed) text += Tr(" Fixed for Auto Adjust.");
                 rows.Add((index, renderer, group, count, text));
+            }
+
+            var unmappedRows = new List<(UnmappedBuildRenderer item, Renderer? sceneRenderer, string text)>();
+            if (hasAnalysis && string.IsNullOrEmpty(analysis.Error) && analysis.Allocations?.UnmappedRenderers is { Length: > 0 } unmapped)
+            {
+                var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform)?.gameObject
+                    ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
+                var currentRenderers = new HashSet<Renderer>(
+                    Target.Entries.Select(e => e.GetTargetRenderer(Target)).Where(r => r != null)!);
+                foreach (var item in unmapped)
+                {
+                    if (item == null || item.TriangleCount <= 0) continue;
+                    Renderer? sceneRenderer = null;
+                    if (!item.GeneratedInBuild && !string.IsNullOrEmpty(item.AvatarRelativePath))
+                    {
+                        var found = avatarRoot.transform.Find(item.AvatarRelativePath);
+                        if (found != null && found.TryGetComponent<Renderer>(out var r) &&
+                            MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsValidTarget(r))
+                        {
+                            if (currentRenderers.Contains(r)) continue;
+                            sceneRenderer = r;
+                        }
+                    }
+                    var rowText = sceneRenderer != null
+                        ? Format("{0}: {1:N0} triangles in last build (not in Meshia).", item.Name, item.TriangleCount)
+                        : Format("{0}: {1:N0} triangles in last build (generated during build).", item.Name, item.TriangleCount);
+                    unmappedRows.Add((item, sceneRenderer, rowText));
+                }
             }
 
             var ordered = rows.OrderBy(row => row.group).ThenByDescending(row => row.count).ThenBy(row => row.index).ToList();
             var container = root.Q<VisualElement>("BudgetMeshRows");
             // Preserve focus and scroll position on repaints when the data has not changed.
-            var signature = CurrentLocale + "|" + string.Join("|", ordered.Select(row => row.index + ":" + row.renderer.GetInstanceID() + ":" + row.group + ":" + row.text));
+            var signature = CurrentLocale + "|" +
+                string.Join("|", ordered.Select(row => row.index + ":" + row.renderer.GetInstanceID() + ":" + row.group + ":" + row.text)) +
+                "||" + string.Join("|", unmappedRows.Select(u => u.item.AvatarRelativePath + ":" + (u.sceneRenderer != null ? u.sceneRenderer.GetInstanceID() : 0) + ":" + u.text));
             if (container.userData is string previous && previous == signature) return;
             container.userData = signature;
             container.Clear();
-            if (ordered.Count == 0) container.Add(new Label(Tr("No eligible meshes in this component.")));
+            if (ordered.Count == 0 && unmappedRows.Count == 0) container.Add(new Label(Tr("No eligible meshes in this component.")));
             var lastGroup = -1;
             foreach (var row in ordered)
             {
@@ -300,6 +340,74 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 item.Add(new Button(() => OpenBudgetMeshSettings(root, entry)) { text = Tr("Open mesh settings") });
                 container.Add(item);
             }
+            if (unmappedRows.Count > 0)
+            {
+                container.Add(new Label(Tr("Unmapped meshes in last build"))
+                    { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 8 } });
+                foreach (var unmappedRow in unmappedRows)
+                {
+                    var item = new VisualElement { name = "UnmappedBudgetMeshRow" };
+                    item.Add(new Label(unmappedRow.text) { style = { whiteSpace = WhiteSpace.Normal } });
+                    if (unmappedRow.sceneRenderer is { } addTarget)
+                    {
+                        item.Add(new Button(() => AddUnmappedRendererToMeshia(root, addTarget)) { text = Tr("Add to Meshia") });
+                    }
+                    container.Add(item);
+                }
+            }
+        }
+
+        internal static string DescribeBudgetFloorHints(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            int measuredOutput,
+            bool hasLooserPeerDeviation)
+        {
+            if (entry == null || !entry.Enabled) return string.Empty;
+            var parts = new List<string>();
+            var isFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem;
+            if (measuredOutput >= 0 && measuredOutput > entry.TargetTriangleCount + 1)
+            {
+                var limiters = new List<string>();
+                if (!entry.DisableProtections)
+                {
+                    if (entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled))
+                        limiters.Add(Tr("Protected areas"));
+                    if (isFaQem && (entry.Options.SkinningProtection.PreserveJointTransitions ||
+                        entry.Options.SkinningProtection.Policy != SkinningProtectionPolicy.Off))
+                        limiters.Add(Tr("Skinning / joint protection"));
+                    if (isFaQem && entry.Options.FaQem.MaxSurfaceDeviation > 0f && entry.Options.FaQem.MaxSurfaceDeviation <= 0.0015f)
+                        limiters.Add(Format("Max Surface Deviation ({0:0.##} mm)", entry.Options.FaQem.MaxSurfaceDeviation * 1000f));
+                    if (entry.Options.PreserveBorderEdges)
+                        limiters.Add(Tr("Preserve Border Edges"));
+                }
+                var excess = measuredOutput - entry.TargetTriangleCount;
+                parts.Add(limiters.Count > 0
+                    ? Format("Hit floor (+{0:N0} above target). Active limits: {1}.", excess, string.Join(", ", limiters))
+                    : Format("Hit floor (+{0:N0} above target).", excess));
+            }
+            else if (hasLooserPeerDeviation && isFaQem && !entry.DisableProtections &&
+                entry.Options.FaQem.MaxSurfaceDeviation > 0f && entry.Options.FaQem.MaxSurfaceDeviation < 0.00075f)
+            {
+                parts.Add(Tr("Uses stricter default surface deviation (0.5 mm) than other meshes."));
+            }
+            return string.Join(" ", parts);
+        }
+
+        private void AddUnmappedRendererToMeshia(VisualElement root, Renderer sceneRenderer)
+        {
+            if (target == null || sceneRenderer == null || !MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsValidTarget(sceneRenderer))
+                return;
+            if (Target.Entries.Any(e => e.GetTargetRenderer(Target) == sceneRenderer))
+                return;
+            Undo.RecordObject(Target, Tr("Add mesh to Meshia"));
+            var added = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(sceneRenderer);
+            Target.Entries.Add(added);
+            EditorUtility.SetDirty(Target);
+            serializedObject.Update();
+            InvalidateTriangleAnalysis();
+            root.Q<ListView>("EntriesListView")?.Rebuild();
+            RefreshBudgetGuidance(root);
+            OpenBudgetMeshSettings(root, added);
         }
 
         private void OpenBudgetMeshSettings(VisualElement root, MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)

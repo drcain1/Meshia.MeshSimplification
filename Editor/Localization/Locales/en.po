@@ -1126,3 +1126,84 @@ msgstr "{0:N0} selected · {1:N0} shown"
 
 msgid "Meshia options UI asset could not be loaded."
 msgstr "Meshia options UI asset could not be loaded."
+
+msgid "Protect material slots"
+msgstr "Protect material slots"
+
+msgid "Material slots"
+msgstr "Material slots"
+
+msgid "{0:N0} verts · {1:N0} tris locked"
+msgstr "{0:N0} verts · {1:N0} tris locked"
+
+msgid "{0:N0} verts · {1:N0} tris"
+msgstr "{0:N0} verts · {1:N0} tris"
+
+msgid "Select material slots..."
+msgstr "Select material slots..."
+
+msgid "Select material slots ({0:N0})..."
+msgstr "Select material slots ({0:N0})..."
+
+msgid "{0:N0} / {1:N0} slots"
+msgstr "{0:N0} / {1:N0} slots"
+
+msgid "This mesh has no material slots."
+msgstr "This mesh has no material slots."
+
+msgid "Select material slots or remove this entry. This mesh is kept unchanged."
+msgstr "Select material slots or remove this entry. This mesh is kept unchanged."
+
+msgid "Some selected material slots are missing. This mesh is kept unchanged."
+msgstr "Some selected material slots are missing. This mesh is kept unchanged."
+
+msgid "Protects all vertices in the selected material slots."
+msgstr "Protects all vertices in the selected material slots."
+
+msgid "Select Material Slots"
+msgstr "Select Material Slots"
+
+msgid "Select all"
+msgstr "Select all"
+
+msgid "Slot {0}"
+msgstr "Slot {0}"
+
+msgid "{0:N0} tris"
+msgstr "{0:N0} tris"
+
+msgid "Unmapped meshes in last build"
+msgstr "Unmapped meshes in last build"
+
+msgid "{0}: {1:N0} triangles in last build (not in Meshia)."
+msgstr "{0}: {1:N0} triangles in last build (not in Meshia)."
+
+msgid "{0}: {1:N0} triangles in last build (generated during build)."
+msgstr "{0}: {1:N0} triangles in last build (generated during build)."
+
+msgid "Add to Meshia"
+msgstr "Add to Meshia"
+
+msgid "Add mesh to Meshia"
+msgstr "Add mesh to Meshia"
+
+msgid "Protected areas"
+msgstr "Protected areas"
+
+msgid "Skinning / joint protection"
+msgstr "Skinning / joint protection"
+
+msgid "Max Surface Deviation ({0:0.##} mm)"
+msgstr "Max Surface Deviation ({0:0.##} mm)"
+
+msgid "Preserve Border Edges"
+msgstr "Preserve Border Edges"
+
+msgid "Hit floor (+{0:N0} above target). Active limits: {1}."
+msgstr "Hit floor (+{0:N0} above target). Active limits: {1}."
+
+msgid "Hit floor (+{0:N0} above target)."
+msgstr "Hit floor (+{0:N0} above target)."
+
+msgid "Uses stricter default surface deviation (0.5 mm) than other meshes."
+msgstr "Uses stricter default surface deviation (0.5 mm) than other meshes."

@@ -35,8 +35,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             foreach (var entry in component.Entries)
             {
+                var renderer = entry.GetTargetRenderer(component);
                 var keepProtection = level == AvatarProtectionLevel.Conservative ||
-                    NeedsProtection(entry.GetTargetRenderer(component), handBones, handNames);
+                    NeedsProtection(renderer, handBones, handNames);
                 // Aggressive takes the former Extreme baseline. Extreme adds more
                 // surface freedom only outside the deformation-protected selection.
                 var options = level == AvatarProtectionLevel.Conservative
@@ -49,10 +50,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (level == AvatarProtectionLevel.Extreme)
                         options.FaQem.MaxSurfaceDeviation = .002f;
                 }
+                else if (level == AvatarProtectionLevel.Extreme && IsExplicitlyMaskedFace(entry, renderer))
+                {
+                    // When the user explicitly enabled Body/Face and locked facial geometry
+                    // with an active DecimationMask, allow Extreme's 2 mm deviation on the
+                    // remaining unlocked parts (such as ears or accessories).
+                    options.FaQem.MaxSurfaceDeviation = .002f;
+                }
                 entry.DisableProtections = false;
                 entry.Options = options;
                 entry.PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
             }
+        }
+
+        private static bool IsExplicitlyMaskedFace(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer? renderer)
+        {
+            if (renderer == null || !entry.Enabled) return false;
+            if (!string.Equals(renderer.name, "Body", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(renderer.name, "Face", StringComparison.OrdinalIgnoreCase))
+                return false;
+            return entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled);
         }
 
         internal static bool NeedsProtection(Renderer? renderer, HashSet<Transform> handBones, HashSet<string> handNames)

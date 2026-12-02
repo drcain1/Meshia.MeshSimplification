@@ -3,9 +3,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -28,10 +30,105 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             new[] { typeof(Vector2Int), typeof(Color) },
             null);
 
+        private sealed class ProtectedAreasBindingState
+        {
+            internal Func<SerializedProperty?>? ResolveProperty;
+            internal ListView? BoundListView;
+        }
+
+        private static readonly ConditionalWeakTable<PropertyField, ProtectedAreasBindingState> ProtectedAreasBindings = new();
+
+        /// <summary>
+        /// Ensures newly added entries in a bound ProtectedAreas PropertyField receive
+        /// DecimationMask's C# defaults instead of Unity's zero-initialized or duplicated values.
+        /// </summary>
+        internal static void BindProtectedAreasDefaults(PropertyField? field, Func<SerializedProperty?> resolveProperty)
+        {
+            if (field == null) return;
+            if (!ProtectedAreasBindings.TryGetValue(field, out var state))
+            {
+                state = new ProtectedAreasBindingState();
+                ProtectedAreasBindings.Add(field, state);
+                field.RegisterCallback<AttachToPanelEvent>(_ => HookProtectedAreasListView(field, state));
+                field.RegisterCallback<GeometryChangedEvent>(_ => HookProtectedAreasListView(field, state));
+                field.RegisterCallback<PointerDownEvent>(_ => HookProtectedAreasListView(field, state), TrickleDown.TrickleDown);
+                field.RegisterCallback<FocusInEvent>(_ => HookProtectedAreasListView(field, state), TrickleDown.TrickleDown);
+            }
+            state.ResolveProperty = resolveProperty;
+            HookProtectedAreasListView(field, state);
+        }
+
+        private static void HookProtectedAreasListView(PropertyField field, ProtectedAreasBindingState state)
+        {
+            var listView = field.Q<ListView>();
+            if (listView == null || ReferenceEquals(state.BoundListView, listView))
+                return;
+            state.BoundListView = listView;
+            listView.itemsAdded += indices => InitializeAddedMasks(state.ResolveProperty?.Invoke(), indices);
+        }
+
+        internal static void InitializeAddedMasks(SerializedProperty? arrayProperty, IEnumerable<int> addedIndices)
+        {
+            if (arrayProperty == null || !arrayProperty.isArray || arrayProperty.serializedObject.targetObject == null)
+                return;
+            var addedCount = 0;
+            foreach (var _ in addedIndices) addedCount++;
+            if (addedCount <= 0)
+                return;
+
+            var serializedObject = arrayProperty.serializedObject;
+            serializedObject.Update();
+            if (arrayProperty.hasMultipleDifferentValues)
+                return;
+            var size = arrayProperty.arraySize;
+            if (size <= 0)
+                return;
+
+            var start = Math.Max(0, size - addedCount);
+            for (var i = start; i < size; i++)
+                InitializeMaskDefaults(arrayProperty.GetArrayElementAtIndex(i));
+
+            serializedObject.ApplyModifiedProperties();
+            DecimationMasks.Clear();
+            SceneView.RepaintAll();
+        }
+
+        internal static void InitializeMaskDefaults(SerializedProperty maskProperty)
+        {
+            var enabled = maskProperty.FindPropertyRelative(nameof(DecimationMask.Enabled));
+            if (enabled != null) enabled.boolValue = true;
+            var kind = maskProperty.FindPropertyRelative(nameof(DecimationMask.Kind));
+            if (kind != null) kind.enumValueIndex = (int)DecimationMaskKind.PaintedTexture;
+            var slot = maskProperty.FindPropertyRelative(nameof(DecimationMask.MaterialSlot));
+            if (slot != null) slot.intValue = 0;
+            var texture = maskProperty.FindPropertyRelative(nameof(DecimationMask.Texture));
+            if (texture != null) texture.objectReferenceValue = null;
+            var sourceMesh = maskProperty.FindPropertyRelative(nameof(DecimationMask.SourceMesh));
+            if (sourceMesh != null) sourceMesh.objectReferenceValue = null;
+            var blendShapeMode = maskProperty.FindPropertyRelative(nameof(DecimationMask.BlendShapeMode));
+            if (blendShapeMode != null) blendShapeMode.enumValueIndex = (int)BlendShapeProtectionMode.Selected;
+            var blendShapeNames = maskProperty.FindPropertyRelative(nameof(DecimationMask.BlendShapeNames));
+            if (blendShapeNames != null) blendShapeNames.ClearArray();
+            var blendShapeFilter = maskProperty.FindPropertyRelative(nameof(DecimationMask.BlendShapeFilter));
+            if (blendShapeFilter != null) blendShapeFilter.stringValue = string.Empty;
+            var threshold = maskProperty.FindPropertyRelative(nameof(DecimationMask.BlendShapeDeltaThreshold));
+            if (threshold != null) threshold.floatValue = DecimationMask.DefaultBlendShapeDeltaThreshold;
+            var expand = maskProperty.FindPropertyRelative(nameof(DecimationMask.BlendShapeExpandRadius));
+            if (expand != null) expand.floatValue = 0f;
+            var slotIndices = maskProperty.FindPropertyRelative(nameof(DecimationMask.MaterialSlotIndices));
+            if (slotIndices != null) slotIndices.ClearArray();
+        }
+
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
         {
             var kindProp = property.FindPropertyRelative(nameof(DecimationMask.Kind));
-            var rows = kindProp != null && (DecimationMaskKind)kindProp.enumValueIndex == DecimationMaskKind.BlendShape ? 9 : 8;
+            var kind = kindProp != null ? (DecimationMaskKind)kindProp.enumValueIndex : DecimationMaskKind.PaintedTexture;
+            var rows = kind switch
+            {
+                DecimationMaskKind.BlendShape => 9,
+                DecimationMaskKind.MaterialSlots => 6,
+                _ => 8,
+            };
             return Row * rows + 6;
         }
         public override VisualElement CreatePropertyGUI(SerializedProperty property) => new IMGUIContainer(() =>
@@ -62,9 +159,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var line = new Rect(rect.x, rect.y, rect.width, Row - 2);
 
                 EditorGUI.BeginChangeCheck();
-                var enabledLabel = kind == DecimationMaskKind.BlendShape
-                    ? Tr("Protect blendshape area")
-                    : Tr("Protect painted area");
+                var enabledLabel = kind switch
+                {
+                    DecimationMaskKind.BlendShape => Tr("Protect blendshape area"),
+                    DecimationMaskKind.MaterialSlots => Tr("Protect material slots"),
+                    _ => Tr("Protect painted area"),
+                };
                 EditorGUI.PropertyField(line, enabled, new GUIContent(enabledLabel));
                 if (EditorGUI.EndChangeCheck())
                 {
@@ -77,7 +177,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
                 line.y += Row;
                 EditorGUI.BeginChangeCheck();
-                var kindLabels = new[] { Tr("Painted texture"), Tr("BlendShape") };
+                var kindLabels = new[] { Tr("Painted texture"), Tr("BlendShape"), Tr("Material slots") };
                 var nextKind = (DecimationMaskKind)EditorGUI.Popup(line, Tr("Mode"), (int)kind, kindLabels);
                 if (EditorGUI.EndChangeCheck() && nextKind != kind)
                 {
@@ -93,9 +193,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     DrawBlendShapeGUI(line, property, enabled, renderer, mesh, isMulti);
                 }
+                else if (kind == DecimationMaskKind.MaterialSlots)
+                {
+                    DrawMaterialSlotsGUI(line, property, enabled, renderer, mesh, isMulti);
+                }
                 else
                 {
-                    DrawPaintedTextureGUI(line, property, enabled, renderer, isMulti);
+                    DrawPaintedTextureGUI(line, property, enabled, renderer, mesh, isMulti);
                 }
             }
             finally
@@ -109,6 +213,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             SerializedProperty property,
             SerializedProperty enabled,
             Renderer? renderer,
+            Mesh? mesh,
             bool isMulti)
         {
             var slot = property.FindPropertyRelative(nameof(DecimationMask.MaterialSlot));
@@ -179,7 +284,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             line.y += Row;
-            EditorGUI.LabelField(line, Tr("White: keep unchanged. Black: allow reduction."));
+            var statsSummary = Tr("White: keep unchanged. Black: allow reduction.");
+            if (mesh != null && !isMulti && texture.objectReferenceValue is Texture2D assignedTexture && assignedTexture != null)
+            {
+                var probe = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.PaintedTexture,
+                    MaterialSlot = slot.intValue,
+                    Texture = assignedTexture,
+                    SourceMesh = mesh,
+                };
+                if (DecimationMasks.TryMeasureMaskStats(mesh, probe, out var lockedVerts, out var lockedTris))
+                    statsSummary = Format("{0:N0} verts · {1:N0} tris locked", lockedVerts, lockedTris);
+            }
+            EditorGUI.LabelField(line, new GUIContent(statsSummary, statsSummary));
             line.y += Row;
             var message = enabled.boolValue && texture.objectReferenceValue == null
                 ? "Assign a mask or remove this entry. This mesh is kept unchanged."
@@ -324,6 +443,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             var matchedCount = 0;
             var missingCount = 0;
+            var hasStats = false;
+            var lockedVerts = 0;
+            var lockedTris = 0;
             if (mesh != null && !isMulti)
             {
                 var probe = new DecimationMask
@@ -334,9 +456,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     BlendShapeNames = selectedNames,
                     BlendShapeFilter = filterProp.stringValue,
                     BlendShapeDeltaThreshold = thresholdProp.floatValue,
+                    BlendShapeExpandRadius = expandProp.floatValue,
                 };
                 matchedCount = DecimationMasks.ResolveBlendShapeIndices(mesh, probe, out var missingNames).Length;
                 missingCount = missingNames?.Count ?? 0;
+                hasStats = DecimationMasks.TryMeasureMaskStats(mesh, probe, out lockedVerts, out lockedTris);
             }
 
             line.y += Row;
@@ -357,6 +481,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         : Format("{0:N0} / {1:N0} shapes", matchedCount, mesh.blendShapeCount),
                     _ => Format("{0:N0} / {1:N0} shapes matched", matchedCount, mesh.blendShapeCount),
                 };
+                if (hasStats)
+                    matchText += " · " + Format("{0:N0} verts · {1:N0} tris", lockedVerts, lockedTris);
                 EditorGUI.LabelField(infoRect, new GUIContent(matchText, matchText), EditorStyles.miniLabel);
             }
 
@@ -378,6 +504,115 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             line.y += Row;
             EditorGUI.LabelField(line, new GUIContent(Tr("FA-QEM only. Other algorithms keep this mesh unchanged.")), EditorStyles.miniLabel);
+        }
+
+        private static void DrawMaterialSlotsGUI(
+            Rect line,
+            SerializedProperty property,
+            SerializedProperty enabled,
+            Renderer? renderer,
+            Mesh? mesh,
+            bool isMulti)
+        {
+            var slotsProp = property.FindPropertyRelative(nameof(DecimationMask.MaterialSlotIndices));
+            var selectedSlots = ReadIntList(slotsProp);
+            var selectedCount = selectedSlots.Count;
+
+            const float clearWidth = 54f;
+            var pickRect = new Rect(line.x, line.y, Mathf.Max(40f, line.width - clearWidth - 4f), line.height);
+            var clearRect = new Rect(pickRect.xMax + 4f, line.y, clearWidth, line.height);
+            var pickLabel = selectedCount == 0
+                ? Tr("Select material slots...")
+                : Format("Select material slots ({0:N0})...", selectedCount);
+            using (new EditorGUI.DisabledScope(mesh == null || isMulti))
+            {
+                if (GUI.Button(pickRect, pickLabel))
+                {
+                    var screenRect = new Rect(GUIUtility.GUIToScreenPoint(pickRect.position), pickRect.size);
+                    MaterialSlotMaskPickerWindow.Open(
+                        screenRect,
+                        property.serializedObject.targetObject,
+                        property.propertyPath,
+                        renderer,
+                        mesh!);
+                }
+            }
+            using (new EditorGUI.DisabledScope(selectedCount == 0 || isMulti))
+            {
+                if (GUI.Button(clearRect, Tr("Clear")))
+                {
+                    slotsProp.ClearArray();
+                    property.serializedObject.ApplyModifiedProperties();
+                    DecimationMasks.Clear();
+                    SceneView.RepaintAll();
+                    selectedSlots.Clear();
+                    selectedCount = 0;
+                }
+            }
+
+            var matchedCount = 0;
+            var missingCount = 0;
+            var hasStats = false;
+            var lockedVerts = 0;
+            var lockedTris = 0;
+            if (mesh != null && !isMulti)
+            {
+                var probe = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = selectedSlots,
+                };
+                matchedCount = DecimationMasks.ResolveMaterialSlotIndices(mesh, probe, out var missingSlots).Length;
+                missingCount = missingSlots?.Count ?? 0;
+                hasStats = DecimationMasks.TryMeasureMaskStats(mesh, probe, out lockedVerts, out lockedTris);
+            }
+
+            line.y += Row;
+            var third = (line.width - 8) / 3;
+            using (new EditorGUI.DisabledScope(renderer == null || isMulti))
+            {
+                if (GUI.Button(new Rect(line.x, line.y, third, line.height), Tr("Show area")))
+                    DecimationMaskOverlay.Toggle(renderer!);
+            }
+            if (mesh != null && !isMulti)
+            {
+                var infoRect = new Rect(line.x + third + 6, line.y, Mathf.Max(0f, line.width - third - 6), line.height);
+                var infoText = missingCount > 0
+                    ? Format("{0:N0} matched · {1:N0} missing", matchedCount, missingCount)
+                    : Format("{0:N0} / {1:N0} slots", matchedCount, mesh.subMeshCount);
+                if (hasStats)
+                    infoText += " · " + Format("{0:N0} verts · {1:N0} tris", lockedVerts, lockedTris);
+                EditorGUI.LabelField(infoRect, new GUIContent(infoText, infoText), EditorStyles.miniLabel);
+            }
+
+            line.y += Row;
+            string statusMessage;
+            if (mesh != null && mesh.subMeshCount == 0)
+                statusMessage = Tr("This mesh has no material slots.");
+            else if (enabled.boolValue && selectedCount == 0)
+                statusMessage = Tr("Select material slots or remove this entry. This mesh is kept unchanged.");
+            else if (enabled.boolValue && missingCount > 0)
+                statusMessage = Tr("Some selected material slots are missing. This mesh is kept unchanged.");
+            else
+                statusMessage = Tr("Protects all vertices in the selected material slots.");
+            EditorGUI.LabelField(line, new GUIContent(statusMessage, statusMessage), EditorStyles.miniLabel);
+
+            line.y += Row;
+            EditorGUI.LabelField(line, new GUIContent(Tr("FA-QEM only. Other algorithms keep this mesh unchanged.")), EditorStyles.miniLabel);
+        }
+
+        private static List<int> ReadIntList(SerializedProperty listProp)
+        {
+            var result = new List<int>(listProp.arraySize);
+            var seen = new HashSet<int>();
+            for (var i = 0; i < listProp.arraySize; i++)
+            {
+                var value = listProp.GetArrayElementAtIndex(i).intValue;
+                if (seen.Add(value))
+                    result.Add(value);
+            }
+            return result;
         }
 
         private static List<string> ReadStringList(SerializedProperty listProp)
@@ -600,6 +835,156 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             namesProp.arraySize = ordered.Count;
             for (var i = 0; i < ordered.Count; i++)
                 namesProp.GetArrayElementAtIndex(i).stringValue = ordered[i];
+            serialized.ApplyModifiedProperties();
+            DecimationMasks.Clear();
+            SceneView.RepaintAll();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+        }
+    }
+
+    internal sealed class MaterialSlotMaskPickerWindow : EditorWindow
+    {
+        private const float ItemHeight = 20f;
+        private UnityEngine.Object? targetObject;
+        private string propertyPath = string.Empty;
+        private Mesh? mesh;
+        private string[] slotLabels = Array.Empty<string>();
+        private int[] slotTriangleCounts = Array.Empty<int>();
+        private Vector2 scrollPosition;
+
+        internal static void Open(
+            Rect activatorScreenRect,
+            UnityEngine.Object targetObject,
+            string maskPropertyPath,
+            Renderer? renderer,
+            Mesh mesh)
+        {
+            var window = CreateInstance<MaterialSlotMaskPickerWindow>();
+            window.titleContent = new GUIContent(Tr("Select Material Slots"));
+            window.targetObject = targetObject;
+            window.propertyPath = maskPropertyPath;
+            window.mesh = mesh;
+            var subMeshCount = mesh.subMeshCount;
+            var materials = renderer != null ? renderer.sharedMaterials : Array.Empty<Material>();
+            var missingLabel = Tr("Missing material");
+            window.slotLabels = new string[subMeshCount];
+            for (var i = 0; i < subMeshCount; i++)
+            {
+                var matName = i < materials.Length && materials[i] != null ? materials[i].name : missingLabel;
+                window.slotLabels[i] = $"{i}: {matName}";
+            }
+            window.slotTriangleCounts = DecimationMasks.GetSubMeshTriangleCounts(mesh);
+            var height = Mathf.Clamp(subMeshCount * ItemHeight + 84f, 140f, 340f);
+            window.ShowAsDropDown(activatorScreenRect, new Vector2(Mathf.Max(320f, activatorScreenRect.width), height));
+        }
+
+        private void OnGUI()
+        {
+            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
+            {
+                Close();
+                return;
+            }
+
+            if (targetObject == null || mesh == null)
+            {
+                Close();
+                return;
+            }
+
+            using var serialized = new SerializedObject(targetObject);
+            serialized.UpdateIfRequiredOrScript();
+            var maskProp = serialized.FindProperty(propertyPath);
+            if (maskProp == null)
+            {
+                Close();
+                return;
+            }
+            var slotsProp = maskProp.FindPropertyRelative(nameof(DecimationMask.MaterialSlotIndices));
+            if (slotsProp == null)
+            {
+                Close();
+                return;
+            }
+
+            var selected = new HashSet<int>();
+            for (var i = 0; i < slotsProp.arraySize; i++)
+                selected.Add(slotsProp.GetArrayElementAtIndex(i).intValue);
+
+            var missingSlots = selected.Where(s => s < 0 || s >= slotLabels.Length).OrderBy(s => s).ToList();
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button(Tr("Select all"), EditorStyles.miniButton))
+            {
+                for (var i = 0; i < slotLabels.Length; i++) selected.Add(i);
+                WriteSelection(serialized, slotsProp, selected);
+            }
+            if (GUILayout.Button(Tr("Clear all"), EditorStyles.miniButton))
+            {
+                selected.Clear();
+                WriteSelection(serialized, slotsProp, selected);
+            }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.LabelField(
+                Format("{0:N0} / {1:N0} slots", selected.Count(s => s >= 0 && s < slotLabels.Length), slotLabels.Length),
+                EditorStyles.miniLabel);
+
+            if (missingSlots.Count > 0)
+            {
+                EditorGUILayout.LabelField(Tr("Missing on mesh"), EditorStyles.boldLabel);
+                foreach (var missing in missingSlots)
+                {
+                    EditorGUILayout.BeginHorizontal();
+                    if (!EditorGUILayout.ToggleLeft(Format("Slot {0}", missing), true))
+                    {
+                        selected.Remove(missing);
+                        WriteSelection(serialized, slotsProp, selected);
+                    }
+                    EditorGUILayout.EndHorizontal();
+                }
+            }
+
+            if (slotLabels.Length == 0)
+            {
+                EditorGUILayout.HelpBox(Tr("This mesh has no material slots."), MessageType.Info);
+                return;
+            }
+
+            var scrollRect = GUILayoutUtility.GetRect(0f, 10000f, 0f, 10000f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            var contentHeight = slotLabels.Length * ItemHeight;
+            var viewWidth = Mathf.Max(0f, scrollRect.width - (contentHeight > scrollRect.height ? 16f : 0f));
+            scrollPosition = GUI.BeginScrollView(scrollRect, scrollPosition, new Rect(0f, 0f, viewWidth, contentHeight));
+
+            const float countWidth = 88f;
+            for (var slot = 0; slot < slotLabels.Length; slot++)
+            {
+                var rowRect = new Rect(4f, slot * ItemHeight, Mathf.Max(40f, viewWidth - 8f), ItemHeight);
+                var toggleRect = new Rect(rowRect.x, rowRect.y, Mathf.Max(40f, rowRect.width - countWidth), rowRect.height);
+                var countRect = new Rect(toggleRect.xMax, rowRect.y, countWidth, rowRect.height);
+
+                var wasSelected = selected.Contains(slot);
+                var isSelected = EditorGUI.ToggleLeft(toggleRect, new GUIContent(slotLabels[slot], slotLabels[slot]), wasSelected);
+                if (isSelected != wasSelected)
+                {
+                    if (isSelected) selected.Add(slot);
+                    else selected.Remove(slot);
+                    WriteSelection(serialized, slotsProp, selected);
+                }
+
+                var tris = slot < slotTriangleCounts.Length ? slotTriangleCounts[slot] : 0;
+                EditorGUI.LabelField(countRect, Format("{0:N0} tris", tris), EditorStyles.miniLabel);
+            }
+
+            GUI.EndScrollView();
+        }
+
+        private static void WriteSelection(SerializedObject serialized, SerializedProperty slotsProp, HashSet<int> selected)
+        {
+            var ordered = selected.OrderBy(s => s).ToList();
+            slotsProp.arraySize = ordered.Count;
+            for (var i = 0; i < ordered.Count; i++)
+                slotsProp.GetArrayElementAtIndex(i).intValue = ordered[i];
             serialized.ApplyModifiedProperties();
             DecimationMasks.Clear();
             SceneView.RepaintAll();

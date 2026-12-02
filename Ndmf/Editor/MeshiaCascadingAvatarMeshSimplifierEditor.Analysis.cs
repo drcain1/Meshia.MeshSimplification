@@ -336,14 +336,32 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var cloneTransform = string.IsNullOrEmpty(componentPath) ? clone.transform : clone.transform.Find(componentPath);
                 var componentIndex = Array.IndexOf(Target.GetComponents<MeshiaCascadingAvatarMeshSimplifier>(), Target);
                 cloneComponent = cloneTransform == null ? null : cloneTransform.GetComponents<MeshiaCascadingAvatarMeshSimplifier>().ElementAtOrDefault(componentIndex);
+                var mappedCloneRenderers = new System.Collections.Generic.HashSet<Renderer>();
+                foreach (var casc in clone.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
+                {
+                    if (!casc.enabled) continue;
+                    foreach (var entry in casc.Entries)
+                    {
+                        if (entry.GetTargetRenderer(casc) is { } mapped)
+                            mappedCloneRenderers.Add(mapped);
+                    }
+                }
+                foreach (var single in clone.GetComponentsInChildren<MeshiaMeshSimplifier>(true))
+                {
+                    if (single.enabled && single.TryGetComponent<Renderer>(out var mapped))
+                        mappedCloneRenderers.Add(mapped);
+                }
+                var preBuildClonePaths = new System.Collections.Generic.Dictionary<Renderer, string>();
+                foreach (var renderer in clone.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer is MeshRenderer or SkinnedMeshRenderer && !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject))
+                        preBuildClonePaths[renderer] = AnimationUtility.CalculateTransformPath(renderer.transform, clone.transform);
+                }
                 NdmfPlugin.MeshMeasured += CaptureMesh;
                 var buildContext = AvatarProcessor.ProcessAvatar(clone, AmbientPlatform.CurrentPlatform);
                 if (!buildContext.Successful) error = "Build reported errors; count may be incomplete.";
-                foreach (var renderer in clone.GetComponentsInChildren<Renderer>(true))
-                {
-                    if (renderer is MeshRenderer or SkinnedMeshRenderer && RendererUtility.GetMesh(renderer) is { } mesh)
-                        finalTriangleCount += mesh.GetTriangleCount();
-                }
+                allocations.UnmappedRenderers = CollectUnmappedBuildRenderers(
+                    clone, mappedCloneRenderers, preBuildClonePaths, out finalTriangleCount);
             }
             catch (Exception exception)
             {
@@ -383,6 +401,49 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 else if (index >= 0) finalResponseScales.Remove(index);
             }
             return new BuildAnalysisResult(finalTriangleCount, estimate, CurrentAnalysisRevision, error, allocations);
+        }
+
+        internal static UnmappedBuildRenderer[] CollectUnmappedBuildRenderers(
+            GameObject builtAvatar,
+            System.Collections.Generic.HashSet<Renderer> mappedRenderers,
+            System.Collections.Generic.Dictionary<Renderer, string> preBuildPaths,
+            out int totalTriangleCount)
+        {
+            totalTriangleCount = 0;
+            var unmapped = new System.Collections.Generic.List<UnmappedBuildRenderer>();
+            foreach (var renderer in builtAvatar.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer is not (MeshRenderer or SkinnedMeshRenderer) || RendererUtility.GetMesh(renderer) is not { } mesh)
+                    continue;
+                var tris = mesh.GetTriangleCount();
+                totalTriangleCount += tris;
+                if (tris <= 0 || mappedRenderers.Contains(renderer))
+                    continue;
+                if (preBuildPaths.TryGetValue(renderer, out var relPath))
+                {
+                    unmapped.Add(new UnmappedBuildRenderer
+                    {
+                        Name = renderer.name,
+                        AvatarRelativePath = relPath,
+                        TriangleCount = tris,
+                        GeneratedInBuild = false,
+                    });
+                }
+                else if (!renderer.name.StartsWith("$$AAO_", StringComparison.Ordinal))
+                {
+                    unmapped.Add(new UnmappedBuildRenderer
+                    {
+                        Name = renderer.name,
+                        AvatarRelativePath = string.Empty,
+                        TriangleCount = tris,
+                        GeneratedInBuild = true,
+                    });
+                }
+            }
+            return unmapped
+                .OrderByDescending(u => u.TriangleCount)
+                .ThenBy(u => u.Name, StringComparer.Ordinal)
+                .ToArray();
         }
 
         private bool TryGetOrCreateEditableMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)

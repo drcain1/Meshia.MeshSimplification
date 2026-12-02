@@ -31,11 +31,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             visualTreeAsset.CloneTree(root);
-            root.Add(new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas (experimental)"));
+            var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas (experimental)");
+            root.Add(protectedAreasField);
             LocalizationProvider.Bind(root, Repaint);
             LocalizationProvider.SetMinimum(root.Q<FloatField>("TargetValueField"), 0f);
             LocalizationProvider.BindEnum(root.Q<DropdownField>("TargetKindField"), serializedObject.FindProperty("target.Kind"));
             root.Bind(serializedObject);
+            DecimationMaskDrawer.BindProtectedAreasDefaults(protectedAreasField, () =>
+                this == null || target == null ? null : serializedObject.FindProperty("ProtectedAreas"));
             var targetKind = serializedObject.FindProperty("target.Kind");
             void RefreshAlgorithmOptions()
             {

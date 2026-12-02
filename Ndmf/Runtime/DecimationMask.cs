@@ -9,6 +9,7 @@ namespace Meshia.MeshSimplification.Ndmf
     {
         PaintedTexture = 0,
         BlendShape = 1,
+        MaterialSlots = 2,
     }
 
     public enum BlendShapeProtectionMode
@@ -40,5 +41,7 @@ namespace Meshia.MeshSimplification.Ndmf
         public float BlendShapeDeltaThreshold = DefaultBlendShapeDeltaThreshold;
         [Min(0f)]
         public float BlendShapeExpandRadius;
+
+        public List<int> MaterialSlotIndices = new();
     }
 }

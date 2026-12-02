@@ -30,8 +30,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal readonly ComputeContext Geometry = new("Meshia blendshape vertex counts");
         }
 
+        private sealed class MaskStatsCacheEntry
+        {
+            internal Mesh Mesh = null!;
+            internal string Key = "";
+            internal bool Valid;
+            internal int ProtectedVertices;
+            internal int ProtectedTriangles;
+            internal readonly ComputeContext Geometry = new("Meshia protected-area stats");
+        }
+
         private static readonly List<CacheEntry> Cache = new();
         private static readonly List<BlendShapeCountsCacheEntry> BlendShapeCountsCache = new();
+        private static readonly List<MaskStatsCacheEntry> MaskStatsCache = new();
         private static readonly char[] FilterSeparators = { ',', ';' };
 
         static DecimationMasks()
@@ -49,6 +60,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             for (var i = 0; i < BlendShapeCountsCache.Count; i++)
                 BlendShapeCountsCache[i].Geometry.Invalidate();
             BlendShapeCountsCache.Clear();
+            for (var i = 0; i < MaskStatsCache.Count; i++)
+                MaskStatsCache[i].Geometry.Invalidate();
+            MaskStatsCache.Clear();
         }
 
         private static string FormatThreshold(float threshold)
@@ -63,6 +77,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 .OrderBy(n => n, StringComparer.Ordinal));
         }
 
+        private static string FormatMaterialSlots(IEnumerable<int>? slots)
+        {
+            if (slots == null) return "";
+            return string.Join(",", slots.Distinct().OrderBy(s => s));
+        }
+
         private static string MaskSignature(DecimationMask m, bool includeTextureContent)
         {
             if (m.Kind == DecimationMaskKind.BlendShape)
@@ -70,12 +90,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatBlendShapeNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
             }
 
-            if (!includeTextureContent)
+            if (m.Kind == DecimationMaskKind.MaterialSlots)
             {
-                return $"P:{m.Enabled}:{m.MaterialSlot}:{m.Texture?.GetInstanceID()}:{m.SourceMesh?.GetInstanceID()}";
+                return $"M:{m.Enabled}:{FormatMaterialSlots(m.MaterialSlotIndices)}";
             }
 
-            return $"P:{m.MaterialSlot}:{m.SourceMesh?.GetInstanceID()}:{m.Texture?.GetInstanceID()}:{m.Texture?.imageContentsHash}:{m.Texture?.updateCount}:{m.Texture?.width}:{m.Texture?.height}:{m.Texture?.wrapModeU}:{m.Texture?.wrapModeV}";
+            var texture = m.Texture != null ? m.Texture : null;
+            var sourceMesh = m.SourceMesh != null ? m.SourceMesh : null;
+            if (!includeTextureContent)
+            {
+                return $"P:{m.Enabled}:{m.MaterialSlot}:{texture?.GetInstanceID()}:{sourceMesh?.GetInstanceID()}";
+            }
+
+            if (texture == null)
+            {
+                return $"P:{m.MaterialSlot}:{sourceMesh?.GetInstanceID()}:null";
+            }
+
+            return $"P:{m.MaterialSlot}:{sourceMesh?.GetInstanceID()}:{texture.GetInstanceID()}:{texture.imageContentsHash}:{texture.updateCount}:{texture.width}:{texture.height}:{texture.wrapModeU}:{texture.wrapModeV}";
         }
 
         internal static string Configuration(IEnumerable<DecimationMask>? masks) => masks == null
@@ -141,7 +173,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount, t.width, t.height, t.wrapModeU, t.wrapModeV));
                 }
             }
-            var key = $"{(hasPaintedMasks ? authoring?.GetInstanceID() : 0)}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
+            var key = $"{(hasPaintedMasks && authoring != null ? authoring.GetInstanceID() : 0)}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
             var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
             if (cached != null)
                 return cached.Selection;
@@ -220,6 +252,118 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
             return false;
+        }
+
+        internal static int[] ResolveMaterialSlotIndices(Mesh mesh, DecimationMask mask, out List<int>? missingSlots)
+        {
+            missingSlots = null;
+            if (mask.MaterialSlotIndices == null || mask.MaterialSlotIndices.Count == 0)
+                return Array.Empty<int>();
+            var subMeshCount = mesh.subMeshCount;
+            var seen = new HashSet<int>();
+            var valid = new List<int>();
+            for (var i = 0; i < mask.MaterialSlotIndices.Count; i++)
+            {
+                var slot = mask.MaterialSlotIndices[i];
+                if (!seen.Add(slot)) continue;
+                if (slot >= 0 && slot < subMeshCount)
+                {
+                    valid.Add(slot);
+                }
+                else
+                {
+                    missingSlots ??= new List<int>();
+                    missingSlots.Add(slot);
+                }
+            }
+            valid.Sort();
+            missingSlots?.Sort();
+            return valid.ToArray();
+        }
+
+        internal static int[] GetSubMeshTriangleCounts(Mesh mesh)
+        {
+            var counts = new int[mesh.subMeshCount];
+            for (var sub = 0; sub < counts.Length; sub++)
+            {
+                if (mesh.GetTopology(sub) == MeshTopology.Triangles)
+                    counts[sub] = (int)(mesh.GetIndexCount(sub) / 3);
+            }
+            return counts;
+        }
+
+        internal static bool TryMeasureMaskStats(Mesh mesh, DecimationMask mask, out int protectedVertices, out int protectedTriangles)
+        {
+            protectedVertices = 0;
+            protectedTriangles = 0;
+            if (mesh == null || mask == null)
+                return false;
+
+            var probe = new DecimationMask
+            {
+                Enabled = true,
+                Kind = mask.Kind,
+                MaterialSlot = mask.MaterialSlot,
+                Texture = mask.Texture,
+                SourceMesh = mask.SourceMesh,
+                BlendShapeMode = mask.BlendShapeMode,
+                BlendShapeNames = mask.BlendShapeNames,
+                BlendShapeFilter = mask.BlendShapeFilter,
+                BlendShapeDeltaThreshold = mask.BlendShapeDeltaThreshold,
+                BlendShapeExpandRadius = mask.BlendShapeExpandRadius,
+                MaterialSlotIndices = mask.MaterialSlotIndices,
+            };
+            var key = MaskSignature(probe, includeTextureContent: true);
+            var cached = MaskStatsCache.Find(c => c.Mesh == mesh && c.Key == key && !c.Geometry.IsInvalidated);
+            if (cached != null)
+            {
+                protectedVertices = cached.ProtectedVertices;
+                protectedTriangles = cached.ProtectedTriangles;
+                return cached.Valid;
+            }
+
+            var valid = false;
+            var verts = 0;
+            var tris = 0;
+            try
+            {
+                var selection = Select(mesh, new[] { probe });
+                verts = selection.Count;
+                for (var sub = 0; sub < mesh.subMeshCount; sub++)
+                {
+                    if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
+                    var subTris = mesh.GetTriangles(sub);
+                    for (var i = 0; i < subTris.Length; i += 3)
+                    {
+                        if (selection[subTris[i]] && selection[subTris[i + 1]] && selection[subTris[i + 2]])
+                            tris++;
+                    }
+                }
+                valid = true;
+            }
+            catch
+            {
+                valid = false;
+            }
+
+            if (MaskStatsCache.Count >= 64)
+            {
+                MaskStatsCache[0].Geometry.Invalidate();
+                MaskStatsCache.RemoveAt(0);
+            }
+            var entry = new MaskStatsCacheEntry
+            {
+                Mesh = mesh,
+                Key = key,
+                Valid = valid,
+                ProtectedVertices = verts,
+                ProtectedTriangles = tris,
+            };
+            entry.Geometry.Observe(mesh);
+            MaskStatsCache.Add(entry);
+            protectedVertices = verts;
+            protectedTriangles = tris;
+            return valid;
         }
 
         internal static int[] ResolveBlendShapeIndices(Mesh mesh, DecimationMask mask, out List<string>? missingNames)
@@ -432,6 +576,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         positions ??= mesh.vertices;
                         surfaceGraph ??= SurfaceGraph.Build(mesh, positions);
                         surfaceGraph.Expand(entrySelected, expandRadius, selected);
+                    }
+                    continue;
+                }
+
+                if (mask.Kind == DecimationMaskKind.MaterialSlots)
+                {
+                    if (mask.MaterialSlotIndices == null || mask.MaterialSlotIndices.Count == 0)
+                        throw new InvalidOperationException("Select at least one material slot or remove the empty entry.");
+                    var seenSlots = new HashSet<int>();
+                    for (var i = 0; i < mask.MaterialSlotIndices.Count; i++)
+                    {
+                        var slot = mask.MaterialSlotIndices[i];
+                        if (!seenSlots.Add(slot)) continue;
+                        if (slot < 0 || slot >= mesh.subMeshCount)
+                            throw new InvalidOperationException($"Selected material slot {slot} was not found on this mesh.");
+                        var topology = mesh.GetTopology(slot);
+                        var indices = topology == MeshTopology.Triangles
+                            ? mesh.GetTriangles(slot)
+                            : mesh.GetIndices(slot);
+                        for (var j = 0; j < indices.Length; j++)
+                        {
+                            var v = indices[j];
+                            if ((uint)v < (uint)vertexCount)
+                                selected[v] = true;
+                        }
                     }
                     continue;
                 }

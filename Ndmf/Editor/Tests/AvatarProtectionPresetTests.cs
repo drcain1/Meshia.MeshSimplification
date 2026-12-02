@@ -204,6 +204,52 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             Assert.AreEqual(originalInitial, MeshSimplifierOptions.AvatarInitial);
             Assert.AreEqual(2f, MeshSimplifierOptions.ConservativeAvatar.SkinningProtection.Strength);
         }
+
+        [Test]
+        public void ExtremePresetRelaxesMaxDeviationOnExplicitlyMaskedBodyOnly()
+        {
+            var root = new GameObject("Masked Body preset test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            foreach (var name in new[] { "Body", "Face" })
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = name;
+                cube.transform.SetParent(root.transform);
+            }
+            var holder = new GameObject("Settings");
+            holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            try
+            {
+                var body = component.Entries[0];
+                var face = component.Entries[1];
+                body.Enabled = true;
+                face.Enabled = true;
+                body.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(.001f, body.Options.FaQem.MaxSurfaceDeviation);
+                Assert.AreEqual(.001f, face.Options.FaQem.MaxSurfaceDeviation);
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(.002f, body.Options.FaQem.MaxSurfaceDeviation,
+                    "Extreme should allow 2 mm deviation on unlocked parts of an explicitly masked Body.");
+                Assert.AreEqual(.001f, face.Options.FaQem.MaxSurfaceDeviation,
+                    "Unmasked Face must remain at 1 mm under Extreme.");
+
+                body.ProtectedAreas[0].Enabled = false;
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(.001f, body.Options.FaQem.MaxSurfaceDeviation,
+                    "Disabling the mask must restore Body to the conservative 1 mm limit.");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
     }
 }
 #endif

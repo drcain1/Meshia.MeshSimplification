@@ -897,5 +897,296 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 DecimationMasks.Clear();
             }
         }
+
+        private Action? pendingCleanup;
+
+        [TearDown]
+        public void CleanupPendingTestResources()
+        {
+            var cleanup = pendingCleanup;
+            pendingCleanup = null;
+            cleanup?.Invoke();
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ShouldInitializeDefaultsWhenAddingProtectedAreasInInspectors()
+        {
+            var singleGo = new GameObject("Single mask defaults test", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var single = singleGo.GetComponent<MeshiaMeshSimplifier>();
+            single.enabled = false;
+            var singleEditor = UnityEditor.Editor.CreateEditor(single);
+            var window = ScriptableObject.CreateInstance<UnityEditor.EditorWindow>();
+            var avatarRoot = new GameObject("Cascading mask defaults test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGo0 = new GameObject("PartA", typeof(MeshFilter), typeof(MeshRenderer));
+            meshGo0.transform.SetParent(avatarRoot.transform);
+            var meshGo1 = new GameObject("PartB", typeof(MeshFilter), typeof(MeshRenderer));
+            meshGo1.transform.SetParent(avatarRoot.transform);
+            var mesh = CutMeshPreparationTests.Grid();
+            meshGo0.GetComponent<MeshFilter>().sharedMesh = mesh;
+            meshGo1.GetComponent<MeshFilter>().sharedMesh = mesh;
+            var settingsGo = new GameObject("Settings");
+            settingsGo.transform.SetParent(avatarRoot.transform);
+            var cascade = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            cascade.enabled = false;
+            cascade.RefreshEntries();
+            var cascadeEditor = UnityEditor.Editor.CreateEditor(cascade);
+
+            void Cleanup()
+            {
+                if (window != null)
+                {
+                    try { window.Close(); } catch { Object.DestroyImmediate(window); }
+                }
+                if (singleEditor != null) Object.DestroyImmediate(singleEditor);
+                if (cascadeEditor != null) Object.DestroyImmediate(cascadeEditor);
+                if (single != null) UnityEditor.Undo.ClearUndo(single);
+                if (cascade != null) UnityEditor.Undo.ClearUndo(cascade);
+                if (singleGo != null) Object.DestroyImmediate(singleGo);
+                if (avatarRoot != null) Object.DestroyImmediate(avatarRoot);
+                if (mesh != null) Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+            pendingCleanup = Cleanup;
+
+            try
+            {
+                window.position = new Rect(-2000, -2000, 480, 700);
+                window.Show();
+
+                // 1. Single-mesh inspector: adding first item via '+' (AddItems) sets C# defaults.
+                var singleGui = singleEditor.CreateInspectorGUI();
+                window.rootVisualElement.Add(singleGui);
+                for (var i = 0; i < 3; i++) yield return null;
+
+                var singleList = singleGui.Q<ListView>();
+                Assert.IsNotNull(singleList, "MeshiaMeshSimplifierEditor must render a ListView for ProtectedAreas.");
+
+                singleList.viewController.AddItems(1);
+                for (var i = 0; i < 2; i++) yield return null;
+
+                Assert.AreEqual(1, single.ProtectedAreas.Count);
+                Assert.IsTrue(single.ProtectedAreas[0].Enabled);
+                Assert.AreEqual(DecimationMaskKind.PaintedTexture, single.ProtectedAreas[0].Kind);
+                Assert.AreEqual(BlendShapeProtectionMode.Selected, single.ProtectedAreas[0].BlendShapeMode);
+                Assert.AreEqual(DecimationMask.DefaultBlendShapeDeltaThreshold, single.ProtectedAreas[0].BlendShapeDeltaThreshold, 1e-7f);
+                Assert.AreEqual(0f, single.ProtectedAreas[0].BlendShapeExpandRadius, 1e-7f);
+
+                // 2. Customizing item 0 and growing via the ListView size field preserves item 0 and initializes items 1..2 with defaults.
+                single.ProtectedAreas[0].Enabled = false;
+                single.ProtectedAreas[0].MaterialSlot = 2;
+                single.ProtectedAreas[0].BlendShapeDeltaThreshold = 0.005f;
+                single.ProtectedAreas[0].BlendShapeExpandRadius = 0.01f;
+                singleEditor.serializedObject.Update();
+                for (var i = 0; i < 2; i++) yield return null;
+
+                var sizeField = singleList.Q<TextField>(className: "unity-list-view__size-field");
+                Assert.IsNotNull(sizeField, "Bound ListView should expose the array size TextField.");
+                sizeField.value = "3";
+                for (var i = 0; i < 2; i++) yield return null;
+
+                Assert.AreEqual(3, single.ProtectedAreas.Count);
+                Assert.IsFalse(single.ProtectedAreas[0].Enabled);
+                Assert.AreEqual(2, single.ProtectedAreas[0].MaterialSlot);
+                Assert.AreEqual(0.005f, single.ProtectedAreas[0].BlendShapeDeltaThreshold, 1e-7f);
+                Assert.AreEqual(0.01f, single.ProtectedAreas[0].BlendShapeExpandRadius, 1e-7f);
+                for (var idx = 1; idx <= 2; idx++)
+                {
+                    Assert.IsTrue(single.ProtectedAreas[idx].Enabled);
+                    Assert.AreEqual(0, single.ProtectedAreas[idx].MaterialSlot);
+                    Assert.AreEqual(BlendShapeProtectionMode.Selected, single.ProtectedAreas[idx].BlendShapeMode);
+                    Assert.AreEqual(DecimationMask.DefaultBlendShapeDeltaThreshold, single.ProtectedAreas[idx].BlendShapeDeltaThreshold, 1e-7f);
+                    Assert.AreEqual(0f, single.ProtectedAreas[idx].BlendShapeExpandRadius, 1e-7f);
+                }
+
+                // 3. Adding another item via '+' must not overwrite custom settings on the previous last item or duplicate them onto the new item.
+                single.ProtectedAreas[2].Enabled = false;
+                single.ProtectedAreas[2].MaterialSlot = 1;
+                single.ProtectedAreas[2].BlendShapeDeltaThreshold = 0f;
+                singleEditor.serializedObject.Update();
+                for (var i = 0; i < 2; i++) yield return null;
+
+                singleList.viewController.AddItems(1);
+                for (var i = 0; i < 2; i++) yield return null;
+
+                Assert.AreEqual(4, single.ProtectedAreas.Count);
+                Assert.IsFalse(single.ProtectedAreas[2].Enabled);
+                Assert.AreEqual(1, single.ProtectedAreas[2].MaterialSlot);
+                Assert.AreEqual(0f, single.ProtectedAreas[2].BlendShapeDeltaThreshold, 1e-7f);
+                Assert.IsTrue(single.ProtectedAreas[3].Enabled);
+                Assert.AreEqual(0, single.ProtectedAreas[3].MaterialSlot);
+                Assert.AreEqual(BlendShapeProtectionMode.Selected, single.ProtectedAreas[3].BlendShapeMode);
+                Assert.AreEqual(DecimationMask.DefaultBlendShapeDeltaThreshold, single.ProtectedAreas[3].BlendShapeDeltaThreshold, 1e-7f);
+                Assert.AreEqual(0f, single.ProtectedAreas[3].BlendShapeExpandRadius, 1e-7f);
+
+                // 4. Cascading avatar inspector: expanding a non-zero entry and adding masks initializes only that entry.
+                window.rootVisualElement.Clear();
+                var cascadeGui = cascadeEditor.CreateInspectorGUI();
+                window.rootVisualElement.Add(cascadeGui);
+                for (var i = 0; i < 4; i++) yield return null;
+
+                var optionsToggles = cascadeGui.Query<Toggle>("OptionsToggle").ToList();
+                Assert.GreaterOrEqual(optionsToggles.Count, 2);
+                optionsToggles[1].value = true;
+                for (var i = 0; i < 4; i++) yield return null;
+
+                var protectedAreasFields = cascadeGui.Query<UnityEditor.UIElements.PropertyField>("ProtectedAreasField").ToList();
+                Assert.GreaterOrEqual(protectedAreasFields.Count, 2);
+                var cascadeMaskList = protectedAreasFields[1].Q<ListView>();
+                Assert.IsNotNull(cascadeMaskList, "Expanded cascading entry must render a ListView for ProtectedAreas.");
+
+                cascadeMaskList.viewController.AddItems(1);
+                for (var i = 0; i < 2; i++) yield return null;
+
+                Assert.AreEqual(0, cascade.Entries[0].ProtectedAreas.Count);
+                Assert.AreEqual(1, cascade.Entries[1].ProtectedAreas.Count);
+                Assert.IsTrue(cascade.Entries[1].ProtectedAreas[0].Enabled);
+                Assert.AreEqual(BlendShapeProtectionMode.Selected, cascade.Entries[1].ProtectedAreas[0].BlendShapeMode);
+                Assert.AreEqual(DecimationMask.DefaultBlendShapeDeltaThreshold, cascade.Entries[1].ProtectedAreas[0].BlendShapeDeltaThreshold, 1e-7f);
+                Assert.AreEqual(0f, cascade.Entries[1].ProtectedAreas[0].BlendShapeExpandRadius, 1e-7f);
+            }
+            finally
+            {
+                pendingCleanup = null;
+                Cleanup();
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ShouldUndoNewlyAddedProtectedAreaInSingleStep()
+        {
+            var singleGo = new GameObject("Single mask undo test", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var single = singleGo.GetComponent<MeshiaMeshSimplifier>();
+            single.enabled = false;
+            var singleEditor = UnityEditor.Editor.CreateEditor(single);
+            var window = ScriptableObject.CreateInstance<UnityEditor.EditorWindow>();
+
+            void Cleanup()
+            {
+                if (window != null)
+                {
+                    try { window.Close(); } catch { Object.DestroyImmediate(window); }
+                }
+                if (singleEditor != null) Object.DestroyImmediate(singleEditor);
+                if (single != null) UnityEditor.Undo.ClearUndo(single);
+                if (singleGo != null) Object.DestroyImmediate(singleGo);
+                DecimationMasks.Clear();
+            }
+            pendingCleanup = Cleanup;
+
+            try
+            {
+                window.position = new Rect(-2000, -2000, 480, 500);
+                window.Show();
+                var singleGui = singleEditor.CreateInspectorGUI();
+                window.rootVisualElement.Add(singleGui);
+                for (var i = 0; i < 3; i++) yield return null;
+
+                var singleList = singleGui.Q<ListView>();
+                Assert.IsNotNull(singleList);
+
+                UnityEditor.Undo.IncrementCurrentGroup();
+                singleList.viewController.AddItems(1);
+                for (var i = 0; i < 2; i++) yield return null;
+                Assert.AreEqual(1, single.ProtectedAreas.Count);
+                Assert.IsTrue(single.ProtectedAreas[0].Enabled);
+
+                UnityEditor.Undo.FlushUndoRecordObjects();
+                UnityEditor.Undo.PerformUndo();
+                for (var i = 0; i < 2; i++) yield return null;
+                Assert.AreEqual(0, single.ProtectedAreas.Count, "Undo must remove the newly added mask in one step.");
+            }
+            finally
+            {
+                pendingCleanup = null;
+                Cleanup();
+            }
+        }
+
+        [Test]
+        public void ShouldProtectSelectedMaterialSlotsAndKeepUnselectedSubmeshesReducible()
+        {
+            var left = CutMeshPreparationTests.Grid();
+            var right = CutMeshPreparationTests.Grid();
+            var combined = new Mesh { name = "TwoSubmeshGrid" };
+            var simplified = new Mesh();
+            var go = new GameObject("Material slot mask test", typeof(MeshFilter), typeof(MeshRenderer));
+            try
+            {
+                var leftVerts = left.vertices;
+                var rightVerts = right.vertices.Select(v => v + new Vector3(2f, 0f, 0f)).ToArray();
+                var verts = new Vector3[leftVerts.Length + rightVerts.Length];
+                Array.Copy(leftVerts, 0, verts, 0, leftVerts.Length);
+                Array.Copy(rightVerts, 0, verts, leftVerts.Length, rightVerts.Length);
+                var leftTris = left.triangles;
+                var rightTris = right.triangles.Select(t => t + leftVerts.Length).ToArray();
+                combined.vertices = verts;
+                combined.subMeshCount = 2;
+                combined.SetTriangles(leftTris, 0);
+                combined.SetTriangles(rightTris, 1);
+                combined.RecalculateNormals();
+                go.GetComponent<MeshFilter>().sharedMesh = combined;
+                var renderer = go.GetComponent<MeshRenderer>();
+
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new System.Collections.Generic.List<int> { 0 },
+                };
+                var masks = new[] { mask };
+
+                var selection = DecimationMasks.Resolve(renderer, combined, masks)!;
+                Assert.AreEqual(leftVerts.Length, selection.Count);
+                for (var i = 0; i < leftVerts.Length; i++) Assert.IsTrue(selection[i]);
+                for (var i = leftVerts.Length; i < verts.Length; i++) Assert.IsFalse(selection[i]);
+
+                Assert.IsTrue(DecimationMasks.TryMeasureMaskStats(combined, mask, out var lockedVerts, out var lockedTris));
+                Assert.AreEqual(leftVerts.Length, lockedVerts);
+                Assert.AreEqual(leftTris.Length / 3, lockedTris);
+
+                var cfg0 = DecimationMasks.Configuration(masks);
+                var sig0 = DecimationMasks.ContentSignature(masks);
+
+                var options = MeshSimplifierOptions.Default;
+                options.PreserveBorderEdges = false;
+                MeshSimplifier.SimplifyWithReport(
+                    combined,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = leftTris.Length / 3 + 6 },
+                    options,
+                    null,
+                    simplified,
+                    selection);
+
+                Assert.AreEqual(leftTris.Length / 3, simplified.GetTriangles(0).Length / 3,
+                    "Protected material slot 0 must retain 100% of its triangles.");
+                Assert.Less(simplified.GetTriangles(1).Length / 3, rightTris.Length / 3,
+                    "Unprotected material slot 1 must still simplify.");
+
+                mask.MaterialSlotIndices.Add(1);
+                Assert.AreNotEqual(cfg0, DecimationMasks.Configuration(masks));
+                Assert.AreNotEqual(sig0, DecimationMasks.ContentSignature(masks));
+
+                // Fail-safe on missing or empty material slots
+                var invalidMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new System.Collections.Generic.List<int> { 99 },
+                };
+                Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(combined, invalidMask, out _, out _));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Selected material slot 99"));
+                var failSafe = DecimationMasks.Resolve(renderer, combined, new[] { invalidMask })!;
+                Assert.AreEqual(verts.Length, failSafe.Count, "Missing material slot must fail safe by keeping all vertices protected.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(left);
+                Object.DestroyImmediate(right);
+                Object.DestroyImmediate(combined);
+                Object.DestroyImmediate(simplified);
+                DecimationMasks.Clear();
+            }
+        }
     }
 }

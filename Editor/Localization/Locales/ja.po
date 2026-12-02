@@ -1121,3 +1121,84 @@ msgstr "{0:N0} 件選択 · {1:N0} 件表示"
 
 msgid "Meshia options UI asset could not be loaded."
 msgstr "MeshiaオプションのUIアセットを読み込めませんでした。"
+
+msgid "Protect material slots"
+msgstr "マテリアルスロットを保護"
+
+msgid "Material slots"
+msgstr "マテリアルスロット"
+
+msgid "{0:N0} verts · {1:N0} tris locked"
+msgstr "{0:N0} 頂点 · {1:N0} 三角形を保護"
+
+msgid "{0:N0} verts · {1:N0} tris"
+msgstr "{0:N0} 頂点 · {1:N0} 三角形"
+
+msgid "Select material slots..."
+msgstr "マテリアルスロットを選択..."
+
+msgid "Select material slots ({0:N0})..."
+msgstr "マテリアルスロットを選択（{0:N0}件）..."
+
+msgid "{0:N0} / {1:N0} slots"
+msgstr "{0:N0} / {1:N0} スロット"
+
+msgid "This mesh has no material slots."
+msgstr "このメッシュにはマテリアルスロットがありません。"
+
+msgid "Select material slots or remove this entry. This mesh is kept unchanged."
+msgstr "マテリアルスロットを選択するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "Some selected material slots are missing. This mesh is kept unchanged."
+msgstr "選択したマテリアルスロットの一部が見つかりません。メッシュは削減されません。"
+
+msgid "Protects all vertices in the selected material slots."
+msgstr "選択したマテリアルスロット内のすべての頂点を保護します。"
+
+msgid "Select Material Slots"
+msgstr "マテリアルスロットを選択"
+
+msgid "Select all"
+msgstr "すべて選択"
+
+msgid "Slot {0}"
+msgstr "スロット {0}"
+
+msgid "{0:N0} tris"
+msgstr "{0:N0} 三角形"
+
+msgid "Unmapped meshes in last build"
+msgstr "前回ビルドの未登録メッシュ"
+
+msgid "{0}: {1:N0} triangles in last build (not in Meshia)."
+msgstr "{0}: 前回ビルドで {1:N0} 三角形（Meshia未登録）。"
+
+msgid "{0}: {1:N0} triangles in last build (generated during build)."
+msgstr "{0}: 前回ビルドで {1:N0} 三角形（ビルド時に生成）。"
+
+msgid "Add to Meshia"
+msgstr "Meshiaに追加"
+
+msgid "Add mesh to Meshia"
+msgstr "メッシュをMeshiaに追加"
+
+msgid "Protected areas"
+msgstr "保護領域"
+
+msgid "Skinning / joint protection"
+msgstr "スキニング・関節保護"
+
+msgid "Max Surface Deviation ({0:0.##} mm)"
+msgstr "元の表面からのずれの上限（{0:0.##} mm）"
+
+msgid "Preserve Border Edges"
+msgstr "境界エッジを保持"
+
+msgid "Hit floor (+{0:N0} above target). Active limits: {1}."
+msgstr "下限に達しています（目標より +{0:N0}）。主な制約: {1}。"
+
+msgid "Hit floor (+{0:N0} above target)."
+msgstr "下限に達しています（目標より +{0:N0}）。"
+
+msgid "Uses stricter default surface deviation (0.5 mm) than other meshes."
+msgstr "他のメッシュより厳しい既定の表面ずれ上限（0.5 mm）が設定されています。"

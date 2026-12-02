@@ -19,12 +19,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     internal partial class MeshiaCascadingAvatarMeshSimplifierEditor : UnityEditor.Editor
     {
         [Serializable]
+        internal sealed class UnmappedBuildRenderer
+        {
+            public string Name = string.Empty;
+            public string AvatarRelativePath = string.Empty;
+            public int TriangleCount;
+            public bool GeneratedInBuild;
+        }
+
+        [Serializable]
         private sealed class AllocationSnapshot
         {
             public int[] Counts = Array.Empty<int>();
             public int[] Outputs = Array.Empty<int>();
             public string Settings = string.Empty;
             public string[] EntrySettings = Array.Empty<string>();
+            public UnmappedBuildRenderer[] UnmappedRenderers = Array.Empty<UnmappedBuildRenderer>();
         }
 
         private readonly struct BuildAnalysisResult

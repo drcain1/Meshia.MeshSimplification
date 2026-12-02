@@ -35,6 +35,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 try
                 {
                     itemRoot.BindProperty(entryProperty);
+                    var protectedAreasField = itemRoot.Q<PropertyField>("ProtectedAreasField");
+                    DecimationMaskDrawer.BindProtectedAreasDefaults(protectedAreasField, () =>
+                    {
+                        if (this == null || target == null || itemRoot.userData is not int itemIndex) return null;
+                        serializedObject.Update();
+                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return null;
+                        return EntriesProperty.GetArrayElementAtIndex(itemIndex)
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.ProtectedAreas));
+                    });
                     LocalizationProvider.BindEnum(algorithmField,
                         entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Algorithm)));
                     itemRoot.userData = index;
@@ -237,7 +246,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             itemRoot.Q<Button>("PreviewUvsButton").style.display = display;
             itemRoot.Q<PropertyField>("OptionsField").style.display = display;
             var protectedAreasField = itemRoot.Q<PropertyField>("ProtectedAreasField");
-            if (protectedAreasField != null) protectedAreasField.style.display = display;
+            if (protectedAreasField != null)
+            {
+                protectedAreasField.style.display = display;
+                if (expanded)
+                {
+                    DecimationMaskDrawer.BindProtectedAreasDefaults(protectedAreasField, () =>
+                    {
+                        if (this == null || target == null || itemRoot.userData is not int itemIndex) return null;
+                        serializedObject.Update();
+                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return null;
+                        return EntriesProperty.GetArrayElementAtIndex(itemIndex)
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.ProtectedAreas));
+                    });
+                }
+            }
             itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout").style.display = display;
             UpdateAlgorithmOptionAvailability(itemRoot);
         }

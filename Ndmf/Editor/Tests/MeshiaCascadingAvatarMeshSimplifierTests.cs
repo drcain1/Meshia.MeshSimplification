@@ -3,6 +3,7 @@
 using NUnit.Framework;
 using Meshia.MeshSimplification.Ndmf.Editor;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace Meshia.MeshSimplification.Ndmf.Tests
 {
@@ -149,6 +150,140 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     76644,
                     analyzedEstimate,
                     analyzedFinal));
+        }
+
+        [Test]
+        public void ShouldDescribeFloorLimitersAndStricterDefaultsInBudgetBreakdown()
+        {
+            var previousLocale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var go = new GameObject("Floor hint test", typeof(MeshRenderer));
+            try
+            {
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                var entry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(go.GetComponent<MeshRenderer>())
+                {
+                    Enabled = true,
+                    Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem,
+                    TargetTriangleCount = 1000,
+                };
+                entry.ProtectedAreas.Add(new DecimationMask { Enabled = true, Kind = DecimationMaskKind.MaterialSlots });
+
+                var floorHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1450, hasLooserPeerDeviation: true);
+                StringAssert.Contains("+450 above target", floorHint);
+                StringAssert.Contains("Protected areas", floorHint);
+                StringAssert.Contains("Max Surface Deviation (0.5 mm)", floorHint);
+                StringAssert.Contains("Preserve Border Edges", floorHint);
+
+                var stricterHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1000, hasLooserPeerDeviation: true);
+                StringAssert.Contains("stricter default surface deviation (0.5 mm)", stricterHint);
+
+                entry.Options.FaQem.MaxSurfaceDeviation = 0.002f;
+                Assert.AreEqual(string.Empty,
+                    MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1000, hasLooserPeerDeviation: true));
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
+            }
+        }
+
+        [Test]
+        public void ShouldSurfaceUnmappedSurvivingBuildRenderersAndAddThemToMeshia()
+        {
+            var previousLocale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var previousPreviewDepth = nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth;
+            nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousPreviewDepth + 1;
+            var avatar = new GameObject("Unmapped build renderer test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var mapped = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            mapped.name = "MappedCube";
+            mapped.transform.SetParent(avatar.transform);
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            // Inactive toggleable clothing is skipped by RefreshEntries.
+            var unmapped = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            unmapped.name = "UnmappedSphere";
+            unmapped.transform.SetParent(avatar.transform);
+            unmapped.SetActive(false);
+            var inspector = UnityEditor.Editor.CreateEditor(component);
+            // Simulate build-only generated meshes added after RefreshEntries (during NDMF build).
+            var generated = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            generated.name = "GeneratedBlocker";
+            generated.transform.SetParent(avatar.transform);
+            var aaoMerged = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            aaoMerged.name = "$$AAO_AUTO_MERGE_SKINNED_MESH_0";
+            aaoMerged.transform.SetParent(avatar.transform);
+            const System.Reflection.BindingFlags inst = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            const System.Reflection.BindingFlags stat = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            var type = inspector.GetType();
+            var key = (string)type.GetMethod("GetBuildAnalysisResultKey", stat)!.Invoke(null, new object[] { component })!;
+            try
+            {
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                var root = inspector.CreateInspectorGUI();
+                var mappedSet = new System.Collections.Generic.HashSet<Renderer> { mapped.GetComponent<Renderer>() };
+                var preBuildPaths = new System.Collections.Generic.Dictionary<Renderer, string>
+                {
+                    [mapped.GetComponent<Renderer>()] = "MappedCube",
+                    [unmapped.GetComponent<Renderer>()] = "UnmappedSphere",
+                };
+                var collected = MeshiaCascadingAvatarMeshSimplifierEditor.CollectUnmappedBuildRenderers(
+                    avatar, mappedSet, preBuildPaths, out var totalTris);
+                Assert.Greater(totalTris, 0);
+                Assert.AreEqual(2, collected.Length, "Must capture scene-backed UnmappedSphere + GeneratedBlocker and ignore MappedCube & $$AAO_.");
+                Assert.AreEqual("UnmappedSphere", collected[0].Name);
+                Assert.IsFalse(collected[0].GeneratedInBuild);
+                Assert.AreEqual("GeneratedBlocker", collected[1].Name);
+                Assert.IsTrue(collected[1].GeneratedInBuild);
+
+                var allocations = type.GetMethod("CaptureAllocations", inst)!.Invoke(inspector, null)!;
+                allocations.GetType().GetField("Outputs")!.SetValue(allocations, new[] { 12 });
+                allocations.GetType().GetField("UnmappedRenderers")!.SetValue(allocations, collected);
+                var analysisType = type.GetNestedType("BuildAnalysisResult", System.Reflection.BindingFlags.NonPublic)!;
+                var rev = (int)type.GetProperty("CurrentAnalysisRevision", stat)!.GetValue(null)!;
+                var analysis = System.Activator.CreateInstance(
+                    analysisType,
+                    inst | System.Reflection.BindingFlags.Public,
+                    null,
+                    new[] { (object)totalTris, totalTris, rev, null, allocations },
+                    null)!;
+                type.GetMethod("StoreBuildAnalysisResult", stat)!.Invoke(null, new object[] { component, analysis });
+
+                root.Q<UnityEngine.UIElements.Foldout>("BudgetBreakdown").value = true;
+                type.GetMethod("RefreshBudgetGuidance", inst)!.Invoke(inspector, new object[] { root });
+
+                var unmappedRows = root.Query<UnityEngine.UIElements.VisualElement>("UnmappedBudgetMeshRow").ToList();
+                Assert.AreEqual(2, unmappedRows.Count);
+                StringAssert.Contains("UnmappedSphere", unmappedRows[0].Q<UnityEngine.UIElements.Label>().text);
+                var addButton = unmappedRows[0].Q<UnityEngine.UIElements.Button>();
+                Assert.IsNotNull(addButton);
+                Assert.AreEqual("Add to Meshia", addButton.text);
+                StringAssert.Contains("GeneratedBlocker", unmappedRows[1].Q<UnityEngine.UIElements.Label>().text);
+                Assert.IsNull(unmappedRows[1].Q<UnityEngine.UIElements.Button>(), "Build-generated meshes must not show an Add button.");
+
+                typeof(UnityEngine.UIElements.Clickable)
+                    .GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(addButton.clickable, new object?[] { null, 0 });
+
+                Assert.AreEqual(2, component.Entries.Count);
+                Assert.AreSame(unmapped, component.Entries[1].RendererObjectReference.Get(component));
+                var remainingUnmapped = root.Query<UnityEngine.UIElements.VisualElement>("UnmappedBudgetMeshRow").ToList();
+                Assert.AreEqual(1, remainingUnmapped.Count, "Once added, UnmappedSphere must disappear while GeneratedBlocker remains.");
+                StringAssert.Contains("GeneratedBlocker", remainingUnmapped[0].Q<UnityEngine.UIElements.Label>().text);
+            }
+            finally
+            {
+                ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", stat)!.GetValue(null)!).Remove(key);
+                UnityEditor.SessionState.EraseString(key);
+                UnityEditor.Undo.ClearUndo(component);
+                Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
+                nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousPreviewDepth;
+            }
         }
     }
 }
