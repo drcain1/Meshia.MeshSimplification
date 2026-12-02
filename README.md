@@ -71,7 +71,7 @@ Use each row's controls to tune the result:
 
 With **Auto Adjust** on, lowering a slider returns allocation to other unlocked meshes; raising it takes allocation from them. Undo restores the edit and redistribution together. FA-QEM reuses calculations for repeated slider edits, though the first edit or a change to cuts or protections may take longer.
 
-**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it restores the starting allocations. Use **Find ways to reduce** to review the largest contributors. Turning a protection off is always a separate choice.
+**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it restores the starting allocations. Use **Find ways to reduce** to review the largest contributors, unmapped surviving meshes (with **Add to Meshia** for scene-backed meshes), and protection-floor hints. Turning a protection off is always a separate choice.
 
 ### Presets and protection
 
@@ -81,7 +81,7 @@ Presets set how much change simplification can make. They leave algorithms, tria
 | --- | --- |
 | **Conservative** | Tight shape limits, automatic bone-weight protection for deforming meshes, and joint-vertex protection. Retains more geometry. |
 | **Aggressive** | Looser shape limits. Keeps deformation and joint protection on detected hand/finger and hair meshes, and meshes named `Body` or `Face`; disables it on other meshes. |
-| **Extreme** | The same selection as Aggressive, with more surface movement allowed on the other meshes for further reduction. |
+| **Extreme** | The same selection as Aggressive, with more surface movement allowed on the other meshes—and on unlocked regions of explicitly masked `Body`/`Face` meshes—for further reduction. |
 
 Detection uses bone weights, humanoid mappings, and common names. Check the selected meshes, especially on custom rigs. Applying a preset does not enable an excluded face.
 
@@ -95,20 +95,21 @@ Green does not mean every setting is equally strict. A loose surface limit still
 
 ### Keeping texture details and shape
 
-#### Protected areas: painted masks & blendshapes (experimental beta)
+#### Protected areas: painted masks, blendshapes & material slots (experimental beta)
 
-Use **Protected areas** when one mesh contains both an area you want to reduce and an area you want Meshia to leave unchanged, such as a face with tracking blendshapes or a clothing shrink region. Each entry supports **Painted texture** or **BlendShape** mode, and multiple entries combine on the same mesh.
+Use **Protected areas** when one mesh contains both an area you want to reduce and an area you want Meshia to leave unchanged, such as a face with tracking blendshapes, a face material slot on a combined body mesh, or a clothing shrink region. Each entry supports **Painted texture**, **BlendShape**, or **Material slots** mode, and multiple entries combine on the same mesh.
 
 1. Use **FA-QEM** and open the mesh's **cogwheel → Protected areas (experimental)**. Add an entry and choose **Mode**:
    - **Painted texture:** Choose the **Material slot** and assign a mask texture (**Create** and **Edit** use the optional [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor); imported masks also work without it). Paint **white to keep geometry unchanged** and **black to allow reduction**, then **Save** in the painter. Unsaved brush strokes do not affect Meshia's preview or build.
    - **BlendShape:** Choose **All blendshapes**, **Selected blendshapes** (via the searchable picker), or **Name filter** (comma-separated substrings or `*`/`?` wildcards such as `vrc.v_*, Eye*`). Adjust **Move threshold (mm)** (`0.01` default; `0` protects any moved vertex) and optionally **Expand area (mm)** to grow protection along the connected mesh surface around moved vertices across UV seams without jumping air gaps.
-2. Use **Show area** to inspect the protected triangles in the Scene view. Adjust the triangle slider, check expressions and movement, and run **Analyze Build** before uploading.
+   - **Material slots:** Choose one or more **Material slots** (via the searchable picker) to leave those entire submeshes unchanged without creating a mask texture—for example, protecting face/eye material slots while reducing the rest of a shared `Body` mesh.
+2. Check the live locked vertex/triangle count summary and use **Show area** to inspect the protected triangles in the Scene view. Adjust the triangle slider, check expressions and movement, and run **Analyze Build** before uploading.
 
-Painted masks use **UV0** and apply per material slot; triangles touching white paint and coincident seam vertices can expand the protected boundary, overlapping UV islands share the painted selection, and gray paint is a threshold rather than a gradual strength. BlendShape entries inspect all frames of matched blendshapes directly on the mesh (and also protect coincident seam vertices).
+Painted masks use **UV0** and apply per material slot; triangles touching white paint and coincident seam vertices can expand the protected boundary, overlapping UV islands share the painted selection, and gray paint is a threshold rather than a gradual strength. BlendShape entries inspect all frames of matched blendshapes directly on the mesh, and both BlendShape and Material slots entries also protect coincident seam vertices.
 
 **Unprotected areas are not forced to shrink:** border, shape, texture-mapping, and deformation protections can still retain geometry. Protected areas remain active even with Extreme or the gray protection icon; disable the entry to release it. A heavily protected mesh may not reach its target.
 
-This beta supports protected areas with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape selections, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
+This beta supports protected areas with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape or material-slot selections, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
 
 #### Texture mapping
 
@@ -225,7 +226,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 **自動調整** がオンの場合、スライダーを下げると他の固定されていないメッシュへ配分を戻し、上げると他のメッシュから配分を移します。「元に戻す」で編集と再配分をまとめて取り消せます。FA-QEM は繰り返しのスライダー操作で計算を再利用しますが、初回やカット・保護設定を変えた後は時間がかかる場合があります。
 
-**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は開始時の配分に戻します。**削減方法を確認** で三角形数の多いメッシュを確認できます。保護を自動で解除することはありません。
+**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は開始時の配分に戻します。**削減方法を確認** で三角形数の多いメッシュ、Meshia に未登録のまま残っているメッシュ（シーン上のメッシュは **Meshiaに追加** から追加可能）、保護による削減下限のヒントを確認できます。保護を自動で解除することはありません。
 
 ### プリセットと保護
 
@@ -235,7 +236,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 | --- | --- |
 | **弱（Conservative）** | 形状の変化を厳しく制限し、変形するメッシュのボーンウェイトと関節付近の頂点を保護します。残る三角形数は多めになります。 |
 | **中（Aggressive）** | 形状の制限を緩めます。検出された手・指・髪のメッシュと、`Body`・`Face` という名前のメッシュでは変形と関節の保護を維持し、それ以外ではオフにします。 |
-| **強（Extreme）** | 「中」と同じ対象を保護し、それ以外のメッシュでは表面の移動をさらに許容して削減しやすくします。 |
+| **強（Extreme）** | 「中」と同じ対象を保護し、それ以外のメッシュ（および保護する領域を明示した `Body`・`Face` メッシュの非保護部分）では表面の移動をさらに許容して削減しやすくします。 |
 
 検出にはボーンウェイト、ヒューマノイドの対応情報、一般的な名前を使います。独自のリグなどでは、選ばれたメッシュを確認してください。プリセットを適用しても、対象外にした顔が有効になることはありません。
 
@@ -249,20 +250,21 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 ### テクスチャの細部と形状を保つ
 
-#### 保護する領域：ペイントマスク・ブレンドシェイプ（実験的ベータ）
+#### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット（実験的ベータ）
 
-フェイストラッキング用の顔や衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ** または **ブレンドシェイプ** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
+フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
 
 1. **FA-QEM** を選び、メッシュの **歯車 → 保護する領域（実験的）** に項目を追加して **方式** を選びます。
    - **ペイントテクスチャ：** **マテリアルスロット** とマスク画像を指定します（作成・編集には任意の [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor) を利用でき、導入していなくても用意した画像を指定できます）。**白は変更せず保持、黒は軽量化を許可**する領域です。塗り終えたらペイント画面で **Save** を押してください。未保存の描画は Meshia のプレビューやビルドに反映されません。
    - **ブレンドシェイプ：** **すべてのブレンドシェイプ**、**選択したブレンドシェイプ**（検索付きピッカー）、または **名前フィルター**（カンマ区切りの部分一致や `vrc.v_*, Eye*` のような `*`/`?` ワイルドカード）を選べます。**移動しきい値 (mm)**（初期値 `0.01`、`0` で移動する全頂点を保護）や、必要に応じて **範囲を拡張 (mm)** を指定すると、移動頂点の周囲をメッシュ表面に沿って UV シームをまたいで拡張保護します（離れたパーツへ空間を飛び越えて広がることはありません）。
-2. **領域を表示** で保護される三角形をシーンビュー上で確認し、スライダーで調整します。表情や動きを確認して、アップロード前に **ビルド解析** を実行してください。
+   - **マテリアルスロット：** 検索付きピッカーで1つ以上の **マテリアルスロット** を選ぶと、マスク画像を作らずにそのサブメッシュ全体を保護できます（共有の `Body` メッシュで顔や目のマテリアルだけを残したい場合などに便利です）。
+2. 固定される頂点数・三角形数のリアルタイム表示と **領域を表示** で保護される三角形をシーンビュー上で確認し、スライダーで調整します。表情や動きを確認して、アップロード前に **ビルド解析** を実行してください。
 
-ペイントマスクは **UV0** を使い、マテリアルスロットごとに適用されます。白に触れる三角形全体や同じ位置のシーム頂点も保護するため、塗った範囲より境界が広がる場合があります。UV が重なる部分は同時に選択され、灰色はしきい値で判定されます。ブレンドシェイプ保護は一致したシェイプの全フレームを対象にし、同じ位置のシーム頂点も合わせて保護します。
+ペイントマスクは **UV0** を使い、マテリアルスロットごとに適用されます。白に触れる三角形全体や同じ位置のシーム頂点も保護するため、塗った範囲より境界が広がる場合があります。UV が重なる部分は同時に選択され、灰色はしきい値で判定されます。ブレンドシェイプ保護は一致したシェイプの全フレームを対象にし、ブレンドシェイプ保護・マテリアルスロット保護でも同じ位置のシーム頂点を合わせて保護します。
 
 **保護対象外にしても必ず削減されるわけではありません。** 境界・形状・テクスチャ・変形の保護は引き続き適用されます。プリセット「強」や灰色の保護アイコンでも、保護する領域の設定は維持されます。解除する場合は該当項目をオフにしてください。保護する範囲が広いと目標数まで減らせない場合があります。
 
-このベータの保護領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ指定が空・不一致の場合や、ペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
+このベータの保護領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ・マテリアルスロットの指定が空・不一致の場合や、ペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
 
 #### テクスチャ
 

@@ -119,6 +119,40 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.5` adds **Material slots** protection, live protected-area
+vertex/triangle statistics, cleaner new-mask defaults, and actionable
+**BudgetBreakdown** diagnostics for unmapped meshes and protection floors.
+
+- **Material slots protection mode**: adds `MaterialSlots` alongside **Painted
+  texture** and **BlendShape** under **Protected areas (experimental)**, with a
+  searchable multi-select picker so entire submeshes (such as face/eye materials
+  on a combined `Body` mesh) can be protected directly without creating a mask
+  texture, while also locking coincident seam vertices.
+- **Live locked vertex/triangle counts & mask defaults**: displays a cached live
+  summary of locked vertices and triangles across all mask modes alongside
+  **Show area**; initializes newly added `ProtectedAreas` entries with proper
+  defaults (`Enabled = true`, `BlendShapeMode = Selected`, `0.01 mm` move
+  threshold, `0 mm` expand area) without touching existing saved masks; and
+  guards `DecimationMasks.MaskSignature` against Unity fake-null references.
+- **BudgetBreakdown diagnostics**: surfaces surviving build renderers that are
+  not yet tracked by Meshia—offering a one-click **Add to Meshia** button for
+  scene-backed meshes and fixed-cost display for build-generated meshes—and adds
+  actionable floor and stricter-default hints when protection limits further
+  reduction.
+- **Extreme preset on masked Body/Face meshes**: allows **Extreme** to relax
+  `MaxSurfaceDeviation` to `2 mm` on unprotected regions of explicitly masked
+  `Body`/`Face` meshes while keeping masked regions locked. Includes full
+  English and Japanese localizations and updated `README.md` documentation.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**462 / 462** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 6 new MaterialSlots, mask-defaults,
+BudgetBreakdown unmapped-renderer/hint, and Extreme masked-mesh preset tests).
+`vpm.py release-check` and all **13 / 13** distribution tests passed.
+This remains a prerelease; no new VRChat in-game or published-feed installation
+test is claimed, and published archive/feed verification remain separate release
+gates.
+
 Version `1.3.0-beta.4` fixes cascading inspector measurement state for disabled
 meshes and preserves build analysis estimates across reversible mesh toggles.
 
