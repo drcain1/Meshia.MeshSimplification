@@ -928,7 +928,7 @@ msgid "Preserve texture mapping"
 msgstr "テクスチャの歪みを抑える"
 
 msgid "Helps texture patterns keep their shape as triangles are removed. Experimental: check the shape, shading and movement after changing it."
-msgstr "ポリゴン削減時の模様の歪みを抑えます。実験的な機能です。変更後は形状、陰影、動きを確認してください。"
+msgstr "ポリゴン削減時にUVのずれによるテクスチャの模様の歪みを抑えます。実験的な機能です。変更後は形状、陰影、動きを確認してください。"
 
 msgid "Strength"
 msgstr "強さ"
@@ -943,10 +943,10 @@ msgid "High"
 msgstr "強"
 
 msgid "Choose Low, Medium or High. Higher strength gives texture patterns more influence during simplification. Moving this slider replaces a custom strength with a preset."
-msgstr "弱・中・強から選びます。強くすると模様の保持をより重視します。スライダーを動かすと、カスタム値は選んだプリセットに置き換わります。"
+msgstr "弱・中・強から選びます。強くすると軽量化時にテクスチャの模様（UV）の保持をより重視します。スライダーを動かすと、カスタム値は選んだプリセットに置き換わります。"
 
 msgid "Choose a strength preset, or enter a custom value beside it."
-msgstr "強さのプリセットを選ぶか、隣の数値欄に任意の値を入力します。"
+msgstr "テクスチャ保護の強さのプリセットを選ぶか、隣の数値欄に任意の値を入力します。"
 
 msgid "Low = 1000, Medium = 5000, High = 10000. Enter another value for Custom. Zero disables the extra UV calculation."
 msgstr "弱 = 1000、中 = 5000、強 = 10000。それ以外の値はカスタムになります。0 にすると追加の UV 計算を無効にします。"
