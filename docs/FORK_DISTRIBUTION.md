@@ -119,6 +119,49 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.8` adds paired thin-shell collapse and normal-aware surface
+envelope validation to eliminate poke-through artifacts on thin double-walled
+cloth under aggressive/extreme budgets, and graduates **Protected areas** out
+of experimental status.
+
+- **Paired thin-shell collapse**: adds Burst-compatible thin-shell detection
+  (`FaQemThinShellPairs`) and synchronized Master/Follower collapse handling in
+  FA-QEM. Opposite-facing double-walled shells (such as solidified skirts,
+  petticoats, and frills within `0.01%–0.32%` of mesh diagonal, propagated
+  across reversed-winding triangle twins up to `0.45%` for components of at
+  least 16 pairs) collapse both walls atomically with symmetric protection
+  sharing, survivor pinning at mixed paired/unpaired boundaries, strict
+  normal-flip/skinning/topology guards on the follower wall, and bit-exact
+  replay/analysis-batch parity (`PairedWithNext`).
+- **Normal-aware surface envelope (`ContainsFacing`)**: updates
+  `FaQemSurfaceEnvelope` checks during FA-QEM edge collapse so sampled face
+  centers must lie within `MaxSurfaceDeviation` of an original triangle facing
+  the same hemisphere, preventing thin front-wall triangles from passing the
+  deviation guard against an opposite-facing back wall.
+- **Extreme preset deviation rebalance**: adjusts `ExtremeOpenTargetMeters`
+  from `2.2 mm` to `3.0 mm` (within the existing `[0.0020, 0.0050]` relative
+  clamps) so **Extreme** continues to reach `70,000` cleanly after removing
+  opposite-wall envelope cheating while keeping paired double-walled cloth
+  free of poke-through.
+- **`Protected areas` graduation & docs cleanup**: removes the `(experimental)`
+  label from **Protected areas** across the inspector UI and EN/JA
+  localizations (unifying Japanese wording to `保護する領域`), removes stale
+  `"beta"` wording in `README.md`, updates automatic joint-protection docs to
+  include wrists and ankles alongside elbows and knees, and resolves an
+  unfocused-Editor timing race in `DecimationMaskTests`.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**486 / 486** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 5 new tests covering
+`ContainsFacing`, curved double-walled thin-shell collapse without
+poke-through, air-gap non-pairing, symmetric paired-wall protection, and
+bit-exact replay/analysis-batch parity), plus live NDMF **Analyze Build** and
+visual render checks across representative multi-mesh avatars.
+`vpm.py release-check` and all **13 / 13** distribution tests passed. This
+remains a prerelease; no new VRChat in-game or published-feed installation test
+is claimed, and published archive/feed verification remain separate release
+gates.
+
 Version `1.3.0-beta.7` improves avatar protection preset accuracy, expands
 surgical limb joint protection, enables tiered protection-bounded FA-QEM budget
 fitting, and fixes the cascading inspector **Reset** action.
