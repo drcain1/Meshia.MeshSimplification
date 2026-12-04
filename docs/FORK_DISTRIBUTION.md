@@ -119,6 +119,60 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.7` improves avatar protection preset accuracy, expands
+surgical limb joint protection, enables tiered protection-bounded FA-QEM budget
+fitting, and fixes the cascading inspector **Reset** action.
+
+- **Role-based protection presets & surgical limb joints**: replaces binary
+  preset detection with explicit role classification (`Face`, `Body`, `Hands`,
+  `Hair`, `Clothing`, `Rigid`, `FallbackProtected`) using `VRCAvatarDescriptor`
+  face/eyelid links, facial blendshape detection, Modular Avatar `MergeArmature`
+  bone resolution, dominant hand/finger weight ratios (eliminating long-sleeve
+  cuff false positives and bone-name substring collisions), and expanded EN/JA
+  hair detection across renderer, mesh, ancestor prefab, material, and weighted
+  bone names. Expands exact two-sided `AutomaticJointProtection` pairs from 4 to
+  8 (adding wrists and ankles alongside elbows and knees) while **Aggressive**
+  and **Extreme** narrow `PreserveJointTransitions` on `Body`/`Hands` to hand
+  and finger bones.
+- **World-scaled deviation & mask-aware Extreme relaxation**: normalizes
+  `MaxSurfaceDeviation` against mesh world bounds diagonal within safe relative
+  clamps for open clothing (**Aggressive** `~1.0 mm`, **Extreme** `~2.2 mm`),
+  unmasked hair under **Extreme** (`~1.5 mm`, retaining `AutoDeforming` weight
+  and border guards), and unprotected regions of enabled, configured
+  `ProtectedAreas` masks under **Extreme**.
+- **Tiered protection-bounded FA-QEM budget fitting**: upgrades
+  `MeasuredMeshBudget` reduction planning to three-tier proportional
+  water-filling (`0–25%` across all unlocked meshes, then `25–50%` and down to
+  each mesh's measured `FaQemCountProfile` protection floor for guarded FA-QEM
+  entries with `MaxSurfaceDeviation > 0`), allowing avatars with heavily
+  floored hair cards or unmapped meshes to reach `70,000` cleanly without
+  rolling back on the 25% per-run cap while keeping unprotected and non-FA-QEM
+  meshes capped at 25%.
+- **Preset UI feedback, unit accuracy, & Reset fix**: highlights the matching
+  active preset button, displays a localized role summary beneath the preset
+  row, inherits the active preset when clicking **Add to Meshia** on unmapped
+  meshes, displays actual `MaxSurfaceDeviation` fractions alongside approximate
+  world-space millimeters in tooltips and floor hints, and fixes **Reset** to
+  restore allocations, exclusions, locks, initial protection options, and
+  joint-bone defaults in a single Undo step while clearing stale build analysis
+  and refreshing the inspector immediately (preserving each mesh's algorithm and
+  `ProtectedAreas`). Includes updated English/Japanese localizations and
+  `README.md` documentation.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**481 / 481** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 10 new test cases covering
+sleeve-cuff filtering, bone-substring exclusions, ancestor/material hair
+detection, renamed facial-blendshape detection, configured-mask guards,
+world-scaled deviation clamps, active-preset detection, **Add to Meshia** preset
+inheritance, 8-pair wrist/ankle joint protection, full **Reset** + Undo
+restoration, and tiered FA-QEM protection-bounded reduction fitting), plus live
+NDMF **Analyze Build** verification across representative multi-mesh avatars.
+`vpm.py release-check` and all **13 / 13** distribution tests passed. This
+remains a prerelease; no new VRChat in-game or published-feed installation test
+is claimed, and published archive/feed verification remain separate release
+gates.
+
 Version `1.3.0-beta.6` significantly accelerates **Analyze Build** and improves
 automatic budget fitting accuracy and infeasibility reporting.
 
