@@ -197,6 +197,19 @@ namespace Meshia.MeshSimplification
             return result;
         }
 
+        // Same-hemisphere envelope query for face samples: prevents a front-facing
+        // triangle on a thin double-walled shell from passing the surface limit by
+        // snapping onto the opposite-facing back wall.
+        internal readonly bool ContainsFacing(double3 point, double3 unitNormal)
+        {
+            if (!nodes.IsCreated) return true;
+            if (nodes.Length == 0 || !math.all(math.isfinite(point))) return false;
+            if (double.IsPositiveInfinity(toleranceSquared)) return true;
+            if (!math.all(math.isfinite(unitNormal)) || math.lengthsq(unitNormal) <= 1e-24d)
+                return Contains(point);
+            return ContainsFacingUncached(point, unitNormal);
+        }
+
         [SkipLocalsInit]
         readonly bool ContainsUncached(double3 point)
         {
@@ -231,6 +244,43 @@ namespace Meshia.MeshSimplification
                 for (var i = node.Start; i < end; i++)
                 {
                     if (IsPointWithinPackedTriangle(point, packedTriangles[i], toleranceSquared)) return true;
+                }
+            }
+            return false;
+        }
+
+        [SkipLocalsInit]
+        readonly bool ContainsFacingUncached(double3 point, double3 unitNormal)
+        {
+            if (BoundsDistanceSquared(nodes[0], point) > toleranceSquared) return false;
+            Span<int> stack = stackalloc int[64];
+            var stackCount = 0;
+            stack[stackCount++] = 0;
+            while (stackCount > 0)
+            {
+                var node = nodes[stack[--stackCount]];
+                if (node.Count == 0)
+                {
+                    var left = BoundsDistanceSquared(nodes[node.Left], point);
+                    var right = BoundsDistanceSquared(nodes[node.Right], point);
+                    if (left <= right)
+                    {
+                        if (right <= toleranceSquared) stack[stackCount++] = node.Right;
+                        if (left <= toleranceSquared) stack[stackCount++] = node.Left;
+                    }
+                    else
+                    {
+                        if (left <= toleranceSquared) stack[stackCount++] = node.Left;
+                        if (right <= toleranceSquared) stack[stackCount++] = node.Right;
+                    }
+                    continue;
+                }
+                var end = node.Start + node.Count;
+                for (var i = node.Start; i < end; i++)
+                {
+                    var tri = packedTriangles[i];
+                    if (tri.NormalLengthSq <= 0d || math.dot(tri.Normal, unitNormal) <= 0d) continue;
+                    if (IsPointWithinPackedTriangle(point, tri, toleranceSquared)) return true;
                 }
             }
             return false;

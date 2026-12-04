@@ -462,7 +462,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 window.Show();
                 for (var i = 0; i < 5; i++) yield return null;
                 var field = root.Query<UnityEditor.UIElements.PropertyField>().Where(f => f.bindingPath == "ProtectedAreas").First();
-                Assert.AreEqual("保護する領域（実験的）", field.label);
+                Assert.AreEqual("保護する領域", field.label);
             }
             finally
             {
@@ -981,6 +981,9 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
 
                 var sizeField = singleList.Q<TextField>(className: "unity-list-view__size-field");
                 Assert.IsNotNull(sizeField, "Bound ListView should expose the array size TextField.");
+                var syncDeadline = UnityEditor.EditorApplication.timeSinceStartup + 2.0;
+                while (sizeField.value != "1" && UnityEditor.EditorApplication.timeSinceStartup < syncDeadline)
+                    yield return null;
                 sizeField.value = "3";
                 for (var i = 0; i < 2; i++) yield return null;
 

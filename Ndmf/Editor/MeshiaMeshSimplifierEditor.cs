@@ -31,7 +31,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             visualTreeAsset.CloneTree(root);
-            var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas (experimental)");
+            var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas");
             root.Add(protectedAreasField);
             LocalizationProvider.Bind(root, Repaint);
             LocalizationProvider.SetMinimum(root.Q<FloatField>("TargetValueField"), 0f);

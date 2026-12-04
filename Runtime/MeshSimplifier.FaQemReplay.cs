@@ -15,6 +15,7 @@ namespace Meshia.MeshSimplification
         internal float3 Position;
         internal float2 Uv;
         internal bool SolvedUv;
+        internal bool PairedWithNext;
     }
 
     public partial struct MeshSimplifier

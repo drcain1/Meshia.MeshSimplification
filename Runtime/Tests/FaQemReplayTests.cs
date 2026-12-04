@@ -332,6 +332,55 @@ namespace Meshia.MeshSimplification.Tests
             Assert.AreEqual(190, incTarget);
         }
 
+        [Test]
+        public async Task PairedThinShell_ReplayAndAnalysisBatchMatchFreshSimplificationBitForBit()
+        {
+            FaQemReplayCache.Clear();
+            var source = FaQemTopologyTests.CreateCurvedThinShellMesh(gridX: 8, gridY: 8, thickness: 0.0004f, facingInwardAirGap: false);
+            var deltaV = new Vector3[source.vertexCount];
+            for (var i = 0; i < deltaV.Length; i++) deltaV[i] = new Vector3(0f, 0.002f, 0f);
+            source.AddBlendShapeFrame("RuffleLift", 100f, deltaV, null, null);
+            source.RecalculateTangents();
+            var expected = new Mesh();
+            var replayed = new Mesh();
+            var batched = new Mesh();
+            try
+            {
+                var options = Options();
+                options.FaQem.MaxSurfaceDeviation = 0.0035f;
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, options);
+
+                // Include odd / mid-pair targets (e.g., 254, 198, 142) to verify atomic Master+Follower replay parity.
+                foreach (var targetCount in new[] { 256, 254, 252, 198, 142, 140, 100, 0 })
+                {
+                    var target = new MeshSimplificationTarget
+                    {
+                        Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                        Value = targetCount,
+                    };
+                    MeshSimplifier.Simplify(source, target, options, null, expected);
+                    await plan.WriteAsync(targetCount, replayed);
+                    AssertMeshesIdentical(expected, replayed, "Paired thin-shell replay at " + targetCount);
+                    Assert.IsTrue(plan.Counts.TryGetOutput(targetCount, out var profileOut));
+                    Assert.AreEqual(expected.triangles.Length / 3, profileOut, "Profile count at " + targetCount);
+
+                    var profiles = new List<FaQemCountProfile>();
+                    MeshSimplifier.SimplifyBatchForAnalysis(
+                        new[] { (source, target, options, (System.Collections.BitArray)null, batched) },
+                        profiles, null, recordFullProfilesForFullDetail: true);
+                    AssertMeshesIdentical(expected, batched, "Paired thin-shell analysis batch at " + targetCount);
+                }
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(expected);
+                Object.DestroyImmediate(replayed);
+                Object.DestroyImmediate(batched);
+            }
+        }
+
         private static void AssertMeshesIdentical(Mesh expected, Mesh actual, string label)
         {
             CollectionAssert.AreEqual(expected.vertices, actual.vertices, label + " vertices");

@@ -980,9 +980,6 @@ msgstr "Auto also preserves knee and elbow support on mapped humanoid joints whe
 msgid "Select bones for manual joint preservation. An empty selection adds no manual protection. Automatic knee/elbow support and cut-contact protection are independent."
 msgstr "Select bones for manual joint preservation. An empty selection adds no manual protection. Automatic knee/elbow support and cut-contact protection are independent."
 
-msgid "Protected areas (experimental)"
-msgstr "Protected areas (experimental)"
-
 msgid "Protect painted area"
 msgstr "Protect painted area"
 

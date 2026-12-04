@@ -32,7 +32,12 @@ namespace Meshia.MeshSimplification
             public float3 Position;
             public float2 Uv;
             public bool SolvedUv;
+            public int FollowerA, FollowerB;
+            public int FollowerRevisionA, FollowerRevisionB;
+            public float3 FollowerPosition;
             public double Cost;
+
+            public readonly bool HasFollower => FollowerA >= 0;
 
             public readonly int CompareTo(FaQemCandidate other)
             {
@@ -57,9 +62,10 @@ namespace Meshia.MeshSimplification
             {
                 UseFaQem = true;
                 var changed = false;
+                var pendingPairedFollowup = false;
                 foreach (var step in FaQemReplaySteps)
                 {
-                    if (TriangleCount <= targetTriangleCount) break;
+                    if (!pendingPairedFollowup && TriangleCount <= targetTriangleCount) break;
                     if (IsExplicitlyProtected(step.A) || IsExplicitlyProtected(step.B))
                         throw new InvalidOperationException("Cached reduction conflicts with protected areas.");
                     ApplyMerge(new VertexMerge
@@ -75,6 +81,7 @@ namespace Meshia.MeshSimplification
                         VertexTexCoord0Buffer[step.A] = uv;
                         changed = true;
                     }
+                    pendingPairedFollowup = step.PairedWithNext;
                 }
                 if (changed && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
                 UseFaQem = false;
@@ -108,6 +115,10 @@ namespace Meshia.MeshSimplification
                 center, scale, settings.MaxSurfaceDeviation > 0 ? settings.MaxSurfaceDeviation :
                     hasCutOverlap ? double.PositiveInfinity : 0);
             InitializeFaQemSeamFlags(seamFlags, settings.PreserveAttributeSeams, center, scale);
+            using var thinShell = new FaQemThinShellPairs(
+                VertexPositionBuffer, VertexNormalBuffer, Triangles,
+                DiscardedVertex, DiscardedTriangle, VertexContainingTriangles,
+                center, scale, !Options.AllowUnsafeGeometry);
             UseFaQem = true;
             using var revisions = new NativeArray<int>(VertexPositionBuffer.Length, Allocator.Temp, NativeArrayOptions.ClearMemory);
             // The queue can grow as stale candidates await removal. Reclaim
@@ -115,8 +126,9 @@ namespace Meshia.MeshSimplification
             using var queue = new NativeMinPriorityQueue<FaQemCandidate>(math.max(1, TriangleCount * 3), Allocator.Persistent);
             using var topologyWorkspace = new FaQemTopology.Workspace(Allocator.Temp);
             using var affectedVertices = new NativeHashSet<int>(64, Allocator.Temp);
+            using var affectedTwinSync = new NativeList<int>(64, Allocator.Temp);
             using var affectedEdges = new NativeHashSet<int2>(384, Allocator.Temp);
-            BuildFaQemCandidates(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, center, scale, settings, envelope);
+            BuildFaQemCandidates(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, in thinShell, center, scale, settings, envelope);
             var changedUv = false;
             while (TriangleCount > targetTriangleCount && queue.TryDequeue(out var candidate))
             {
@@ -128,11 +140,34 @@ namespace Meshia.MeshSimplification
                     !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
                     !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
 
+                FaQemCandidate followerCandidate = default;
+                if (candidate.HasFollower)
+                {
+                    if (IsDiscardedVertex(candidate.FollowerA) || IsDiscardedVertex(candidate.FollowerB) ||
+                        candidate.FollowerRevisionA != revisions[candidate.FollowerA] ||
+                        candidate.FollowerRevisionB != revisions[candidate.FollowerB] ||
+                        !FaQemTopology.LinkConditionLocal(new int2(candidate.FollowerA, candidate.FollowerB), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
+                        IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings) ||
+                        !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale)) continue;
+                    followerCandidate = new FaQemCandidate
+                    {
+                        A = candidate.FollowerA, B = candidate.FollowerB,
+                        RevisionA = candidate.FollowerRevisionA, RevisionB = candidate.FollowerRevisionB,
+                        Position = candidate.FollowerPosition,
+                        FollowerA = -1, FollowerB = -1,
+                        Cost = candidate.Cost,
+                    };
+                    var followerEnvelope = ((seamFlags[candidate.FollowerA] | seamFlags[candidate.FollowerB]) & FaQemCutOverlapVertex) != 0
+                        ? envelope : default;
+                    if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, followerEnvelope, seamFlags)) continue;
+                }
+
                 RecordFaQemCollapse(candidate);
                 if (RecordFaQemReplay) FaQemReplaySteps.Add(new FaQemReplayStep
                 {
                     A = candidate.A, B = candidate.B, Position = candidate.Position,
-                    Uv = candidate.Uv, SolvedUv = candidate.SolvedUv
+                    Uv = candidate.Uv, SolvedUv = candidate.SolvedUv,
+                    PairedWithNext = candidate.HasFollower,
                 });
                 var survivor = candidate.A;
                 var removed = candidate.B;
@@ -156,11 +191,52 @@ namespace Meshia.MeshSimplification
                     VertexTexCoord0Buffer[survivor] = uv;
                     changedUv = true;
                 }
-                if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
                 sourceQuadrics.ElementAt(survivor) = sourceQuadrics[survivor] + sourceQuadrics[removed];
                 if (uvQuadrics.Length != 0)
                     uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
                 CollectFaQemStarVertices(survivor, affectedVertices);
+
+                if (candidate.HasFollower)
+                {
+                    thinShell.Offset.ElementAt(survivor) = 0.5f * (thinShell.Offset[survivor] + thinShell.Offset[removed]);
+                    RecordFaQemCollapse(followerCandidate);
+                    if (RecordFaQemReplay) FaQemReplaySteps.Add(new FaQemReplayStep
+                    {
+                        A = followerCandidate.A, B = followerCandidate.B, Position = followerCandidate.Position,
+                        Uv = default, SolvedUv = false, PairedWithNext = false,
+                    });
+                    var fSurvivor = followerCandidate.A;
+                    var fRemoved = followerCandidate.B;
+                    seamFlags.ElementAt(fSurvivor) |= (byte)(seamFlags[fRemoved] & FaQemCutOverlapVertex);
+                    CollectFaQemStarVertices(fSurvivor, affectedVertices);
+                    CollectFaQemStarVertices(fRemoved, affectedVertices);
+                    ApplyMerge(new VertexMerge
+                    {
+                        VertexAIndex = fSurvivor,
+                        VertexBIndex = fRemoved,
+                        VertexAVersion = VertexVersions[fSurvivor],
+                        VertexBVersion = VertexVersions[fRemoved],
+                        Position = followerCandidate.Position,
+                        Cost = (float)math.min(candidate.Cost, float.MaxValue),
+                    });
+                    sourceQuadrics.ElementAt(fSurvivor) = sourceQuadrics[fSurvivor] + sourceQuadrics[fRemoved];
+                    if (uvQuadrics.Length != 0)
+                        uvQuadrics.ElementAt(fSurvivor) = uvQuadrics[fSurvivor] + uvQuadrics[fRemoved];
+                    CollectFaQemStarVertices(fSurvivor, affectedVertices);
+                }
+
+                if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
+                if (thinShell.HasPairs)
+                {
+                    affectedTwinSync.Clear();
+                    foreach (var affectedVertex in affectedVertices)
+                    {
+                        var tw = thinShell.Twin[affectedVertex];
+                        if (tw >= 0 && !IsDiscardedVertex(tw)) affectedTwinSync.Add(tw);
+                    }
+                    for (var ti = 0; ti < affectedTwinSync.Length; ti++)
+                        affectedVertices.Add(affectedTwinSync[ti]);
+                }
                 // Revisions must be advanced for the complete change set
                 // before any replacement candidates are queued. Queueing
                 // during the first pass creates entries that become
@@ -175,7 +251,7 @@ namespace Meshia.MeshSimplification
                 foreach (var affectedVertex in affectedVertices)
                     CollectFaQemOneRingEdges(affectedEdges, affectedVertex);
                 foreach (var edge in affectedEdges)
-                    EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, edge, center, scale, settings, envelope);
+                    EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, in thinShell, edge, center, scale, settings, envelope);
             }
             if (changedUv && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
             UseFaQem = false;
@@ -335,7 +411,7 @@ namespace Meshia.MeshSimplification
         }
 
         void BuildFaQemCandidates(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, NativeArray<FaQemUvQuadric> uvQuadrics,
-            NativeArray<int> revisions, NativeArray<byte> seamFlags,
+            NativeArray<int> revisions, NativeArray<byte> seamFlags, in FaQemThinShellPairs thinShell,
             double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope)
         {
             using var edges = new NativeHashSet<int2>(math.max(1, TriangleCount * 3), Allocator.Temp);
@@ -349,7 +425,7 @@ namespace Meshia.MeshSimplification
             }
             foreach (var edge in edges)
             {
-                EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, edge, center, scale, settings, envelope);
+                EnqueueFaQemCandidate(queue, sourceQuadrics, uvQuadrics, revisions, seamFlags, in thinShell, edge, center, scale, settings, envelope);
             }
         }
 
@@ -386,31 +462,108 @@ namespace Meshia.MeshSimplification
             }
         }
 
+        readonly bool TryEvaluateFaQemFollowerPlacement(int followerA, int followerB, float3 followerWorld,
+            FaQemQuadric followerQ, NativeArray<FaQemUvQuadric> uvQuadrics, NativeArray<byte> seamFlags,
+            double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope, bool hasEnvelopeCheck,
+            out double followerCost)
+        {
+            followerCost = 0d;
+            if (!math.all(math.isfinite(followerWorld))) return false;
+            var followerNorm = ((double3)followerWorld - center) / scale;
+            var cost = followerQ.Evaluate(followerNorm);
+            if (settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
+                cost += settings.AreaWeight * ComputeFaQemAreaCost(new int2(followerA, followerB), followerNorm, center, scale);
+            if (uvQuadrics.Length != 0)
+            {
+                var uv = PredictFaQemMergedUv(followerA, followerB, followerWorld);
+                var uvCost = (uvQuadrics[followerA] + uvQuadrics[followerB]).ComputeError(followerNorm, (double2)uv);
+                if (!math.isfinite(uvCost) || uvCost < -1e-8d) return false;
+                cost += settings.ExperimentalUvWeight * math.max(0d, uvCost);
+            }
+            if (!IsSkinningCollapseValid(followerA, followerB, followerWorld, out var skinningPenalty, (float)scale)) return false;
+            if (Options.SkinningProtection.Enabled)
+                cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty;
+            if (!math.isfinite(cost)) return false;
+            var followerCandidate = new FaQemCandidate
+            {
+                A = followerA, B = followerB, Position = followerWorld,
+                FollowerA = -1, FollowerB = -1, Cost = math.max(0d, cost),
+            };
+            // Master already satisfies the surface envelope and Follower stays rigidly
+            // coupled to Master by the local shell thickness vector; enforce Follower's
+            // normal-flip and degenerate-face checks (plus cut-overlap envelope if active)
+            // so slight offset curvature does not reject valid synchronized collapses.
+            var followerEnvelope = ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0
+                ? envelope : default;
+            if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, followerEnvelope, seamFlags)) return false;
+            followerCost = math.max(0d, cost);
+            return true;
+        }
+
         void EnqueueFaQemCandidate(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, NativeArray<FaQemUvQuadric> uvQuadrics,
-            NativeArray<int> revisions, NativeArray<byte> seamFlags, int2 edge, double3 center, double scale, FaQemOptions settings,
+            NativeArray<int> revisions, NativeArray<byte> seamFlags, in FaQemThinShellPairs thinShell, int2 edge, double3 center, double scale, FaQemOptions settings,
             FaQemSurfaceEnvelope envelope)
         {
             if (edge.x == edge.y || IsDiscardedVertex(edge.x) || IsDiscardedVertex(edge.y) ||
                 IsFaQemProtected(edge.x, edge.y, seamFlags, settings)) return;
+
+            var isPaired = false;
+            var pinToSurvivor = false;
+            var followerA = -1;
+            var followerB = -1;
+            var followerOffset = float3.zero;
+            FaQemQuadric followerQ = default;
+            if (thinShell.HasPairs)
+            {
+                var sideA = thinShell.Side[edge.x];
+                var sideB = thinShell.Side[edge.y];
+                if (sideA == FaQemThinShellPairs.SideFollower && sideB == FaQemThinShellPairs.SideFollower) return;
+                if (sideA != sideB)
+                {
+                    // Never collapse directly between a Master vertex and a Follower vertex.
+                    if (sideA >= 0 && sideB >= 0) return;
+                    // On a boundary between a paired thin-shell vertex and an unpaired vertex,
+                    // merge the unpaired vertex into the paired vertex without moving the paired
+                    // vertex, preserving thin-shell spacing without creating a frozen fence.
+                    if (sideB >= 0) edge = new int2(edge.y, edge.x);
+                    pinToSurvivor = true;
+                }
+                else if (sideA == FaQemThinShellPairs.SideMaster)
+                {
+                    followerA = thinShell.Twin[edge.x];
+                    followerB = thinShell.Twin[edge.y];
+                    if (followerA < 0 || followerB < 0 || followerA == followerB ||
+                        IsDiscardedVertex(followerA) || IsDiscardedVertex(followerB) ||
+                        FaQemTopology.CountIncidentFacesLocal(new int2(followerA, followerB), Triangles, DiscardedTriangle, VertexContainingTriangles) <= 0 ||
+                        IsFaQemProtected(followerA, followerB, seamFlags, settings)) return;
+                    followerOffset = 0.5f * (thinShell.Offset[edge.x] + thinShell.Offset[edge.y]);
+                    followerQ = sourceQuadrics[followerA] + sourceQuadrics[followerB];
+                    isPaired = true;
+                }
+            }
+
             // Topology is validated when a current candidate is popped.
             var q = sourceQuadrics[edge.x] + sourceQuadrics[edge.y];
             var a = ((double3)VertexPositionBuffer[edge.x] - center) / scale;
             var b = ((double3)VertexPositionBuffer[edge.y] - center) / scale;
             if (!FaQemMath.IsCollapsibleEdge(a, b)) return;
-            var optimal = q.TrySolve(out var solved) ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
-            var best = new FaQemCandidate { Cost = double.PositiveInfinity };
+            var optimal = pinToSurvivor ? a : q.TrySolve(out var solved) ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
+            var best = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
             var hasEnvelopeCheck = !Options.AllowUnsafeGeometry &&
-                (settings.MaxSurfaceDeviation > 0f || ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0);
+                (settings.MaxSurfaceDeviation > 0f ||
+                 ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
+                 (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
+            var attemptCount = pinToSurvivor ? 1 : (hasEnvelopeCheck || isPaired ? 4 : 1);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope rejects it, try endpoints and midpoint before giving up.
             // Queue the alternative at its actual cost, not the rejected cost.
-            for (var attempt = 0; attempt < (hasEnvelopeCheck ? 4 : 1); attempt++)
+            for (var attempt = 0; attempt < attemptCount; attempt++)
             {
                 var position = attempt == 0 ? optimal : attempt == 1 ? a : attempt == 2 ? b : (a + b) * 0.5d;
                 var cost = q.Evaluate(position);
                 if (settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                     cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, position, center, scale);
-                var world = (float3)(position * scale + center);
+                var world = pinToSurvivor ? VertexPositionBuffer[edge.x] : (float3)(position * scale + center);
                 if (uvQuadrics.Length != 0)
                 {
                     var uv = PredictFaQemMergedUv(edge.x, edge.y, world);
@@ -422,12 +575,29 @@ namespace Meshia.MeshSimplification
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty;
                 if (!math.isfinite(cost) || !math.all(math.isfinite(world))) continue;
-                var candidate = new FaQemCandidate { A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y], Position = world, Cost = math.max(0d, cost) };
+                var masterCost = math.max(0d, cost);
+                var candidate = new FaQemCandidate
+                {
+                    A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y],
+                    Position = world, FollowerA = -1, FollowerB = -1, Cost = masterCost,
+                };
                 if (hasEnvelopeCheck && !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
+                if (isPaired)
+                {
+                    var followerWorld = world + followerOffset;
+                    if (!TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
+                        seamFlags, center, scale, settings, envelope, hasEnvelopeCheck, out var followerCost)) continue;
+                    candidate.FollowerA = followerA;
+                    candidate.FollowerB = followerB;
+                    candidate.FollowerRevisionA = revisions[followerA];
+                    candidate.FollowerRevisionB = revisions[followerB];
+                    candidate.FollowerPosition = followerWorld;
+                    candidate.Cost = 0.5d * (masterCost + followerCost);
+                }
                 if (candidate.Cost < best.Cost) best = candidate;
                 if (attempt == 0) break;
             }
-            if (settings.ExperimentalJointUv && uvQuadrics.Length != 0 &&
+            if (!pinToSurvivor && settings.ExperimentalJointUv && uvQuadrics.Length != 0 &&
                 !PreservedVertexPredicator.IsPreserved(edge.x) && !PreservedVertexPredicator.IsPreserved(edge.y))
             {
                 var uvQuadric = uvQuadrics[edge.x] + uvQuadrics[edge.y];
@@ -448,11 +618,32 @@ namespace Meshia.MeshSimplification
                         IsSkinningCollapseValid(edge.x, edge.y, world, out var penalty, (float)scale))
                     {
                         if (Options.SkinningProtection.Enabled) cost += Options.SkinningProtection.Strength * penalty * penalty;
-                        var candidate = new FaQemCandidate { A = edge.x, B = edge.y,
+                        var masterCost = math.max(0d, cost);
+                        var candidate = new FaQemCandidate
+                        {
+                            A = edge.x, B = edge.y,
                             RevisionA = revisions[edge.x], RevisionB = revisions[edge.y], Position = world,
-                            Uv = (float2)jointUv, SolvedUv = true, Cost = math.max(0d, cost) };
-                        if (math.isfinite(cost) && candidate.Cost < best.Cost &&
-                            IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) best = candidate;
+                            Uv = (float2)jointUv, SolvedUv = true,
+                            FollowerA = -1, FollowerB = -1, Cost = masterCost,
+                        };
+                        var valid = math.isfinite(cost) &&
+                            IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags);
+                        if (valid && isPaired)
+                        {
+                            var followerWorld = world + followerOffset;
+                            valid = TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
+                                seamFlags, center, scale, settings, envelope, true, out var followerCost);
+                            if (valid)
+                            {
+                                candidate.FollowerA = followerA;
+                                candidate.FollowerB = followerB;
+                                candidate.FollowerRevisionA = revisions[followerA];
+                                candidate.FollowerRevisionB = revisions[followerB];
+                                candidate.FollowerPosition = followerWorld;
+                                candidate.Cost = 0.5d * (masterCost + followerCost);
+                            }
+                        }
+                        if (valid && candidate.Cost < best.Cost) best = candidate;
                     }
                 }
             }
@@ -702,16 +893,17 @@ namespace Meshia.MeshSimplification
                 var oldCross = math.cross(p1 - origin, p2 - origin);
                 var newCross = math.cross(p1 - merged, p2 - merged);
                 if (!math.all(math.isfinite(newCross)) || math.lengthsq(newCross) <= 1e-24d) return true;
-                if (math.dot(math.normalizesafe(oldCross), math.normalizesafe(newCross)) < minNormalDot) return true;
+                var newNormal = math.normalizesafe(newCross);
+                if (math.dot(math.normalizesafe(oldCross), newNormal) < minNormalDot) return true;
                 // Checking only the replacement vertex misses new triangles
-                // that cut across a curved source surface. This is a sampled
-                // one-sided envelope, not a continuous collision guarantee.
+                // that cut across a curved source surface. Use same-hemisphere
+                // checks so opposite walls of a thin shell cannot mask drift.
                 var faceEnvelope = ((seamFlags[vertex] | seamFlags[opponent] | seamFlags[i1] | seamFlags[i2]) & FaQemCutOverlapVertex) != 0
                     ? envelope.WithTolerance(FaQemCutOverlapTolerance) : envelope;
-                if (!faceEnvelope.Contains((merged + p1) * 0.5d) ||
-                    !faceEnvelope.Contains((merged + p2) * 0.5d) ||
-                    !faceEnvelope.Contains((p1 + p2) * 0.5d) ||
-                    !faceEnvelope.Contains((merged + p1 + p2) / 3d)) return true;
+                if (!faceEnvelope.ContainsFacing((merged + p1) * 0.5d, newNormal) ||
+                    !faceEnvelope.ContainsFacing((merged + p2) * 0.5d, newNormal) ||
+                    !faceEnvelope.ContainsFacing((p1 + p2) * 0.5d, newNormal) ||
+                    !faceEnvelope.ContainsFacing((merged + p1 + p2) / 3d, newNormal)) return true;
             }
             return false;
         }

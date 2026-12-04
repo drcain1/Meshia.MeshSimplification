@@ -95,11 +95,11 @@ Green does not mean every setting is equally strict. A loose surface limit still
 
 ### Keeping texture details and shape
 
-#### Protected areas: painted masks, blendshapes & material slots (experimental beta)
+#### Protected areas: painted masks, blendshapes & material slots
 
 Use **Protected areas** when one mesh contains both an area you want to reduce and an area you want Meshia to leave unchanged, such as a face with tracking blendshapes, a face material slot on a combined body mesh, or a clothing shrink region. Each entry supports **Painted texture**, **BlendShape**, or **Material slots** mode, and multiple entries combine on the same mesh.
 
-1. Use **FA-QEM** and open the mesh's **cogwheel → Protected areas (experimental)**. Add an entry and choose **Mode**:
+1. Use **FA-QEM** and open the mesh's **cogwheel → Protected areas**. Add an entry and choose **Mode**:
    - **Painted texture:** Choose the **Material slot** and assign a mask texture (**Create** and **Edit** use the optional [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor); imported masks also work without it). Paint **white to keep geometry unchanged** and **black to allow reduction**, then **Save** in the painter. Unsaved brush strokes do not affect Meshia's preview or build.
    - **BlendShape:** Choose **All blendshapes**, **Selected blendshapes** (via the searchable picker), or **Name filter** (comma-separated substrings or `*`/`?` wildcards such as `vrc.v_*, Eye*`). Adjust **Move threshold (mm)** (`0.01` default; `0` protects any moved vertex) and optionally **Expand area (mm)** to grow protection along the connected mesh surface around moved vertices across UV seams without jumping air gaps.
    - **Material slots:** Choose one or more **Material slots** (via the searchable picker) to leave those entire submeshes unchanged without creating a mask texture—for example, protecting face/eye material slots while reducing the rest of a shared `Body` mesh.
@@ -109,7 +109,7 @@ Painted masks use **UV0** and apply per material slot; triangles touching white 
 
 **Unprotected areas are not forced to shrink:** border, shape, texture-mapping, and deformation protections can still retain geometry. Protected areas remain active even with Extreme or the gray protection icon; disable the entry to release it. A heavily protected mesh may not reach its target.
 
-This beta supports protected areas with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape or material-slot selections, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
+Protected areas are supported with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape or material-slot selections, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
 
 #### Texture mapping
 
@@ -127,7 +127,7 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 
 - **Preserve Border Edges** helps keep open edges such as hems, necklines, and hair-card outlines intact. **Lock Coincident Split Vertices** helps prevent cracks at split seams. Both start on.
 - **Maximum Surface Deviation** limits movement away from the original surface. Start at **0.0005** if a mesh develops holes or dents. Smaller positive values protect more; larger values allow more change. **0 disables this limit.** Values are relative to each mesh's size, so one value will not suit every mesh.
-- **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee and elbow transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
+- **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
 
 Tighter protection can leave more triangles than requested. Give a sensitive mesh more of the budget and reduce another one instead. Check moving poses: an acceptable resting shape does not prove that a knee, elbow, or expression will deform well.
 
@@ -250,11 +250,11 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 ### テクスチャの細部と形状を保つ
 
-#### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット（実験的ベータ）
+#### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット
 
 フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
 
-1. **FA-QEM** を選び、メッシュの **歯車 → 保護する領域（実験的）** に項目を追加して **方式** を選びます。
+1. **FA-QEM** を選び、メッシュの **歯車 → 保護する領域** に項目を追加して **方式** を選びます。
    - **ペイントテクスチャ：** **マテリアルスロット** とマスク画像を指定します（作成・編集には任意の [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor) を利用でき、導入していなくても用意した画像を指定できます）。**白は変更せず保持、黒は軽量化を許可**する領域です。塗り終えたらペイント画面で **Save** を押してください。未保存の描画は Meshia のプレビューやビルドに反映されません。
    - **ブレンドシェイプ：** **すべてのブレンドシェイプ**、**選択したブレンドシェイプ**（検索付きピッカー）、または **名前フィルター**（カンマ区切りの部分一致や `vrc.v_*, Eye*` のような `*`/`?` ワイルドカード）を選べます。**移動しきい値 (mm)**（初期値 `0.01`、`0` で移動する全頂点を保護）や、必要に応じて **範囲を拡張 (mm)** を指定すると、移動頂点の周囲をメッシュ表面に沿って UV シームをまたいで拡張保護します（離れたパーツへ空間を飛び越えて広がることはありません）。
    - **マテリアルスロット：** 検索付きピッカーで1つ以上の **マテリアルスロット** を選ぶと、マスク画像を作らずにそのサブメッシュ全体を保護できます（共有の `Body` メッシュで顔や目のマテリアルだけを残したい場合などに便利です）。
@@ -264,7 +264,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 **保護対象外にしても必ず削減されるわけではありません。** 境界・形状・テクスチャ・変形の保護は引き続き適用されます。プリセット「強」や灰色の保護アイコンでも、保護する領域の設定は維持されます。解除する場合は該当項目をオフにしてください。保護する範囲が広いと目標数まで減らせない場合があります。
 
-このベータの保護領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ・マテリアルスロットの指定が空・不一致の場合や、ペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
+保護する領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ・マテリアルスロットの指定が空・不一致の場合や、ペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
 
 #### テクスチャ
 
@@ -282,7 +282,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 - **境界エッジを保持** は、裾・襟ぐり・板状の髪などの開いた境界を保ちます。**同じ位置にある分離頂点の固定** は、分離したシームに亀裂ができるのを抑えます。どちらも初期値はオンです。
 - **元の表面からのずれの上限（Maximum Surface Deviation）** は、元の表面からの移動を制限します。穴やへこみができる場合は **0.0005** を目安にしてください。小さい正の値ほど厳しく、大きい値ほど変化を許容します。**0 は制限なし**です。メッシュの大きさに対する比率なので、同じ値がすべてのメッシュに適するわけではありません。
-- **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
+- **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
 
 保護を強めると、指定した数より多くの三角形が残る場合があります。崩れやすいメッシュには多めに配分し、別のメッシュで削減量を確保してください。静止状態で問題なくても、膝・肘・表情を動かした状態で確認が必要です。
 

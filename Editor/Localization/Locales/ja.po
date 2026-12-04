@@ -975,9 +975,6 @@ msgstr "自動設定では、対応するヒューマノイドの膝・肘をメ
 msgid "Select bones for manual joint preservation. An empty selection adds no manual protection. Automatic knee/elbow support and cut-contact protection are independent."
 msgstr "手動で関節を保護するボーンを選択します。未選択の場合、手動の保護は追加しません。膝・肘の自動保護とカット接触部の保護は別に適用されます。"
 
-msgid "Protected areas (experimental)"
-msgstr "保護する領域（実験的）"
-
 msgid "Protect painted area"
 msgstr "塗った領域を保護"
 
@@ -1189,7 +1186,7 @@ msgid "Add mesh to Meshia"
 msgstr "メッシュをMeshiaに追加"
 
 msgid "Protected areas"
-msgstr "保護領域"
+msgstr "保護する領域"
 
 msgid "Skinning / joint protection"
 msgstr "スキニング・関節保護"

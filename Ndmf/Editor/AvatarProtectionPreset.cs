@@ -54,7 +54,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private const float AggressiveOpenMinFrac = 0.0010f;
         private const float AggressiveOpenMaxFrac = 0.0025f;
 
-        private const float ExtremeOpenTargetMeters = 0.0022f;
+        private const float ExtremeOpenTargetMeters = 0.0030f;
         private const float ExtremeOpenMinFrac = 0.0020f;
         private const float ExtremeOpenMaxFrac = 0.0050f;
 
