@@ -119,6 +119,45 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.9` fixes misleading polygon counts when adding
+**Meshia Cascading Avatar Mesh Simplifier** for the first time, prevents
+spurious automatic target slashing during initial Inspector binding, and
+polishes live Inspector localization and Japanese texture-mapping tooltips.
+
+- **Accurate unanalyzed first-start state**:
+  - Prevents `AutoAdjustEnabledToggle` from firing its value-changed callback
+    during initial UI Toolkit `Bind` (`false → true`), stopping first-time
+    component addition and Inspector re-selection from silently calling
+    `AdjustQuality()`, slashing enabled mesh allocations down to ~70,000, or
+    recording a spurious `"Adjust Quality"` Undo step before any calculation.
+  - Keeps unanalyzed components explicitly marked `Build result: not analyzed`
+    and `Analyze to check the final triangle count.` instead of displaying
+    partial active-mesh preview totals (`Last preview estimate`) or
+    uncalibrated `AAO estimate` totals before a build analysis exists.
+  - Tracks per-node ownership (`TriangleCountOwners`) in
+    `MeshiaMeshSimplifierPreviewBase` so disposing a preview node clears stale
+    cached preview counts without erasing a live successor node's counts during
+    refresh.
+  - Parks unmeasured per-mesh sliders (`displayed < 0`) at `highValue` instead
+    of `0`, keeps unmeasured sliders and integer fields disabled while showing
+    `—`, skips cached preview fallback while preview work is pending, and
+    replaces placeholder UXML defaults (`42` / `99999`) with `0`.
+- **Live `Protected areas` ListView localization & Japanese wording polish**:
+  - Updates `LocalizationProvider` and `DecimationMaskDrawer` so switching
+    languages live in the Inspector immediately re-localizes `Protected areas`
+    ListView headers and controls, and clarifies Japanese UV/texture-mapping
+    tooltips and `README.md` descriptions.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**489 / 489** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including new regression tests for first-time
+component addition, preview cache disposal ownership, and live `Protected areas`
+ListView localization), plus live first-start Inspector verification on a
+multi-mesh avatar in Unity. `vpm.py release-check` and all **13 / 13**
+distribution tests passed. This remains a prerelease; no new VRChat in-game or
+published-feed installation test is claimed, and published archive/feed
+verification remain separate release gates.
+
 Version `1.3.0-beta.8` adds paired thin-shell collapse and normal-aware surface
 envelope validation to eliminate poke-through artifacts on thin double-walled
 cloth under aggressive/extreme budgets, and graduates **Protected areas** out
