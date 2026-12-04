@@ -18,7 +18,7 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 
 - **FA-QEM simplification with texture-mapping preservation** to help clothing patterns and shading details survive reduction.
 - **A shared avatar triangle budget**, with automatic allocation based on actual NDMF build measurements and manual control over each mesh.
-- **Per-mesh shape and deformation protection**, including borders, seams, bone weights, and joint support for knees, elbows, and fingers.
+- **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, and material slots).
 - **Support for AAO and Modular Avatar cuts**, plus faster repeated slider edits through reusable FA-QEM previews.
 
 Meshia keeps the existing material assignments and texture images. It changes geometry and can adjust UV coordinates; it does not bake, resize, or compress textures. Skin weights and blendshapes are carried through simplification, but their appearance can change, so check expressions and movement as well as the resting pose.
@@ -81,7 +81,7 @@ Presets set how much change simplification can make. They leave algorithms, tria
 | --- | --- |
 | **Conservative** | Tight shape limits (`0.0005`), strong automatic bone-weight protection, and full joint-transition protection across all meshes. Retains the most geometry. |
 | **Aggressive** | World-scaled shape limits on clothing (`~1 mm`, clamped `0.001–0.0025`). Keeps deformation protection on detected face, anatomical body, hand/glove, and hair meshes—with finger transitions plus exact elbow, knee, wrist, and ankle pairs—while avoiding false positives from long sleeves touching wrists. |
-| **Extreme** | Looser world-scaled shape limits on clothing (`~2.2 mm`, clamped `0.002–0.005`), modest relaxation on hair (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight and border protection kept active, and looser limits on unlocked regions of any explicitly masked protected mesh. |
+| **Extreme** | Looser world-scaled shape limits on clothing (`~3.0 mm`, clamped `0.002–0.005`), modest relaxation on hair (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight and border protection kept active, and looser limits on unlocked regions of any explicitly masked protected mesh. |
 
 Detection combines VRChat face/eyelid descriptor links, facial blendshapes, humanoid coverage, Modular Avatar bone merges, dominant hand/finger weight ratios, and hair prefab/material/bone names. The active matching preset button is highlighted, a role summary appears beneath the preset row, and **Add to Meshia** inherits the active preset. Applying a preset does not enable an excluded face.
 
@@ -173,7 +173,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 
 - **テクスチャの歪みを抑える FA-QEM**：軽量化した際の服の模様や陰影の崩れを抑えます。
 - **アバター全体の三角形数を配分**：NDMF ビルドの実測値を使って自動調整し、メッシュごとの手動調整もできます。
-- **メッシュごとの形状・変形保護**：境界、シーム、ボーンウェイトに加え、膝・肘・指などの関節付近を保護できます。
+- **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット）で部分的な保護ができます。
 - **AAO・Modular Avatar のカットに対応**：FA-QEM のプレビューでは計算結果を再利用し、繰り返しのスライダー操作を高速化しています。
 
 元のマテリアルの割り当てとテクスチャ画像を使います。形状や UV 座標は変わることがありますが、テクスチャのベイク・縮小・圧縮は行いません。ボーンウェイトやブレンドシェイプも引き継ぎますが、見た目が変わる場合があるため、静止状態だけでなく表情や動きも確認してください。
@@ -236,7 +236,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 | --- | --- |
 | **弱（Conservative）** | 厳しい形状上限（`0.0005`）、強い自動ボーンウェイト保護、および全メッシュへの関節保護を適用します。残る三角形数は最も多くなります。 |
 | **中（Aggressive）** | 衣装にはメッシュサイズに応じた表面ずれ上限（約 `1 mm`、`0.001–0.0025` の範囲）を適用します。検出した顔・素体・手/手袋・髪では変形保護を維持し、指の関節に加えて肘・膝・手首・足首をペア単位で保護しつつ、長袖の袖口による誤判定を抑えます。 |
-| **強（Extreme）** | 衣装（約 `2.2 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分で表面の移動をさらに許容し、髪もボーンウェイトと境界の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
+| **強（Extreme）** | 衣装（約 `3.0 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分で表面の移動をさらに許容し、髪もボーンウェイトと境界の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
 
 検出には VRChat のリップシンク／まぶた設定、表情ブレンドシェイプ、ヒューマノイド対応情報、Modular Avatar のボーン結合、手・指のウェイト比率、および髪プレハブ・マテリアル・ボーン名を使用します。一致するプリセットボタンが強調表示され、内訳サマリーが表示されるほか、**Meshiaに追加** でも現在のプリセット設定を引き継ぎます。プリセットを適用しても、対象外にした顔が有効になることはありません。
 
@@ -252,10 +252,10 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 #### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット
 
-フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
+**保護する領域** は、フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
 
 1. **FA-QEM** を選び、メッシュの **歯車 → 保護する領域** に項目を追加して **方式** を選びます。
-   - **ペイントテクスチャ：** **マテリアルスロット** とマスク画像を指定します（作成・編集には任意の [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor) を利用でき、導入していなくても用意した画像を指定できます）。**白は変更せず保持、黒は軽量化を許可**する領域です。塗り終えたらペイント画面で **Save** を押してください。未保存の描画は Meshia のプレビューやビルドに反映されません。
+   - **ペイントテクスチャ：** **マテリアルスロット** とマスク画像を指定します（**作成** と **編集** には任意の [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor) を利用でき、導入していなくても用意した画像を指定できます）。**白は変更せず保持、黒は軽量化を許可**する領域です。塗り終えたらペイント画面で **Save** を押してください。未保存の描画は Meshia のプレビューやビルドに反映されません。
    - **ブレンドシェイプ：** **すべてのブレンドシェイプ**、**選択したブレンドシェイプ**（検索付きピッカー）、または **名前フィルター**（カンマ区切りの部分一致や `vrc.v_*, Eye*` のような `*`/`?` ワイルドカード）を選べます。**移動しきい値 (mm)**（初期値 `0.01`、`0` で移動する全頂点を保護）や、必要に応じて **範囲を拡張 (mm)** を指定すると、移動頂点の周囲をメッシュ表面に沿って UV シームをまたいで拡張保護します（離れたパーツへ空間を飛び越えて広がることはありません）。
    - **マテリアルスロット：** 検索付きピッカーで1つ以上の **マテリアルスロット** を選ぶと、マスク画像を作らずにそのサブメッシュ全体を保護できます（共有の `Body` メッシュで顔や目のマテリアルだけを残したい場合などに便利です）。
 2. 固定される頂点数・三角形数のリアルタイム表示と **領域を表示** で保護される三角形をシーンビュー上で確認し、スライダーで調整します。表情や動きを確認して、アップロード前に **ビルド解析** を実行してください。

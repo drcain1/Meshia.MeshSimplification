@@ -61,7 +61,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static void HookProtectedAreasListView(PropertyField field, ProtectedAreasBindingState state)
         {
             var listView = field.Q<ListView>();
-            if (listView == null || ReferenceEquals(state.BoundListView, listView))
+            if (listView == null)
+                return;
+            if (listView.showFoldoutHeader && !string.IsNullOrEmpty(field.label) && listView.headerTitle != field.label)
+                listView.headerTitle = field.label;
+            if (ReferenceEquals(state.BoundListView, listView))
                 return;
             state.BoundListView = listView;
             listView.itemsAdded += indices => InitializeAddedMasks(state.ResolveProperty?.Invoke(), indices);

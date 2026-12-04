@@ -49,7 +49,13 @@ namespace Meshia.MeshSimplification.Editor.Localization
                     // Unity owns the object-name/None display and refreshes it as values change.
                     // Capturing its child text here would replay the pre-binding placeholder.
                     case ObjectField field: Capture(field.label, text => field.label = text); return;
-                    case PropertyField field: Capture(field.label, text => field.label = text); return;
+                    case PropertyField field:
+                        Capture(field.label, text =>
+                        {
+                            field.label = text;
+                            SyncPropertyFieldLabel(field, text);
+                        });
+                        return;
                     case DropdownField field:
                         Capture(field.label, text => field.label = text);
                         if (field.name == "LanguagePicker")
@@ -118,6 +124,25 @@ namespace Meshia.MeshSimplification.Editor.Localization
                 Localization.LocaleChanged += Refresh;
             }
             Refresh(CurrentLocale);
+        }
+
+        private static void SyncPropertyFieldLabel(PropertyField field, string text)
+        {
+            foreach (var child in field.Children())
+            {
+                switch (child)
+                {
+                    case ListView listView:
+                        if (listView.showFoldoutHeader && listView.headerTitle != text)
+                            listView.headerTitle = text;
+                        listView.Query<IMGUIContainer>().ForEach(container => container.MarkDirtyRepaint());
+                        break;
+                    case Foldout foldout:
+                        if (foldout.text != text)
+                            foldout.text = text;
+                        break;
+                }
+            }
         }
 
         /// <summary>Binds enum indices independently of translated display names.</summary>

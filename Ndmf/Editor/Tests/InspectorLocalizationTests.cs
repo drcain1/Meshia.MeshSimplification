@@ -702,6 +702,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         [UnityTest]
         public IEnumerator AutoAdjustRedistributesBothDirectionsWithoutChangingEditedOrLockedMeshes()
         {
+            var locale = LocalizationProvider.CurrentLocale;
             var avatar = new GameObject("Budget test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
             for (var i = 0; i < 3; i++)
             {
@@ -716,6 +717,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             UnityEditor.Editor inspector = null;
             try
             {
+                LocalizationProvider.CurrentLocale = "en";
                 inspector = UnityEditor.Editor.CreateEditor(component);
                 var root = inspector.CreateInspectorGUI(); window.rootVisualElement.Add(root); window.Show();
                 yield return new WaitForSecondsRealtime(.6f);
@@ -763,6 +765,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Undo.ClearUndo(component); window.Close();
                 if (inspector != null) Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(avatar);
+                LocalizationProvider.CurrentLocale = locale;
             }
         }
 
@@ -1488,6 +1491,148 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 window.Close();
                 if (inspector != null) Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(avatar);
+                LocalizationProvider.CurrentLocale = locale;
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ShouldTranslateProtectedAreasListHeaderAcrossLanguageSwitchesInBothInspectors()
+        {
+            var locale = LocalizationProvider.CurrentLocale;
+            var avatar = new GameObject("Protected areas localization avatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            meshObject.transform.SetParent(avatar.transform);
+            var child = new GameObject("Simplifier");
+            child.transform.SetParent(avatar.transform);
+            var cascade = child.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            cascade.enabled = false;
+            cascade.AutoAdjustEnabled = false;
+            cascade.RefreshEntries();
+
+            var singleObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var single = singleObject.AddComponent<MeshiaMeshSimplifier>();
+            single.enabled = false;
+
+            var window = ScriptableObject.CreateInstance<TestWindow>();
+            UnityEditor.Editor cascadeInspector = null;
+            UnityEditor.Editor singleInspector = null;
+            try
+            {
+                window.position = new Rect(-2000, -2000, 480, 700);
+                window.Show();
+
+                static void AssertProtectedAreasHeader(VisualElement root, string expected, string stage)
+                {
+                    var field = root.Q<UnityEditor.UIElements.PropertyField>("ProtectedAreasField");
+                    Assert.IsNotNull(field, $"[{stage}] ProtectedAreasField must exist.");
+                    Assert.AreEqual(expected, field.label, $"[{stage}] PropertyField.label must match the active locale.");
+                    var listView = field.Q<ListView>();
+                    Assert.IsNotNull(listView, $"[{stage}] ProtectedAreasField must contain a bound ListView.");
+                    Assert.AreEqual(expected, listView.headerTitle, $"[{stage}] ListView.headerTitle must match the active locale.");
+                    var foldout = listView.Q<Foldout>("unity-list-view__foldout-header");
+                    Assert.IsNotNull(foldout, $"[{stage}] ListView must contain a foldout header.");
+                    Assert.AreEqual(expected, foldout.text, $"[{stage}] Visible ListView foldout header text must match the active locale.");
+                }
+
+                IEnumerator WaitForProtectedAreasListView(VisualElement root)
+                {
+                    var deadline = EditorApplication.timeSinceStartup + 3.0;
+                    while (EditorApplication.timeSinceStartup < deadline)
+                    {
+                        window.Repaint();
+                        var field = root.Q<UnityEditor.UIElements.PropertyField>("ProtectedAreasField");
+                        if (field?.Q<ListView>() != null) yield break;
+                        yield return null;
+                    }
+                }
+
+                // 1. Cascading inspector: opened in English, switched to Japanese, then back to English.
+                LocalizationProvider.CurrentLocale = "en";
+                cascadeInspector = UnityEditor.Editor.CreateEditor(cascade);
+                var cascadeRoot = cascadeInspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(cascadeRoot);
+                yield return WaitForProtectedAreasListView(cascadeRoot);
+                cascadeRoot.Q<Toggle>("OptionsToggle").value = true;
+                yield return WaitForProtectedAreasListView(cascadeRoot);
+
+                var beforeJson = EditorJsonUtility.ToJson(cascade);
+                var propChanges = new System.Collections.Generic.List<string>();
+                cascadeRoot.RegisterCallback<UnityEditor.UIElements.SerializedPropertyChangeEvent>(evt =>
+                    propChanges.Add(evt.changedProperty.propertyPath));
+
+                AssertProtectedAreasHeader(cascadeRoot, "Protected areas", "cascade-initial-en");
+                LocalizationProvider.CurrentLocale = "ja";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(cascadeRoot, "保護する領域", "cascade-en-to-ja");
+                Assert.AreEqual(beforeJson, EditorJsonUtility.ToJson(cascade));
+                Assert.IsFalse(propChanges.Any(p => p.Contains("ProtectedAreas")),
+                    "Updating the Protected areas header must not emit a ProtectedAreas SerializedPropertyChangeEvent.");
+
+                LocalizationProvider.CurrentLocale = "en";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(cascadeRoot, "Protected areas", "cascade-ja-to-en");
+
+                // 2. Cascading inspector: opened directly in Japanese, then switched to English.
+                window.rootVisualElement.Clear();
+                Object.DestroyImmediate(cascadeInspector);
+                LocalizationProvider.CurrentLocale = "ja";
+                cascadeInspector = UnityEditor.Editor.CreateEditor(cascade);
+                cascadeRoot = cascadeInspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(cascadeRoot);
+                yield return WaitForProtectedAreasListView(cascadeRoot);
+                cascadeRoot.Q<Toggle>("OptionsToggle").value = true;
+                yield return WaitForProtectedAreasListView(cascadeRoot);
+
+                AssertProtectedAreasHeader(cascadeRoot, "保護する領域", "cascade-fresh-ja");
+                LocalizationProvider.CurrentLocale = "en";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(cascadeRoot, "Protected areas", "cascade-fresh-ja-to-en");
+
+                // 3. Single-mesh inspector: opened in English, switched to Japanese, then back to English.
+                window.rootVisualElement.Clear();
+                LocalizationProvider.CurrentLocale = "en";
+                singleInspector = UnityEditor.Editor.CreateEditor(single);
+                var singleRoot = singleInspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(singleRoot);
+                yield return WaitForProtectedAreasListView(singleRoot);
+
+                AssertProtectedAreasHeader(singleRoot, "Protected areas", "single-initial-en");
+                LocalizationProvider.CurrentLocale = "ja";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(singleRoot, "保護する領域", "single-en-to-ja");
+                LocalizationProvider.CurrentLocale = "en";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(singleRoot, "Protected areas", "single-ja-to-en");
+
+                // 4. Single-mesh inspector: opened directly in Japanese, then switched to English.
+                window.rootVisualElement.Clear();
+                Object.DestroyImmediate(singleInspector);
+                LocalizationProvider.CurrentLocale = "ja";
+                singleInspector = UnityEditor.Editor.CreateEditor(single);
+                singleRoot = singleInspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(singleRoot);
+                yield return WaitForProtectedAreasListView(singleRoot);
+
+                AssertProtectedAreasHeader(singleRoot, "保護する領域", "single-fresh-ja");
+                LocalizationProvider.CurrentLocale = "en";
+                window.Repaint();
+                yield return null;
+                AssertProtectedAreasHeader(singleRoot, "Protected areas", "single-fresh-ja-to-en");
+            }
+            finally
+            {
+                Undo.ClearUndo(cascade);
+                Undo.ClearUndo(single);
+                window.Close();
+                if (cascadeInspector != null) Object.DestroyImmediate(cascadeInspector);
+                if (singleInspector != null) Object.DestroyImmediate(singleInspector);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(singleObject);
                 LocalizationProvider.CurrentLocale = locale;
             }
         }
