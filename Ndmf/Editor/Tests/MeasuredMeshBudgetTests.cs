@@ -1511,6 +1511,152 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             finally { Object.DestroyImmediate(source); }
         }
 
+        [UnityTest]
+        public System.Collections.IEnumerator FirstTimeAddDoesNotAutoSlashAllocationsOrShowBogusPreviewTotal()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(false);
+            var locale = LocalizationProvider.CurrentLocale;
+            LocalizationProvider.CurrentLocale = "en";
+            var avatar = new GameObject("First add fixture", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var renderers = new Renderer[4];
+            for (var i = 0; i < renderers.Length; i++)
+            {
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = "Mesh " + i;
+                cube.transform.SetParent(avatar.transform);
+                renderers[i] = cube.GetComponent<Renderer>();
+            }
+            var settings = new GameObject("Meshia");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.TargetTriangleCount = 20;
+            Assert.IsTrue(component.AutoAdjustEnabled, "New components default to Auto Adjust enabled.");
+            var window = ScriptableObject.CreateInstance<TestWindow>();
+            UnityEditor.Editor inspector = null;
+            var cache = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                var root = inspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(root);
+                window.Show();
+                for (var i = 0; i < 10; i++) yield return null;
+
+                Assert.AreEqual(4, component.Entries.Count);
+                Assert.IsTrue(component.Entries.All(e => e.TargetTriangleCount == 12),
+                    "Opening a newly added component with Auto Adjust on must not silently slash targets before calculation.");
+                Assert.AreEqual("Build result: not analyzed", root.Q<Label>("BuildResultSummary").text);
+                Assert.AreEqual("Analyze to check the final triangle count.", root.Q<Label>("BudgetSummary").text);
+                Assert.AreEqual("Estimated output: analyze to update", root.Q<Label>("AllocationSummary").text);
+
+                var rows = root.Q<ListView>("EntriesListView").Query<TemplateContainer>().ToList()
+                    .Where(item => item.userData is int).ToArray();
+                Assert.IsNotEmpty(rows);
+                foreach (var row in rows)
+                {
+                    Assert.AreEqual(DisplayStyle.None, row.Q<IntegerField>("TargetTriangleCountField").style.display.value);
+                    Assert.AreEqual(DisplayStyle.Flex, row.Q<TextField>("UnknownOutputField").style.display.value);
+                    var slider = row.Q<SliderInt>("TargetTriangleCountSlider");
+                    Assert.IsFalse(slider.enabledSelf, "Unmeasured sliders must stay disabled until a measurement is available.");
+                    Assert.AreEqual(12, slider.value, "Unmeasured sliders must sit at original count, not 0.");
+                }
+
+                // Even if NDMF Preview is active or has partial cached counts, never show a bogus avatar total before Analyze Build.
+                preview.SetWithoutNotify(true);
+                var pendingToken = Editor.Preview.PreviewActivity.Begin(renderers);
+                try
+                {
+                    foreach (var r in renderers) cache[r] = (12, 5);
+                    var type = inspector.GetType();
+                    type.GetMethod("RefreshBudgetGuidance", Inst).Invoke(inspector, new object[] { root });
+                    Assert.AreEqual("Build result: not analyzed", root.Q<Label>("BuildResultSummary").text);
+                    Assert.AreEqual("Analyze to check the final triangle count.", root.Q<Label>("BudgetSummary").text);
+                    Assert.IsFalse(root.Q<Label>("BudgetSummary").ClassListContains("budget-warning"));
+                    foreach (var row in rows)
+                    {
+                        Assert.AreEqual(DisplayStyle.None, row.Q<IntegerField>("TargetTriangleCountField").style.display.value,
+                            "Pending preview rows must not display stale cached counts.");
+                        Assert.AreEqual(DisplayStyle.Flex, row.Q<TextField>("UnknownOutputField").style.display.value);
+                        Assert.IsFalse(row.Q<SliderInt>("TargetTriangleCountSlider").enabledSelf);
+                    }
+                }
+                finally
+                {
+                    Editor.Preview.PreviewActivity.Finish(renderers, pendingToken);
+                }
+
+                // Explicitly toggling Auto Adjust off and back on still redistributes allocations.
+                var autoToggle = root.Q<Toggle>("AutoAdjustEnabledToggle");
+                autoToggle.value = false;
+                yield return null;
+                autoToggle.value = true;
+                yield return null;
+                Assert.AreEqual(20, component.Entries.Sum(e => e.TargetTriangleCount),
+                    "Manually enabling Auto Adjust must still trigger AdjustQuality.");
+            }
+            finally
+            {
+                foreach (var r in renderers) cache.Remove(r);
+                window.Close();
+                if (component != null) Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                LocalizationProvider.CurrentLocale = locale;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+        }
+
+        [Test]
+        public async Task DisposingLastPreviewNodeClearsTriangleCountCacheWithoutRemovingSuccessor()
+        {
+            await WithInspectorAsync(async (component, inspector) =>
+            {
+                var previewScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(component.transform.parent.gameObject, previewScene);
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
+                var source = CutMeshPreparationTests.Grid();
+                var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
+                renderer.GetComponent<MeshFilter>().sharedMesh = source;
+                var originalCount = source.triangles.Length / 3;
+                component.Entries[0].TargetTriangleCount = originalCount;
+                var filter = new Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var cache = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache;
+                nadena.dev.ndmf.preview.IRenderFilterNode first = null;
+                nadena.dev.ndmf.preview.IRenderFilterNode second = null;
+                try
+                {
+                    var group = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.CreateRenderGroup(renderer, component, 0);
+                    var pairs = new[] { (renderer, renderer) };
+                    first = await ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                        group, pairs, new nadena.dev.ndmf.preview.ComputeContext("First cache owner"));
+                    first.OnFrameGroup();
+                    Assert.IsTrue(cache.ContainsKey(renderer));
+
+                    second = await first.Refresh(pairs, new nadena.dev.ndmf.preview.ComputeContext("Second cache owner"), 0);
+                    second.OnFrameGroup();
+                    first.Dispose();
+                    first = null;
+                    Assert.IsTrue(cache.ContainsKey(renderer),
+                        "Disposing an older preview node must not remove the newer node's TriangleCountCache entry.");
+
+                    second.Dispose();
+                    second = null;
+                    Assert.IsFalse(cache.ContainsKey(renderer),
+                        "Disposing the active preview node must clear stale TriangleCountCache entries.");
+                }
+                finally
+                {
+                    first?.Dispose();
+                    second?.Dispose();
+                    cache.Remove(renderer);
+                    Object.DestroyImmediate(source);
+                    UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(previewScene);
+                }
+            });
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

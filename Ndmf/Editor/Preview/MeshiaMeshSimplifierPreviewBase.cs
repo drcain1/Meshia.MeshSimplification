@@ -15,6 +15,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
         where TDerived : MeshiaMeshSimplifierPreviewBase<TDerived>
     {
         public static readonly Dictionary<Renderer, (int proxy, int simplified)> TriangleCountCache = new();
+        private static readonly Dictionary<Renderer, Node> TriangleCountOwners = new();
         public static TogglablePreviewNode PreviewControlNode { get; } = TogglablePreviewNode.Create(
             () => typeof(TDerived).Name, qualifiedName: typeof(TDerived).FullName);
         private static readonly TogglablePreviewNode[] PreviewControlNodes = { PreviewControlNode };
@@ -176,7 +177,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 }
             }
             if (dead == null) return;
-            foreach (var key in dead) TriangleCountCache.Remove(key);
+            foreach (var key in dead)
+            {
+                TriangleCountCache.Remove(key);
+                TriangleCountOwners.Remove(key);
+            }
         }
 
         protected virtual bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original) => true;
@@ -359,6 +364,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     if (originalMesh == null || inputMesh == null) continue;
                     var simplifiedCount = output.Mesh.GetTriangleCount();
                     TriangleCountCache[renderer] = (originalMesh.GetTriangleCount(), simplifiedCount);
+                    TriangleCountOwners[renderer] = this;
                     var index = i;
                     if (publishers[i]?.Invoke(Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
                         inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount) is { } measurement)
@@ -380,6 +386,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             {
                 if (disposed) return;
                 disposed = true;
+                foreach (var renderer in renderers)
+                {
+                    if (renderer != null && TriangleCountOwners.TryGetValue(renderer, out var owner) && owner == this)
+                    {
+                        TriangleCountOwners.Remove(renderer);
+                        TriangleCountCache.Remove(renderer);
+                    }
+                }
                 foreach (var measurement in measurements) measurement.Dispose();
                 foreach (var output in Outputs.Values) output.Dispose();
                 Inputs.Dispose();

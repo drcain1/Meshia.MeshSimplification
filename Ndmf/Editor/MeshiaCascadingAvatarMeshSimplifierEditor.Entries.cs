@@ -640,6 +640,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     pending = true;
                     if (output < 0 && entry.GetTargetRenderer(Target) is { } renderer &&
+                        !PreviewActivity.IsPending(renderer) &&
                         MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var preview))
                         output = preview.simplified;
                 }
@@ -669,8 +670,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 slider?.SetValueWithoutNotify(displayed);
                 if (field != null && field.value != displayed) field.SetValueWithoutNotify(displayed);
             }
-            slider?.SetEnabled(entry.Enabled && canEdit && !s_analysisInProgress);
-            field?.SetEnabled(entry.Enabled && canEdit && !s_analysisInProgress);
+            else if (slider != null)
+            {
+                slider.SetValueWithoutNotify(slider.highValue);
+            }
+            slider?.SetEnabled(entry.Enabled && canEdit && displayed >= 0 && !s_analysisInProgress);
+            field?.SetEnabled(entry.Enabled && canEdit && displayed >= 0 && !s_analysisInProgress);
             if (field != null) field.style.display = entry.Enabled && displayed >= 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (unknown != null) unknown.style.display = entry.Enabled && displayed < 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (entry.Enabled) tooltip += "\n" + Tr("Click the separator for output details and fine-tuning.");

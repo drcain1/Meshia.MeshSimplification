@@ -131,6 +131,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private string cachedPresetDetectSettings = string.Empty;
         private AvatarProtectionLevel? cachedActivePreset;
         private int observedBudget;
+        private bool observedAutoAdjust;
         private bool bindingEntryItem;
         private readonly HashSet<int> expandedEntries = new();
 
@@ -288,6 +289,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (this == null || target == null) return;
             serializedObject.Update();
             observedBudget = Target.TargetTriangleCount;
+            observedAutoAdjust = Target.AutoAdjustEnabled;
             if (inspectorRoot?.panel == null) return;
             RefreshEntryRows(inspectorRoot);
             RefreshBudgetGuidance(inspectorRoot);
@@ -426,6 +428,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (target is MeshiaCascadingAvatarMeshSimplifier)
             {
                 observedBudget = Target.TargetTriangleCount;
+                observedAutoAdjust = Target.AutoAdjustEnabled;
                 RefreshEntries();
             }
         }
@@ -486,6 +489,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             serializedObject.Update();
             observedBudget = Target.TargetTriangleCount;
+            observedAutoAdjust = Target.AutoAdjustEnabled;
 
             root.Bind(serializedObject);
             AddBackgroundCalculationIndicator(root);
@@ -683,9 +687,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 serializedObject.ApplyModifiedProperties();
             };
 
+            autoAdjustEnabledToggle.SetValueWithoutNotify(AutoAdjustEnabledProperty.boolValue);
             autoAdjustEnabledToggle.RegisterValueChangedCallback(changeEvent =>
             {
-                if (changeEvent.target != autoAdjustEnabledToggle) return;
+                if (changeEvent.target != autoAdjustEnabledToggle || target == null) return;
+                if (changeEvent.newValue == observedAutoAdjust) return;
+                observedAutoAdjust = changeEvent.newValue;
                 if (AutoAdjustEnabledProperty.boolValue)
                 {
                     AdjustQuality();

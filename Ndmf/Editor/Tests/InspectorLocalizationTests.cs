@@ -1004,15 +1004,16 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 }
                 else if (!analyzed)
                 {
-                    StringAssert.Contains("10", resultLabel.text);
-                    StringAssert.Contains(language == "ja" ? "推定" : "estimate", resultLabel.text);
+                    Assert.AreEqual(language == "ja" ? "ビルド結果: 未解析" : "Build result: not analyzed", resultLabel.text);
+                    Assert.AreEqual(language == "ja" ? "解析して最終的な三角形数を確認してください。" : "Analyze to check the final triangle count.", summary.text);
+                    Assert.IsFalse(summary.ClassListContains("budget-warning"));
                 }
                 root.Q<Foldout>("CalculationDetails").value = true;
                 type.GetMethod("RefreshBudgetGuidance", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
                     .Invoke(inspector, new object[] { root });
                 StringAssert.Contains("12", root.Q<Label>("TriangleCountLabel").text);
                 if (error != null) StringAssert.Contains(LocalizationProvider.Tr(error), root.Q<Label>("TriangleCountLabel").text);
-                // A missing preview must not be replaced by a target and called measured.
+                // Even without preview cache entries, unanalyzed components remain explicitly not analyzed.
                 if (!analyzed)
                 {
                     cache.Remove(renderer);

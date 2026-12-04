@@ -118,6 +118,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (!entry.Enabled || !entry.IsValid(Target)) continue;
                 any = true;
                 if (entry.GetTargetRenderer(Target) is not { } renderer ||
+                    PreviewActivity.IsPending(renderer) ||
                     !MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.ContainsKey(renderer)) return false;
             }
             return any;
@@ -181,23 +182,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             else
             {
-                // This cache has no freshness marker. Never present it as a measured
-                // current build, and don't fill missing previews with target guesses.
-                var hasPreview = HasCompletePreviewCounts();
-                if (hasPreview)
-                {
-                    var estimate = GetTotalEstimatedFinalTriangleCount(true);
-                    result.text = Format("Last preview estimate: {0:N0}", estimate);
-                    warning = estimate > budget;
-                    summary.text = warning
-                        ? Format("Estimated {0:N0} over budget. Analyze to verify.", estimate - budget)
-                        : Tr("Unverified estimate. Analyze to check the final count.");
-                }
-                else
-                {
-                    result.text = Tr("Build result: not analyzed");
-                    summary.text = Tr("Analyze to check the final triangle count.");
-                }
+                // Never present a partial preview sum as an avatar total before a
+                // complete NDMF build analysis has measured all meshes and build tools.
+                result.text = Tr("Build result: not analyzed");
+                summary.text = Tr("Analyze to check the final triangle count.");
             }
             root.Q<Label>("AllocationSummary").text = allocationSummary ?? Tr("Estimated output: analyze to update");
             result.style.display = hasAnalysis && !failed && !outOfDate
@@ -229,7 +217,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         ? Format("Meshia output (last preview): {0:N0}", GetTotalSimplifiedTriangleCount(true))
                         : Tr("Preview counts are not available for every mesh.") };
                 var estimatedFinal = hasPreview ? GetTotalEstimatedFinalTriangleCount(true) : 0;
-                if (DownstreamTriangleEstimator.IsAaoAvailable && hasPreview)
+                if (hasAnalysis && !failed && DownstreamTriangleEstimator.IsAaoAvailable && hasPreview)
                     details.Add(Format("AAO estimate: {0:N0}", estimatedFinal));
                 if (hasPreview && TryGetAnalyzedCalibration(Target, currentAllocations, out var calibration, out var calibrationStale))
                 {
