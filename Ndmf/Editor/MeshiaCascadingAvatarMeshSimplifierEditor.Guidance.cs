@@ -129,6 +129,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             // Share this snapshot only within this refresh. A later refresh must
             // see Undo, protection changes, and newly measured allocations.
             var currentAllocations = CaptureAllocations();
+            RefreshPresetFeedback(root, currentAllocations);
             var budget = Target.TargetTriangleCount;
             var runSummary = root.Q<Label>("AnalysisRunSummary");
             runSummary.text = lastAnalysisRunRevision == CurrentAnalysisRevision ? lastAnalysisRunMessage : string.Empty;
@@ -280,7 +281,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
                 if (entry.Enabled)
                 {
-                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation);
+                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation, renderer);
                     if (!string.IsNullOrEmpty(hint)) text += " " + hint;
                 }
                 if (entry.Fixed) text += Tr(" Fixed for Auto Adjust.");
@@ -357,14 +358,81 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
         }
 
+        private void RefreshPresetFeedback(VisualElement root, AllocationSnapshot currentAllocations)
+        {
+            if (cachedPresetDetectSettings != currentAllocations.Settings)
+            {
+                cachedPresetDetectSettings = currentAllocations.Settings;
+                cachedActivePreset = AvatarProtectionPreset.DetectActiveLevel(Target, lastAppliedPreset);
+            }
+            var active = cachedActivePreset;
+            var accent = EditorGUIUtility.isProSkin ? new Color(0.28f, 0.58f, 0.88f, 1f) : new Color(0.14f, 0.42f, 0.78f, 1f);
+            var tint = EditorGUIUtility.isProSkin ? new Color(0.22f, 0.44f, 0.68f, 0.35f) : new Color(0.18f, 0.46f, 0.82f, 0.16f);
+
+            void StyleButton(string name, AvatarProtectionLevel level)
+            {
+                var button = root.Q<Button>(name);
+                if (button == null) return;
+                var isMatch = active.HasValue && active.Value == level;
+                button.EnableInClassList("active-preset", isMatch);
+                button.style.borderLeftColor = button.style.borderRightColor =
+                    button.style.borderTopColor = button.style.borderBottomColor =
+                        isMatch ? new StyleColor(accent) : new StyleColor(StyleKeyword.Null);
+                button.style.backgroundColor = isMatch ? new StyleColor(tint) : new StyleColor(StyleKeyword.Null);
+            }
+
+            StyleButton("ConservativeDefaultsButton", AvatarProtectionLevel.Conservative);
+            StyleButton("AggressiveDefaultsButton", AvatarProtectionLevel.Aggressive);
+            StyleButton("ExtremeDefaultsButton", AvatarProtectionLevel.Extreme);
+
+            var summaryLabel = root.Q<Label>("PresetSummaryLabel");
+            if (summaryLabel == null) return;
+            var showSummary = lastAppliedPreset.HasValue && lastPresetSummary.HasValue &&
+                lastPresetSettingsSignature == currentAllocations.Settings;
+            summaryLabel.style.display = showSummary ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!showSummary)
+            {
+                summaryLabel.text = string.Empty;
+                return;
+            }
+            summaryLabel.text = FormatPresetSummary(lastAppliedPreset!.Value, lastPresetSummary!.Value);
+        }
+
+        internal static string FormatPresetSummary(AvatarProtectionLevel level, AvatarPresetRoleSummary summary)
+        {
+            var levelLabel = level switch
+            {
+                AvatarProtectionLevel.Extreme => Tr("Extreme"),
+                AvatarProtectionLevel.Aggressive => Tr("Aggressive"),
+                _ => Tr("Conservative"),
+            };
+            if (level == AvatarProtectionLevel.Conservative)
+                return Format("Applied {0} to all {1} meshes.", levelLabel, summary.ProtectedCount + summary.StandardCount);
+
+            var protectedParts = new List<string>();
+            if (summary.FaceCount > 0) protectedParts.Add(Format("{0} face", summary.FaceCount));
+            if (summary.BodyAndHandsCount > 0) protectedParts.Add(Format("{0} body/hands", summary.BodyAndHandsCount));
+            if (summary.HairCount > 0) protectedParts.Add(Format("{0} hair", summary.HairCount));
+            if (summary.FallbackCount > 0) protectedParts.Add(Format("{0} other protected", summary.FallbackCount));
+
+            if (protectedParts.Count > 0 && summary.StandardCount > 0)
+                return Format("Applied {0} — protected: {1}; standard: {2} clothing/other.",
+                    levelLabel, string.Join(", ", protectedParts), summary.StandardCount);
+            if (protectedParts.Count > 0)
+                return Format("Applied {0} — protected: {1}.", levelLabel, string.Join(", ", protectedParts));
+            return Format("Applied {0} — standard: {1} clothing/other.", levelLabel, summary.StandardCount);
+        }
+
         internal static string DescribeBudgetFloorHints(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             int measuredOutput,
-            bool hasLooserPeerDeviation)
+            bool hasLooserPeerDeviation,
+            Renderer? renderer = null)
         {
             if (entry == null || !entry.Enabled) return string.Empty;
             var parts = new List<string>();
             var isFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem;
+            var dev = entry.Options.FaQem.Effective.MaxSurfaceDeviation;
             if (measuredOutput >= 0 && measuredOutput > entry.TargetTriangleCount + 1)
             {
                 var limiters = new List<string>();
@@ -375,8 +443,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (isFaQem && (entry.Options.SkinningProtection.PreserveJointTransitions ||
                         entry.Options.SkinningProtection.Policy != SkinningProtectionPolicy.Off))
                         limiters.Add(Tr("Skinning / joint protection"));
-                    if (isFaQem && entry.Options.FaQem.MaxSurfaceDeviation > 0f && entry.Options.FaQem.MaxSurfaceDeviation <= 0.0015f)
-                        limiters.Add(Format("Max Surface Deviation ({0:0.##} mm)", entry.Options.FaQem.MaxSurfaceDeviation * 1000f));
+                    if (isFaQem && dev > 0f && dev <= 0.0015f)
+                    {
+                        limiters.Add(AvatarProtectionPreset.TryGetWorldBoundsDiagonal(renderer, out var worldDiag)
+                            ? Format("Max Surface Deviation ({0:0.####}, ~{1:0.##} mm)", dev, dev * worldDiag * 1000f)
+                            : Format("Max Surface Deviation ({0:0.####})", dev));
+                    }
                     if (entry.Options.PreserveBorderEdges)
                         limiters.Add(Tr("Preserve Border Edges"));
                 }
@@ -386,9 +458,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     : Format("Hit floor (+{0:N0} above target).", excess));
             }
             else if (hasLooserPeerDeviation && isFaQem && !entry.DisableProtections &&
-                entry.Options.FaQem.MaxSurfaceDeviation > 0f && entry.Options.FaQem.MaxSurfaceDeviation < 0.00075f)
+                dev > 0f && dev < 0.00075f)
             {
-                parts.Add(Tr("Uses stricter default surface deviation (0.5 mm) than other meshes."));
+                parts.Add(Tr("Uses stricter default surface deviation (0.0005) than other meshes."));
             }
             return string.Join(" ", parts);
         }
@@ -399,11 +471,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return;
             if (Target.Entries.Any(e => e.GetTargetRenderer(Target) == sceneRenderer))
                 return;
+            var activePreset = AvatarProtectionPreset.DetectActiveLevel(Target, lastAppliedPreset);
             Undo.RecordObject(Target, Tr("Add mesh to Meshia"));
             var added = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(sceneRenderer);
+            if (activePreset.HasValue)
+            {
+                var context = AvatarProtectionPreset.CreateContext(Target);
+                AvatarProtectionPreset.ApplyToEntry(context, Target, added, activePreset.Value);
+            }
             Target.Entries.Add(added);
             EditorUtility.SetDirty(Target);
             serializedObject.Update();
+            cachedPresetDetectSettings = string.Empty;
             InvalidateTriangleAnalysis();
             root.Q<ListView>("EntriesListView")?.Rebuild();
             RefreshBudgetGuidance(root);

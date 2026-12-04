@@ -95,31 +95,37 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                     .Invoke(button.clickable, new object[] { null, 0 });
                 var protectedOptions = MeshSimplifierOptions.ExtremeAvatar;
+                var hairOptions = protectedOptions;
+                if (extreme) hairOptions.FaQem.MaxSurfaceDeviation = .0012f;
                 var geometryOptions = protectedOptions;
                 geometryOptions.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
                 geometryOptions.SkinningProtection.Enabled = false;
                 geometryOptions.SkinningProtection.PreserveJointTransitions = false;
                 if (extreme) geometryOptions.FaQem.MaxSurfaceDeviation = .002f;
-                Assert.AreEqual(protectedOptions, component.Entries[0].Options);
+                Assert.AreEqual(hairOptions, component.Entries[0].Options);
                 Assert.AreEqual(geometryOptions, component.Entries[1].Options);
                 Assert.AreEqual(protectedOptions, component.Entries[2].Options);
                 Assert.IsFalse(component.Entries[2].Enabled, "A preset must not enable an excluded face.");
+                Assert.IsTrue(button.ClassListContains("active-preset"), "Applied preset button must be highlighted.");
+                var summaryLabel = ui.Q<Label>("PresetSummaryLabel");
+                Assert.IsNotNull(summaryLabel);
+                Assert.AreEqual(DisplayStyle.Flex, summaryLabel.style.display.value);
+                StringAssert.Contains(label, summaryLabel.text);
                 foreach (var entry in component.Entries)
                 {
                     Assert.AreEqual(7, entry.TargetTriangleCount);
                     Assert.IsTrue(entry.Fixed);
                     Assert.AreEqual(MeshiaCascadingSimplificationAlgorithm.BlenderDecimate, entry.Algorithm);
                     Assert.IsFalse(entry.DisableProtections);
-                    Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones, entry.PreserveJointTransitionsBones);
                     if (entry.Options.SkinningProtection.PreserveJointTransitions)
                     {
-                        foreach (var bone in new[] { HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm,
-                            HumanBodyBones.LeftLowerLeg, HumanBodyBones.RightLowerLeg, HumanBodyBones.LeftHand, HumanBodyBones.RightFoot })
-                            Assert.AreNotEqual(0ul, entry.PreserveJointTransitionsBones & (1ul << (int)bone),
-                                "Reduction presets must retain elbow, knee, wrist and ankle coverage.");
+                        Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones, entry.PreserveJointTransitionsBones,
+                            "Reduction presets keep finger/palm transitions via DefaultHandBones while elbows, knees, wrists, and ankles use exact automatic pairs.");
                     }
-                    Assert.AreEqual(extreme && entry.Options.SkinningProtection.Policy == SkinningProtectionPolicy.Off
-                        ? .002f : .001f, entry.Options.FaQem.MaxSurfaceDeviation);
+                    else
+                    {
+                        Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones, entry.PreserveJointTransitionsBones);
+                    }
                     Assert.IsTrue(entry.Options.PreserveBorderEdges);
                     Assert.IsTrue(entry.Options.FaQem.PreserveAttributeSeams);
                     Assert.IsTrue(entry.Options.FaQem.ExperimentalUvEnabled);
@@ -159,7 +165,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 }
                 AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
                 Assert.AreEqual(.002f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation);
-                Assert.AreEqual(.001f, component.Entries[1].Options.FaQem.MaxSurfaceDeviation);
+                Assert.AreEqual(.0012f, component.Entries[1].Options.FaQem.MaxSurfaceDeviation);
                 Assert.IsTrue(component.Entries[1].Options.SkinningProtection.PreserveJointTransitions);
 
                 AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
@@ -171,6 +177,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 foreach (var entry in component.Entries)
                 {
                     Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar, entry.Options);
+                    Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones, entry.PreserveJointTransitionsBones);
                     Assert.AreEqual(7, entry.TargetTriangleCount);
                     Assert.IsTrue(entry.Fixed);
                 }
@@ -249,6 +256,367 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     "Disabling the mask must restore Body to the conservative 1 mm limit.");
             }
             finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void SleeveCuffTouchDoesNotMisclassifyLongSleeveClothingAsHands()
+        {
+            var root = new GameObject("Sleeve cuff test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var chest = new GameObject("Chest"); chest.transform.SetParent(root.transform);
+            var hand = new GameObject("Hand.L"); hand.transform.SetParent(root.transform);
+            var earring = new GameObject("Earring_L"); earring.transform.SetParent(root.transform);
+
+            Mesh MakeWeightedMesh(int totalVerts, int bone1Verts)
+            {
+                var verts = new Vector3[totalVerts];
+                var bws = new BoneWeight[totalVerts];
+                for (var i = 0; i < totalVerts; i++)
+                {
+                    verts[i] = new Vector3(i * 0.01f, (i % 3) * 0.01f, 0f);
+                    bws[i] = i < bone1Verts
+                        ? new BoneWeight { boneIndex0 = 1, weight0 = 1f }
+                        : new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                }
+                return new Mesh
+                {
+                    vertices = verts,
+                    triangles = new[] { 0, 1, 2 },
+                    bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity },
+                    boneWeights = bws,
+                };
+            }
+
+            var jacketGo = new GameObject("A_Jacket"); jacketGo.transform.SetParent(root.transform);
+            var jacketSmr = jacketGo.AddComponent<SkinnedMeshRenderer>();
+            var jacketMesh = MakeWeightedMesh(100, 8); // 8% hand cuff touch
+            jacketSmr.sharedMesh = jacketMesh;
+            jacketSmr.bones = new[] { chest.transform, hand.transform };
+
+            var gloveGo = new GameObject("Golve"); gloveGo.transform.SetParent(root.transform);
+            var gloveSmr = gloveGo.AddComponent<SkinnedMeshRenderer>();
+            var gloveMesh = MakeWeightedMesh(100, 60); // 60% hand dominance
+            gloveSmr.sharedMesh = gloveMesh;
+            gloveSmr.bones = new[] { chest.transform, hand.transform };
+
+            var accGo = new GameObject("Accessories"); accGo.transform.SetParent(root.transform);
+            var accSmr = accGo.AddComponent<SkinnedMeshRenderer>();
+            var accMesh = MakeWeightedMesh(20, 20); // 100% weighted to Earring_L (must NOT match "ring"!)
+            accSmr.sharedMesh = accMesh;
+            accSmr.bones = new[] { chest.transform, earring.transform };
+
+            try
+            {
+                var context = new AvatarProtectionPreset.PresetContext(root);
+                Assert.AreEqual(AvatarMeshRole.Clothing, AvatarProtectionPreset.ClassifyRenderer(context, jacketSmr),
+                    "Long-sleeve jacket with 8% hand cuff weights must stay Clothing.");
+                Assert.AreEqual(AvatarMeshRole.Hands, AvatarProtectionPreset.ClassifyRenderer(context, gloveSmr),
+                    "Glove with 60% hand dominance must be classified as Hands.");
+                Assert.AreEqual(AvatarMeshRole.Rigid, AvatarProtectionPreset.ClassifyRenderer(context, accSmr),
+                    "Bone named Earring_L must not false-positive as a ring finger.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(jacketMesh);
+                Object.DestroyImmediate(gloveMesh);
+                Object.DestroyImmediate(accMesh);
+            }
+        }
+
+        [Test]
+        public void HairDetectionUsesAncestorPrefabsMaterialsAndExpandedKeywordsWithoutCatchingAvatarRoot()
+        {
+            // Avatar root itself contains "Hair" — must NOT pollute non-hair children!
+            var root = new GameObject("Luchika_LowTwinHair_Avatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var outfit = GameObject.CreatePrimitive(PrimitiveType.Cube); outfit.name = "AisareRibbonKnit_3.HeadRibbon";
+            outfit.transform.SetParent(root.transform);
+
+            var hairPrefab = new GameObject("Shinano_Odangopony"); hairPrefab.transform.SetParent(root.transform);
+            var bun = GameObject.CreatePrimitive(PrimitiveType.Cube); bun.name = "Bun"; bun.transform.SetParent(hairPrefab.transform);
+            var back = GameObject.CreatePrimitive(PrimitiveType.Cube); back.name = "Back"; back.transform.SetParent(hairPrefab.transform);
+
+            var matHairGo = GameObject.CreatePrimitive(PrimitiveType.Cube); matHairGo.name = "Strands";
+            matHairGo.transform.SetParent(root.transform);
+            var hairMat = new Material(Shader.Find("Standard")) { name = "Avatar_hair_mat" };
+            matHairGo.GetComponent<MeshRenderer>().sharedMaterial = hairMat;
+
+            try
+            {
+                var context = new AvatarProtectionPreset.PresetContext(root);
+                Assert.AreEqual(AvatarMeshRole.Rigid, AvatarProtectionPreset.ClassifyRenderer(context, outfit.GetComponent<Renderer>()),
+                    "Avatar root name containing Hair must not classify non-hair children as Hair.");
+                Assert.AreEqual(AvatarMeshRole.Hair, AvatarProtectionPreset.ClassifyRenderer(context, bun.GetComponent<Renderer>()));
+                Assert.AreEqual(AvatarMeshRole.Hair, AvatarProtectionPreset.ClassifyRenderer(context, back.GetComponent<Renderer>()));
+                Assert.AreEqual(AvatarMeshRole.Hair, AvatarProtectionPreset.ClassifyRenderer(context, matHairGo.GetComponent<Renderer>()));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(hairMat);
+            }
+        }
+
+        [Test]
+        public void FaceDetectionRecognizesFacialBlendShapesEvenWhenRenamed()
+        {
+            var root = new GameObject("Renamed face test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var head = new GameObject("Head"); head.transform.SetParent(root.transform);
+            var mesh = new Mesh
+            {
+                name = "CustomMesh",
+                vertices = new[] { Vector3.zero, Vector3.up, Vector3.right },
+                triangles = new[] { 0, 1, 2 },
+                bindposes = new[] { Matrix4x4.identity },
+                boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 3).ToArray(),
+            };
+            var delta = new[] { Vector3.zero, Vector3.zero, Vector3.zero };
+            mesh.AddBlendShapeFrame("vrc.v_aa", 100f, delta, null, null);
+            mesh.AddBlendShapeFrame("vrc.v_oh", 100f, delta, null, null);
+            mesh.AddBlendShapeFrame("vrc.blink_left", 100f, delta, null, null);
+            mesh.AddBlendShapeFrame("vrc.blink_right", 100f, delta, null, null);
+
+            var faceGo = new GameObject("CustomHead"); faceGo.transform.SetParent(root.transform);
+            var smr = faceGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { head.transform };
+
+            try
+            {
+                var context = new AvatarProtectionPreset.PresetContext(root);
+                // Even without a humanoid Animator, an unskinned SMR or a mesh with head mapping
+                // checks Head bone; assign HeadBone directly via reflection or test unskinned SMR.
+                var headField = typeof(AvatarProtectionPreset.PresetContext).GetField("HeadBone",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                headField.SetValue(context, head.transform);
+                Assert.AreEqual(AvatarMeshRole.Face, AvatarProtectionPreset.ClassifyRenderer(context, smr));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void ExtremeRelaxesAnyExplicitlyMaskedProtectedMeshAndIgnoresUnconfiguredMasks()
+        {
+            var root = new GameObject("Masked protected test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var hand = new GameObject("Hand.L"); hand.transform.SetParent(root.transform);
+            var bodyMesh = new Mesh
+            {
+                name = "Luchika_Body",
+                vertices = new[] { Vector3.zero, new Vector3(0, 1.7f, 0), new Vector3(0.4f, 0, 0) },
+                triangles = new[] { 0, 1, 2 },
+                bindposes = new[] { Matrix4x4.identity },
+                boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 3).ToArray(),
+            };
+            var bodyGo = new GameObject("Luchika_Body"); bodyGo.transform.SetParent(root.transform);
+            var smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = bodyMesh;
+            smr.bones = new[] { hand.transform };
+
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            try
+            {
+                var entry = component.Entries[0];
+                entry.Enabled = true;
+
+                // Enabled but unconfigured mask (empty MaterialSlotIndices) must NOT trigger Extreme relaxation.
+                entry.ProtectedAreas.Add(new DecimationMask { Enabled = true, Kind = DecimationMaskKind.MaterialSlots });
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(.001f, entry.Options.FaQem.MaxSurfaceDeviation,
+                    "Unconfigured empty mask must not relax Extreme surface deviation.");
+
+                // Configuring a valid material slot unlocks Extreme relaxation even when mesh is not named literally 'Body'.
+                entry.ProtectedAreas[0].MaterialSlotIndices.Add(0);
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(.002f, entry.Options.FaQem.MaxSurfaceDeviation,
+                    "Configured mask on Luchika_Body must allow Extreme deviation on unlocked areas.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(bodyMesh);
+            }
+        }
+
+        [Test]
+        public void WorldScaledDeviationNormalizesSmallAndLargeMeshesWithinSafeClamps()
+        {
+            var root = new GameObject("World scale test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var ribbon = GameObject.CreatePrimitive(PrimitiveType.Cube); ribbon.name = "Me_Ribbon";
+            ribbon.transform.SetParent(root.transform);
+            ribbon.transform.localScale = Vector3.one * 0.1f; // world diag ~ 0.173 m
+
+            var skirt = GameObject.CreatePrimitive(PrimitiveType.Cube); skirt.name = "Me_Skirt";
+            skirt.transform.SetParent(root.transform);
+            skirt.transform.localScale = Vector3.one * 0.35f; // world diag ~ 0.606 m
+
+            var large = GameObject.CreatePrimitive(PrimitiveType.Cube); large.name = "Big_Coat";
+            large.transform.SetParent(root.transform);
+            large.transform.localScale = Vector3.one * 1.2f; // world diag ~ 2.08 m
+
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            try
+            {
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(0.0025f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f, "Small ribbon clamps to Aggressive max.");
+                Assert.Greater(component.Entries[1].Options.FaQem.MaxSurfaceDeviation, 0.0014f, "Medium skirt scales up from 0.001.");
+                Assert.Less(component.Entries[1].Options.FaQem.MaxSurfaceDeviation, 0.0020f);
+                Assert.AreEqual(0.0010f, component.Entries[2].Options.FaQem.MaxSurfaceDeviation, 1e-6f, "Large coat clamps to Aggressive min.");
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(0.0050f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f, "Small ribbon clamps to Extreme max.");
+                Assert.Greater(component.Entries[1].Options.FaQem.MaxSurfaceDeviation, 0.0030f, "Medium skirt scales cleanly under Extreme.");
+                Assert.AreEqual(0.0020f, component.Entries[2].Options.FaQem.MaxSurfaceDeviation, 1e-6f, "Large coat clamps to Extreme min.");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void DetectActiveLevelTracksPresetAndClearsOnCustomization()
+        {
+            var root = new GameObject("Active preset test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var outfit = GameObject.CreatePrimitive(PrimitiveType.Cube); outfit.name = "Outfit"; outfit.transform.SetParent(root.transform);
+            var hair = GameObject.CreatePrimitive(PrimitiveType.Cube); hair.name = "Hair_back"; hair.transform.SetParent(root.transform);
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            try
+            {
+                Assert.IsNull(AvatarProtectionPreset.DetectActiveLevel(component), "Fresh AvatarInitial entries do not match a preset.");
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Conservative);
+                Assert.AreEqual(AvatarProtectionLevel.Conservative, AvatarProtectionPreset.DetectActiveLevel(component));
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(AvatarProtectionLevel.Aggressive, AvatarProtectionPreset.DetectActiveLevel(component));
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component));
+
+                var custom = component.Entries[0].Options;
+                custom.FaQem.MaxSurfaceDeviation = 0.0033f;
+                component.Entries[0].Options = custom;
+                Assert.IsNull(AvatarProtectionPreset.DetectActiveLevel(component), "Customizing an entry clears active preset match.");
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void AddUnmappedRendererInheritsActivePreset()
+        {
+            var root = new GameObject("Unmapped inherit preset test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var mapped = GameObject.CreatePrimitive(PrimitiveType.Cube); mapped.name = "Outfit"; mapped.transform.SetParent(root.transform);
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            var unmapped = GameObject.CreatePrimitive(PrimitiveType.Cube); unmapped.name = "ExtraCloth"; unmapped.transform.SetParent(root.transform);
+            unmapped.transform.localScale = Vector3.one * 0.2f;
+            unmapped.SetActive(false);
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component));
+
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                var ui = inspector.CreateInspectorGUI();
+                var addMethod = inspector.GetType().GetMethod("AddUnmappedRendererToMeshia",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                addMethod.Invoke(inspector, new object[] { ui, unmapped.GetComponent<Renderer>() });
+
+                Assert.AreEqual(2, component.Entries.Count);
+                Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[1].Options.SkinningProtection.Policy);
+                Assert.Greater(component.Entries[1].Options.FaQem.MaxSurfaceDeviation, 0.002f,
+                    "Newly added small clothing mesh must inherit Extreme preset with world-scaled deviation.");
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component));
+            }
+            finally
+            {
+                Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void AutomaticJointProtectionCoversElbowsKneesWristsAndAnkles()
+        {
+            var field = typeof(AutomaticJointProtection).GetField("Joints",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(field);
+            var joints = ((HumanBodyBones upper, HumanBodyBones lower)[])field.GetValue(null);
+            CollectionAssert.Contains(joints, (HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm));
+            CollectionAssert.Contains(joints, (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm));
+            CollectionAssert.Contains(joints, (HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand));
+            CollectionAssert.Contains(joints, (HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand));
+            CollectionAssert.Contains(joints, (HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg));
+            CollectionAssert.Contains(joints, (HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg));
+            CollectionAssert.Contains(joints, (HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot));
+            CollectionAssert.Contains(joints, (HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot));
+            Assert.AreEqual(8, joints.Length, "Only exact elbow, knee, wrist, and ankle pairs should be protected automatically.");
+        }
+
+        [Test]
+        public void ResetRestoresInitialProtectionsClearsPresetHighlightAndSupportsUndo()
+        {
+            var root = new GameObject("Reset full test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var face = GameObject.CreatePrimitive(PrimitiveType.Cube); face.name = "Body"; face.transform.SetParent(root.transform);
+            var outfit = GameObject.CreatePrimitive(PrimitiveType.Cube); outfit.name = "Outfit"; outfit.transform.SetParent(root.transform);
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.TargetTriangleCount = 18;
+            component.RefreshEntries();
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                component.Entries[0].ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                var ui = inspector.CreateInspectorGUI();
+                var extremeButton = ui.Q<Button>("ExtremeDefaultsButton");
+                typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(extremeButton.clickable, new object[] { null, 0 });
+                Assert.IsTrue(extremeButton.ClassListContains("active-preset"));
+                Assert.AreEqual(0.002f, component.Entries[1].Options.FaQem.MaxSurfaceDeviation);
+
+                var beforeReset = EditorJsonUtility.ToJson(component);
+                var resetButton = ui.Q<Button>("ResetButton");
+                Assert.IsFalse(string.IsNullOrEmpty(resetButton.tooltip));
+                typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(resetButton.clickable, new object[] { null, 0 });
+
+                Assert.IsFalse(extremeButton.ClassListContains("active-preset"), "Reset must clear active preset highlight.");
+                Assert.AreEqual(DisplayStyle.None, ui.Q<Label>("PresetSummaryLabel").style.display.value);
+                Assert.AreEqual(MeshSimplifierOptions.AvatarInitial, component.Entries[1].Options, "Reset must restore AvatarInitial options.");
+                Assert.IsFalse(component.Entries[0].Enabled);
+                Assert.IsTrue(component.Entries[1].Enabled);
+                Assert.AreEqual(6, component.Entries[1].TargetTriangleCount);
+                Assert.AreEqual(1, component.Entries[0].ProtectedAreas.Count, "Reset must preserve user-authored ProtectedAreas.");
+
+                Undo.PerformUndo();
+                Assert.AreEqual(beforeReset, EditorJsonUtility.ToJson(component), "Single-step Undo must restore pre-Reset state.");
+            }
+            finally
+            {
+                Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(root);
+            }
         }
     }
 }

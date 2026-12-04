@@ -6,9 +6,10 @@
         <ui:VisualElement name="ProtectionPresetRow" style="flex-direction: row; flex-wrap: wrap;">
             <ui:Label text="Preset" style="align-self: center;" />
             <ui:Button text="Conservative" name="ConservativeDefaultsButton" tooltip="Apply conservative protection to all meshes. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
-            <ui:Button text="Aggressive" name="AggressiveDefaultsButton" tooltip="Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
-            <ui:Button text="Extreme" name="ExtremeDefaultsButton" tooltip="Allow the most reduction on other meshes while keeping tighter limits on meshes selected for deformation protection. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
+            <ui:Button text="Aggressive" name="AggressiveDefaultsButton" tooltip="Reduce clothing more while keeping deformation and joint protection on detected face, body, hand/glove, and hair meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
+            <ui:Button text="Extreme" name="ExtremeDefaultsButton" tooltip="Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
         </ui:VisualElement>
+        <ui:Label name="PresetSummaryLabel" style="white-space: normal; display: none; font-size: 11px; margin-top: 2px; margin-bottom: 2px;" />
         <ui:GroupBox style="flex-direction: row;">
             <ui:IntegerField label="Requested Triangle Budget" tooltip="An allocation goal, not a hard cap. Protection can stop reduction above the requested budget." value="70000" name="TargetTriangleCountField" binding-path="TargetTriangleCount" />
             <ui:DropdownField name="TargetTriangleCountPresetDropdownField" />
@@ -38,7 +39,7 @@
                 <ui:Label text="Shape protection can limit how far a mesh can be reduced. Analyze Build checks your avatar's final triangle count." style="white-space: normal;" />
                 <ui:GroupBox style="flex-direction: row;">
                     <ui:Button text="Remove Invalid Entries" name="RemoveInvalidEntriesButton" />
-                    <ui:Button text="Reset" name="ResetButton" />
+                    <ui:Button text="Reset" name="ResetButton" tooltip="Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo." />
                 </ui:GroupBox>
             </ui:Foldout>
         </ui:Foldout>

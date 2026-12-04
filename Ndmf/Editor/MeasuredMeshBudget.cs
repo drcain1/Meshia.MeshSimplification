@@ -27,6 +27,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal Mesh? SourceMesh => disposed ? null : ownedSource;
         internal SourceVertexRanges CutOverlapVertexRanges { get; }
         internal bool CutPrepared { get; }
+        internal bool AllowsProtectedFloorFitting { get; }
         internal FaQemCountProfile? CountProfile => disposed ? null : countProfile;
 
         internal MeasuredMeshResponse(int index, int sourceCount, int requested, int produced,
@@ -34,7 +35,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             FaQemCountProfile? countProfile = null, Func<FaQemCountProfile>? measureProfile = null,
             Func<Task<FaQemCountProfile>>? measureProfileAsync = null,
             SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false,
-            (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest = null)
+            (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest = null,
+            bool allowsProtectedFloorFitting = false)
         {
             Index = index;
             SourceCount = sourceCount;
@@ -47,6 +49,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             this.batchProfileRequest = batchProfileRequest;
             CutOverlapVertexRanges = cutOverlapVertexRanges;
             CutPrepared = cutPrepared;
+            AllowsProtectedFloorFitting = allowsProtectedFloorFitting;
             if (requested >= 0 && produced >= 0) Outputs[requested] = produced;
         }
 
@@ -296,6 +299,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             internal MeasuredMeshResponse Mesh = null!;
             internal int Current, Produced, Floor, FloorOutput, Capacity, Share;
+            internal int Floor25, Floor50, FloorFull;
+            internal int Cap25, Cap50, CapFull;
             internal long Weight;
             internal double Scale;
         }
@@ -341,7 +346,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 var current = targets[meshes[i].Index];
                 var start = startingTargets?[meshes[i].Index] ?? current;
-                probeFloors[i] = Math.Max(1, (int)Math.Ceiling(start * .75));
+                probeFloors[i] = meshes[i].AllowsProtectedFloorFitting
+                    ? 0
+                    : Math.Max(1, (int)Math.Ceiling(start * .75));
             }
             PrewarmMissingProfiles(meshes, probeFloors, cancel);
 
@@ -359,7 +366,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     observed >= .125 && observed <= 8 ? observed : 1;
                 var produced = mesh.Measure(current);
 
-                if (mesh.CountProfile is { } fullProfile && fullProfile.MinimumTarget == 0)
+                FaQemCountProfile? fullProfile = mesh.CountProfile is { MinimumTarget: 0 } fp ? fp : null;
+                if (fullProfile != null)
                 {
                     var absRoom = Math.Max(0, produced - fullProfile.FinalCount);
                     totalFloorCapacity += (long)Math.Floor(absRoom * scale);
@@ -369,42 +377,92 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     hasExactFloorCapacity = false;
                 }
 
-                // A whole Analyze Build run may remove at most a quarter of any
-                // starting target AND starting measured output. Never erode this
-                // floor between the verification builds of the same run.
-                var floor = probeFloors[i];
-                if (current <= floor) continue;
+                // Tier 1: gentle 25% per-run limit across all unlocked meshes (strict ceiling
+                // for unprotected / non-FA-QEM meshes). Never erode starting baselines across
+                // verification passes of the same run.
                 var startOutput = startingOutputs != null && startingOutputs[mesh.Index] >= 0
                     ? startingOutputs[mesh.Index] : produced;
-                var outputRoom = produced - (int)Math.Ceiling(startOutput * .75);
-                if (outputRoom <= 0) continue;
-                var output = mesh.Measure(floor);
-                var capacity = (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom, produced - output) * scale));
-                if (capacity <= 0) continue;
-                totalRunCapacity += capacity;
-                candidates.Add(new ReductionCandidate { Mesh = mesh, Current = current,
-                    Produced = produced, Floor = floor, FloorOutput = output,
-                    Capacity = capacity, Weight = Math.Max(1, start), Scale = scale });
-            }
-            // Water-fill measured capacity in proportion to the user's starting
-            // allocations. Flat meshes contribute no capacity; no first mesh pays
-            // the entire overrun just because it happens to simplify readily.
-            var remaining = reduction;
-            while (remaining > 0)
-            {
-                var active = candidates.Where(c => c.Share < c.Capacity).ToArray();
-                if (active.Length == 0) break;
-                var weight = active.Sum(c => c.Weight);
-                var passRemaining = remaining;
-                foreach (var c in active)
+                var floor25 = Math.Max(1, (int)Math.Ceiling(start * .75));
+                var outputRoom25 = Math.Max(0, produced - (int)Math.Ceiling(startOutput * .75));
+                var floorOutput25 = current > floor25 && outputRoom25 > 0 ? mesh.Measure(floor25) : produced;
+                var cap25 = current > floor25 && outputRoom25 > 0
+                    ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom25, Math.Max(0, produced - floorOutput25)) * scale))
+                    : 0;
+
+                // Tiers 2 & 3 (50%, then down to the exact FA-QEM protection floor): available
+                // only for protection-guarded FA-QEM meshes with complete count profiles, so
+                // Auto Adjust can reach tight budgets (e.g., 70k under Extreme) without weakening
+                // any geometry, seam, skinning, joint, or mask protection.
+                var floor50 = floor25;
+                var floorFull = floor25;
+                var cap50 = cap25;
+                var capFull = cap25;
+                if (mesh.AllowsProtectedFloorFitting && fullProfile != null)
                 {
-                    var share = (int)Math.Min(remaining, Math.Min(c.Capacity - c.Share,
-                        Math.Max(1L, (long)(passRemaining * (double)c.Weight / weight))));
-                    c.Share += share;
-                    remaining -= share;
-                    if (remaining == 0) break;
+                    var protFloor = Math.Max(1, fullProfile.FinalCount);
+                    if (current > protFloor && produced > fullProfile.FinalCount)
+                    {
+                        floor50 = Math.Max(protFloor, (int)Math.Ceiling(start * .50));
+                        var outputRoom50 = Math.Max(0, produced - Math.Max(fullProfile.FinalCount, (int)Math.Ceiling(startOutput * .50)));
+                        var floorOutput50 = current > floor50 && outputRoom50 > 0 ? mesh.Measure(floor50) : produced;
+                        cap50 = Math.Max(cap25, current > floor50 && outputRoom50 > 0
+                            ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom50, Math.Max(0, produced - floorOutput50)) * scale))
+                            : 0);
+
+                        floorFull = protFloor;
+                        capFull = Math.Max(cap50,
+                            (int)Math.Min(int.MaxValue, Math.Floor((produced - fullProfile.FinalCount) * scale)));
+                    }
+                }
+
+                if (capFull <= 0) continue;
+                totalRunCapacity += capFull;
+                candidates.Add(new ReductionCandidate
+                {
+                    Mesh = mesh,
+                    Current = current,
+                    Produced = produced,
+                    Floor = floor25,
+                    FloorOutput = floorOutput25,
+                    Capacity = capFull,
+                    Floor25 = floor25,
+                    Floor50 = floor50,
+                    FloorFull = floorFull,
+                    Cap25 = cap25,
+                    Cap50 = cap50,
+                    CapFull = capFull,
+                    Weight = Math.Max(1, start),
+                    Scale = scale,
+                });
+            }
+
+            // Water-fill measured capacity in proportion to the user's starting
+            // allocations: first within the gentle 25% tier, then 50%, then down to
+            // exact FA-QEM protection floors only if earlier tiers could not fit the budget.
+            var remaining = reduction;
+            void WaterFillTier(Func<ReductionCandidate, int> tierCapacity)
+            {
+                while (remaining > 0)
+                {
+                    var active = candidates.Where(c => c.Share < tierCapacity(c)).ToArray();
+                    if (active.Length == 0) break;
+                    var weight = active.Sum(c => c.Weight);
+                    var passRemaining = remaining;
+                    foreach (var c in active)
+                    {
+                        var cap = tierCapacity(c);
+                        var share = (int)Math.Min(remaining, Math.Min(cap - c.Share,
+                            Math.Max(1L, (long)(passRemaining * (double)c.Weight / weight))));
+                        c.Share += share;
+                        remaining -= share;
+                        if (remaining == 0) break;
+                    }
                 }
             }
+            WaterFillTier(c => c.Cap25);
+            WaterFillTier(c => c.Cap50);
+            WaterFillTier(c => c.CapFull);
+
             var plan = new Dictionary<int, int>();
             long plannedFinalDelta = 0;
             foreach (var c in candidates.Where(c => c.Share > 0))
@@ -412,10 +470,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var rawShare = (int)Math.Min(int.MaxValue, Math.Floor(c.Share / c.Scale));
                 var best = c.Current;
                 var bestGain = 0;
+                var effectiveFloor = c.Share <= c.Cap25 ? c.Floor25 : c.Share <= c.Cap50 ? c.Floor50 : c.FloorFull;
 
-                if (c.Mesh.CountProfile is { } profile && c.Floor >= profile.MinimumTarget)
+                if (c.Mesh.CountProfile is { } profile && effectiveFloor >= profile.MinimumTarget)
                 {
-                    if (profile.TryFindReductionTarget(c.Produced, c.Floor, c.Current, rawShare, out var exactTarget, out var exactOutput))
+                    if (profile.TryFindReductionTarget(c.Produced, effectiveFloor, c.Current, rawShare, out var exactTarget, out var exactOutput))
                     {
                         best = exactTarget;
                         bestGain = c.Produced - exactOutput;

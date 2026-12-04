@@ -353,7 +353,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (toggle == null || target == null || itemRoot.userData is not int index ||
                 index < 0 || index >= Target.Entries.Count) return;
             var entry = Target.Entries[index];
-            var applicable = entry.GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+            var renderer = entry.GetTargetRenderer(Target);
+            var applicable = renderer != null && RendererUtility.GetMesh(renderer) != null;
             toggle.style.display = DisplayStyle.Flex;
             toggle.SetEnabled(applicable && entry.Enabled);
             var full = !entry.DisableProtections && HasFullProtection(entry);
@@ -370,6 +371,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     full ? Tr("Click to keep geometry protection only.") : Tr("Click to turn off all protections for this mesh."));
                 if (!entry.DisableProtections && entry.Options.SkinningProtection.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming)
                     toggle.tooltip += "\n" + Tr("Automatic bone-weight selection is enabled.");
+                if (!entry.DisableProtections && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
+                {
+                    var dev = entry.Options.FaQem.Effective.MaxSurfaceDeviation;
+                    if (dev > 0f)
+                    {
+                        toggle.tooltip += "\n" + (AvatarProtectionPreset.TryGetWorldBoundsDiagonal(renderer, out var worldDiag)
+                            ? Format("Surface deviation limit: {0:0.####} (~{1:0.##} mm)", dev, dev * worldDiag * 1000f)
+                            : Format("Surface deviation limit: {0:0.####}", dev));
+                    }
+                }
+                if (!entry.DisableProtections && full && renderer is not SkinnedMeshRenderer)
+                    toggle.tooltip += "\n" + Tr("Static mesh (no bone weights); deformation protection does not apply.");
                 if (entry.DisableProtections && entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled))
                     toggle.tooltip += "\n" + Tr("Protected areas remain active; disable them in Protected areas.");
                 toggle.tooltip += "\n" + Tr("Shows your settings. Individual options are in the cog menu.");

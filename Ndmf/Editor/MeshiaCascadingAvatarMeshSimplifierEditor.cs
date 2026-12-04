@@ -125,6 +125,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private string lastAnalysisRunMessage = string.Empty;
         private int lastAnalysisRunRevision = -1;
         private NoCapacityDiagnostic lastNoCapacityDiagnostic;
+        private AvatarProtectionLevel? lastAppliedPreset;
+        private AvatarPresetRoleSummary? lastPresetSummary;
+        private string lastPresetSettingsSignature = string.Empty;
+        private string cachedPresetDetectSettings = string.Empty;
+        private AvatarProtectionLevel? cachedActivePreset;
         private int observedBudget;
         private bool bindingEntryItem;
         private readonly HashSet<int> expandedEntries = new();
@@ -544,14 +549,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Undo.IncrementCurrentGroup();
                 var undoGroup = Undo.GetCurrentGroup();
                 Undo.RecordObject(Target, undoLabel);
-                AvatarProtectionPreset.Apply(Target, level);
+                var summary = AvatarProtectionPreset.Apply(Target, level);
                 EditorUtility.SetDirty(Target);
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);
                 reversibleEditUndoGroups.Add(undoGroup);
                 Undo.IncrementCurrentGroup();
                 serializedObject.Update();
+                lastAppliedPreset = level;
+                lastPresetSummary = summary;
+                var currentSettings = CaptureAllocations().Settings;
+                lastPresetSettingsSignature = currentSettings;
+                cachedPresetDetectSettings = currentSettings;
+                cachedActivePreset = level;
+                InvalidateTriangleAnalysis();
                 entriesListView.Rebuild();
+                RefreshBudgetGuidance(root);
             }
             root.Q<Button>("ConservativeDefaultsButton").clicked += () => ApplyProtectionPreset(AvatarProtectionLevel.Conservative);
             root.Q<Button>("AggressiveDefaultsButton").clicked += () => ApplyProtectionPreset(AvatarProtectionLevel.Aggressive);
@@ -709,11 +722,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             };
             resetButton.clicked += () =>
             {
-                serializedObject.Update();
-                serializedObject.FindProperty(nameof(MeshiaCascadingAvatarMeshSimplifier.BuildTriangleReserve)).intValue = 0;
-                lastAnalysisReduction = 0;
+                serializedObject.ApplyModifiedProperties();
                 var originalTriangleCount = GetTotalOriginalTriangleCount();
-                var resetTargetTriangleCount = TargetTriangleCountProperty.intValue;
+                var resetTargetTriangleCount = Target.TargetTriangleCount;
                 var excludedTriangleCount = 0;
                 foreach (var entry in Target.Entries)
                 {
@@ -728,20 +739,46 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     ? Mathf.Clamp01((resetTargetTriangleCount - excludedTriangleCount) / (float)adjustableTriangleCount)
                     : 1f;
 
-                var entriesProperty = EntriesProperty;
-                var arraySize = entriesProperty.arraySize;
-                for (int i = 0; i < arraySize; i++)
+                Undo.IncrementCurrentGroup();
+                var undoGroup = Undo.GetCurrentGroup();
+                Undo.RecordObject(Target, Tr("Reset"));
+                Target.BuildTriangleReserve = 0;
+                foreach (var entry in Target.Entries)
                 {
-                    var entryProperty = entriesProperty.GetArrayElementAtIndex(i);
-                    entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Enabled)).boolValue =
-                        MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsEnabledByDefault(Target.Entries[i].GetTargetRenderer(Target));
-                    entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Fixed)).boolValue = false;
+                    var renderer = entry.GetTargetRenderer(Target);
+                    entry.Enabled = MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsEnabledByDefault(renderer);
+                    entry.Fixed = false;
+                    entry.DisableProtections = false;
+                    entry.Options = MeshSimplifierOptions.AvatarInitial;
+                    entry.PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
+                    if (entry.IsValid(Target) && entry.Enabled && TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
+                        entry.TargetTriangleCount = Mathf.Clamp((int)(entryOriginal * quality), 0, entryOriginal);
                 }
+                EditorUtility.SetDirty(Target);
+                Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(undoGroup);
+                reversibleEditUndoGroups.Add(undoGroup);
+                Undo.IncrementCurrentGroup();
+                serializedObject.Update();
 
-                // SetQualityAll reads entry.Enabled and entry.Fixed; commit the reset flags first.
-                serializedObject.ApplyModifiedProperties();
-                SetQualityAll(quality);
-                serializedObject.ApplyModifiedProperties();
+                var analysisKey = GetBuildAnalysisResultKey(Target);
+                BuildAnalysisCache.Remove(analysisKey);
+                SessionState.EraseString(analysisKey);
+                DisposeOnDemandMeshes();
+                if (measuredMeshes != retainedStartingMeshes) measuredMeshes?.Dispose();
+                measuredMeshes = null;
+                lastAnalysisReduction = 0;
+                lastAnalysisRunMessage = string.Empty;
+                lastNoCapacityDiagnostic = default;
+                failedEstimate = string.Empty;
+                lastAppliedPreset = null;
+                lastPresetSummary = null;
+                lastPresetSettingsSignature = string.Empty;
+                cachedPresetDetectSettings = string.Empty;
+                cachedActivePreset = null;
+                InvalidateTriangleAnalysis();
+                entriesListView.Rebuild();
+                RefreshBudgetGuidance(root);
             };
 
             ConfigureEntriesListView(root, entriesListView);

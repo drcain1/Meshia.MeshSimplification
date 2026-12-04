@@ -79,11 +79,11 @@ Presets set how much change simplification can make. They leave algorithms, tria
 
 | Preset | Behavior |
 | --- | --- |
-| **Conservative** | Tight shape limits, automatic bone-weight protection for deforming meshes, and joint-vertex protection. Retains more geometry. |
-| **Aggressive** | Looser shape limits. Keeps deformation and joint protection on detected hand/finger and hair meshes, and meshes named `Body` or `Face`; disables it on other meshes. |
-| **Extreme** | The same selection as Aggressive, with more surface movement allowed on the other meshes—and on unlocked regions of explicitly masked `Body`/`Face` meshes—for further reduction. |
+| **Conservative** | Tight shape limits (`0.0005`), strong automatic bone-weight protection, and full joint-transition protection across all meshes. Retains the most geometry. |
+| **Aggressive** | World-scaled shape limits on clothing (`~1 mm`, clamped `0.001–0.0025`). Keeps deformation protection on detected face, anatomical body, hand/glove, and hair meshes—with finger transitions plus exact elbow, knee, wrist, and ankle pairs—while avoiding false positives from long sleeves touching wrists. |
+| **Extreme** | Looser world-scaled shape limits on clothing (`~2.2 mm`, clamped `0.002–0.005`), modest relaxation on hair (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight and border protection kept active, and looser limits on unlocked regions of any explicitly masked protected mesh. |
 
-Detection uses bone weights, humanoid mappings, and common names. Check the selected meshes, especially on custom rigs. Applying a preset does not enable an excluded face.
+Detection combines VRChat face/eyelid descriptor links, facial blendshapes, humanoid coverage, Modular Avatar bone merges, dominant hand/finger weight ratios, and hair prefab/material/bone names. The active matching preset button is highlighted, a role summary appears beneath the preset row, and **Add to Meshia** inherits the active preset. Applying a preset does not enable an excluded face.
 
 The protection icon cycles **green → yellow → gray**:
 
@@ -234,11 +234,11 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 | プリセット | 動作 |
 | --- | --- |
-| **弱（Conservative）** | 形状の変化を厳しく制限し、変形するメッシュのボーンウェイトと関節付近の頂点を保護します。残る三角形数は多めになります。 |
-| **中（Aggressive）** | 形状の制限を緩めます。検出された手・指・髪のメッシュと、`Body`・`Face` という名前のメッシュでは変形と関節の保護を維持し、それ以外ではオフにします。 |
-| **強（Extreme）** | 「中」と同じ対象を保護し、それ以外のメッシュ（および保護する領域を明示した `Body`・`Face` メッシュの非保護部分）では表面の移動をさらに許容して削減しやすくします。 |
+| **弱（Conservative）** | 厳しい形状上限（`0.0005`）、強い自動ボーンウェイト保護、および全メッシュへの関節保護を適用します。残る三角形数は最も多くなります。 |
+| **中（Aggressive）** | 衣装にはメッシュサイズに応じた表面ずれ上限（約 `1 mm`、`0.001–0.0025` の範囲）を適用します。検出した顔・素体・手/手袋・髪では変形保護を維持し、指の関節に加えて肘・膝・手首・足首をペア単位で保護しつつ、長袖の袖口による誤判定を抑えます。 |
+| **強（Extreme）** | 衣装（約 `2.2 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分で表面の移動をさらに許容し、髪もボーンウェイトと境界の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
 
-検出にはボーンウェイト、ヒューマノイドの対応情報、一般的な名前を使います。独自のリグなどでは、選ばれたメッシュを確認してください。プリセットを適用しても、対象外にした顔が有効になることはありません。
+検出には VRChat のリップシンク／まぶた設定、表情ブレンドシェイプ、ヒューマノイド対応情報、Modular Avatar のボーン結合、手・指のウェイト比率、および髪プレハブ・マテリアル・ボーン名を使用します。一致するプリセットボタンが強調表示され、内訳サマリーが表示されるほか、**Meshiaに追加** でも現在のプリセット設定を引き継ぎます。プリセットを適用しても、対象外にした顔が有効になることはありません。
 
 保護アイコンはクリックするたびに **緑 → 黄 → 灰** と切り替わります。
 

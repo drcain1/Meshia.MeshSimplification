@@ -627,8 +627,8 @@ msgstr "プリセット「中」を適用"
 msgid "Apply conservative protection to all meshes. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 msgstr "見た目の保持を優先して削減します。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
 
-msgid "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
-msgstr "見た目の保持と削減量のバランスを取ります。検出した手・髪・顔のメッシュの追加保護を維持します。適用後は曲げたポーズと服の見た目を確認してください。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
+msgid "Reduce clothing more while keeping deformation and joint protection on detected face, body, hand/glove, and hair meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgstr "見た目の保持と削減量のバランスを取ります。検出した顔・素体・手/手袋・髪のメッシュでは変形と関節の保護を維持しつつ、衣装の削減量を高めます。適用後は曲げたポーズと服の見た目を確認してください。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
 
 msgid "Triangle budget"
 msgstr "三角形数予算"
@@ -963,8 +963,8 @@ msgstr "メッシュの三角形数を変更"
 msgid "Apply Extreme Preset"
 msgstr "プリセット「強」を適用"
 
-msgid "Allow the most reduction on other meshes while keeping tighter limits on meshes selected for deformation protection. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
-msgstr "削減量を優先します。形状や動かしたときの見た目を確認してください。変形保護の対象メッシュには厳しめの上限を維持します。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
+msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgstr "衣装や保護マスク適用済みメッシュの非保護部分の削減量を最大化しつつ、マスクなしの顔・素体・手・髪には厳しめの上限を維持します。形状や動かしたときの見た目を確認してください。アルゴリズム・目標数・対象外の設定・固定を維持します。元に戻せます。"
 
 msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees and elbows; turn Auto off to use only your manual selection."
 msgstr "最も強いボーンの影響が切り替わる頂点と隣接頂点を保持し、関節を曲げた際の形状を保護します。削減できる三角形数が制限される場合があります。自動設定は対応する膝と肘を別途保護します。手動選択のみを使う場合は自動設定をオフにしてください。"
@@ -1194,8 +1194,11 @@ msgstr "保護領域"
 msgid "Skinning / joint protection"
 msgstr "スキニング・関節保護"
 
-msgid "Max Surface Deviation ({0:0.##} mm)"
-msgstr "元の表面からのずれの上限（{0:0.##} mm）"
+msgid "Max Surface Deviation ({0:0.####}, ~{1:0.##} mm)"
+msgstr "元の表面からのずれの上限（{0:0.####}、約 {1:0.##} mm）"
+
+msgid "Max Surface Deviation ({0:0.####})"
+msgstr "元の表面からのずれの上限（{0:0.####}）"
 
 msgid "Preserve Border Edges"
 msgstr "境界エッジを保持"
@@ -1206,5 +1209,41 @@ msgstr "下限に達しています（目標より +{0:N0}）。主な制約: {1
 msgid "Hit floor (+{0:N0} above target)."
 msgstr "下限に達しています（目標より +{0:N0}）。"
 
-msgid "Uses stricter default surface deviation (0.5 mm) than other meshes."
-msgstr "他のメッシュより厳しい既定の表面ずれ上限（0.5 mm）が設定されています。"
+msgid "Uses stricter default surface deviation (0.0005) than other meshes."
+msgstr "他のメッシュより厳しい既定の表面ずれ上限（0.0005）が設定されています。"
+
+msgid "Surface deviation limit: {0:0.####} (~{1:0.##} mm)"
+msgstr "表面ずれの上限: {0:0.####}（約 {1:0.##} mm）"
+
+msgid "Surface deviation limit: {0:0.####}"
+msgstr "表面ずれの上限: {0:0.####}"
+
+msgid "Static mesh (no bone weights); deformation protection does not apply."
+msgstr "静的メッシュ（ボーンウェイトなし）のため、変形保護は適用されません。"
+
+msgid "Applied {0} to all {1} meshes."
+msgstr "全 {1} メッシュにプリセット「{0}」を適用しました。"
+
+msgid "{0} face"
+msgstr "顔 {0}"
+
+msgid "{0} body/hands"
+msgstr "素体・手 {0}"
+
+msgid "{0} hair"
+msgstr "髪 {0}"
+
+msgid "{0} other protected"
+msgstr "その他保護 {0}"
+
+msgid "Applied {0} — protected: {1}; standard: {2} clothing/other."
+msgstr "「{0}」を適用 — 保護対象: {1} ／ 通常: 衣装・その他 {2}"
+
+msgid "Applied {0} — protected: {1}."
+msgstr "「{0}」を適用 — 保護対象: {1}"
+
+msgid "Applied {0} — standard: {1} clothing/other."
+msgstr "「{0}」を適用 — 通常: 衣装・その他 {1}"
+
+msgid "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."
+msgstr "現在の目標三角形数に合わせて配分・固定・対象外・保護オプション・ビルド解析結果を初期状態に戻します。アルゴリズムと保護する領域は維持されます。元に戻せます。"

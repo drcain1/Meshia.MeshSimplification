@@ -171,11 +171,20 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 var floorHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1450, hasLooserPeerDeviation: true);
                 StringAssert.Contains("+450 above target", floorHint);
                 StringAssert.Contains("Protected areas", floorHint);
-                StringAssert.Contains("Max Surface Deviation (0.5 mm)", floorHint);
+                StringAssert.Contains("Max Surface Deviation (0.0005)", floorHint);
                 StringAssert.Contains("Preserve Border Edges", floorHint);
 
+                var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                try
+                {
+                    var scaledFloorHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        entry, 1450, hasLooserPeerDeviation: true, cube.GetComponent<Renderer>());
+                    StringAssert.Contains("Max Surface Deviation (0.0005, ~0.87 mm)", scaledFloorHint);
+                }
+                finally { Object.DestroyImmediate(cube); }
+
                 var stricterHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1000, hasLooserPeerDeviation: true);
-                StringAssert.Contains("stricter default surface deviation (0.5 mm)", stricterHint);
+                StringAssert.Contains("stricter default surface deviation (0.0005)", stricterHint);
 
                 entry.Options.FaQem.MaxSurfaceDeviation = 0.002f;
                 Assert.AreEqual(string.Empty,

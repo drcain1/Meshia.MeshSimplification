@@ -632,8 +632,8 @@ msgstr "Apply Aggressive Preset"
 msgid "Apply conservative protection to all meshes. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 msgstr "Apply conservative protection to all meshes. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 
-msgid "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
-msgstr "Reduce more while keeping extra protection on detected hands, hair, and face meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgid "Reduce clothing more while keeping deformation and joint protection on detected face, body, hand/glove, and hair meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgstr "Reduce clothing more while keeping deformation and joint protection on detected face, body, hand/glove, and hair meshes. Check bent poses and clothing after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 
 msgid "Triangle budget"
 msgstr "Triangle budget"
@@ -968,8 +968,8 @@ msgstr "Change mesh triangle count"
 msgid "Apply Extreme Preset"
 msgstr "Apply Extreme Preset"
 
-msgid "Allow the most reduction on other meshes while keeping tighter limits on meshes selected for deformation protection. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
-msgstr "Allow the most reduction on other meshes while keeping tighter limits on meshes selected for deformation protection. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgstr "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
 
 msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees and elbows; turn Auto off to use only your manual selection."
 msgstr "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees and elbows; turn Auto off to use only your manual selection."
@@ -1199,8 +1199,11 @@ msgstr "Protected areas"
 msgid "Skinning / joint protection"
 msgstr "Skinning / joint protection"
 
-msgid "Max Surface Deviation ({0:0.##} mm)"
-msgstr "Max Surface Deviation ({0:0.##} mm)"
+msgid "Max Surface Deviation ({0:0.####}, ~{1:0.##} mm)"
+msgstr "Max Surface Deviation ({0:0.####}, ~{1:0.##} mm)"
+
+msgid "Max Surface Deviation ({0:0.####})"
+msgstr "Max Surface Deviation ({0:0.####})"
 
 msgid "Preserve Border Edges"
 msgstr "Preserve Border Edges"
@@ -1211,5 +1214,41 @@ msgstr "Hit floor (+{0:N0} above target). Active limits: {1}."
 msgid "Hit floor (+{0:N0} above target)."
 msgstr "Hit floor (+{0:N0} above target)."
 
-msgid "Uses stricter default surface deviation (0.5 mm) than other meshes."
-msgstr "Uses stricter default surface deviation (0.5 mm) than other meshes."
+msgid "Uses stricter default surface deviation (0.0005) than other meshes."
+msgstr "Uses stricter default surface deviation (0.0005) than other meshes."
+
+msgid "Surface deviation limit: {0:0.####} (~{1:0.##} mm)"
+msgstr "Surface deviation limit: {0:0.####} (~{1:0.##} mm)"
+
+msgid "Surface deviation limit: {0:0.####}"
+msgstr "Surface deviation limit: {0:0.####}"
+
+msgid "Static mesh (no bone weights); deformation protection does not apply."
+msgstr "Static mesh (no bone weights); deformation protection does not apply."
+
+msgid "Applied {0} to all {1} meshes."
+msgstr "Applied {0} to all {1} meshes."
+
+msgid "{0} face"
+msgstr "{0} face"
+
+msgid "{0} body/hands"
+msgstr "{0} body/hands"
+
+msgid "{0} hair"
+msgstr "{0} hair"
+
+msgid "{0} other protected"
+msgstr "{0} other protected"
+
+msgid "Applied {0} — protected: {1}; standard: {2} clothing/other."
+msgstr "Applied {0} — protected: {1}; standard: {2} clothing/other."
+
+msgid "Applied {0} — protected: {1}."
+msgstr "Applied {0} — protected: {1}."
+
+msgid "Applied {0} — standard: {1} clothing/other."
+msgstr "Applied {0} — standard: {1} clothing/other."
+
+msgid "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."
+msgstr "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."

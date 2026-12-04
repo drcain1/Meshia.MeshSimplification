@@ -20,6 +20,40 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
         private static readonly ConditionalWeakTable<GameObject, Mapping> Mappings = new();
 
+        internal static Dictionary<Transform, Transform> BuildClothingBoneMap(GameObject? root)
+        {
+            var bones = new Dictionary<Transform, Transform>();
+            if (root == null) return bones;
+            var merges = root.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(true);
+            foreach (var merge in merges)
+            {
+                if (merge == null || !merge.enabled) continue;
+                var target = merge.mergeTargetObject;
+                if (target == null || !target.transform.IsChildOf(root.transform)) continue;
+                bones[merge.transform] = target.transform;
+                var pairs = merge.GetBonesMapping();
+                if (pairs == null) continue;
+                foreach (var pair in pairs)
+                {
+                    if (pair.Item1 != null && pair.Item2 != null) bones[pair.Item2] = pair.Item1;
+                }
+            }
+            return bones;
+        }
+
+        internal static Transform? ResolveMappedBone(Transform? bone, Dictionary<Transform, Transform> boneMap)
+        {
+            if (bone == null || boneMap.Count == 0) return bone;
+            var current = bone;
+            var remaining = boneMap.Count + 1;
+            while (current != null && boneMap.TryGetValue(current, out var next))
+            {
+                if (--remaining == 0) return null;
+                current = next;
+            }
+            return current;
+        }
+
         internal static Transform[] MapClothingBones(GameObject? root, Transform[] bones, ComputeContext? context = null)
         {
             if (root == null || bones.Length == 0) return bones;
@@ -78,8 +112,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             (HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg),
             (HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg),
+            (HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot),
+            (HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot),
             (HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm),
             (HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm),
+            (HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand),
+            (HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand),
         };
 
         internal static MeshSimplifierOptions Resolve(GameObject? root, Renderer renderer,

@@ -366,7 +366,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     cutOverlapVertexRanges: options.CutOverlapVertexRanges,
                     cutPrepared: cutPrepared,
                     batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                        ? (sourceCopy, options, bones, protection) : null);
+                        ? (sourceCopy, options, bones, protection) : null,
+                    allowsProtectedFloorFitting: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                        !entry.DisableProtections && !options.AllowUnsafeGeometry &&
+                        options.FaQem.Effective.MaxSurfaceDeviation > 0f);
             }
             var finalTriangleCount = 0;
             var estimate = GetTotalEstimatedFinalTriangleCount(true);

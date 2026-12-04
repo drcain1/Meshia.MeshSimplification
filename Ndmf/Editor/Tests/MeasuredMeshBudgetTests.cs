@@ -1473,6 +1473,44 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             });
         }
 
+        [Test]
+        public void ProtectedFaQemMeshesCanReducePast25PercentToFloorWhileUnprotectedStayCapped()
+        {
+            var source = CutMeshPreparationTests.Grid();
+            try
+            {
+                var options = MeshSimplifierOptions.ExtremeAvatar;
+                options.FaQem.MaxSurfaceDeviation = 0.005f;
+                var profile = MeshSimplifier.MeasureFaQemCounts(source, 0, options);
+                var sourceTris = source.triangles.Length / 3;
+                profile.TryGetOutput(sourceTris, out var startOut);
+                Assert.Less(profile.FinalCount, (int)(startOut * 0.5),
+                    "Fixture must be able to simplify past 50% under Extreme deviation.");
+
+                // 1. Guarded FA-QEM mesh can go beyond 25% all the way down to its protection floor.
+                using var guarded = new MeasuredMeshResponse(0, sourceTris, sourceTris, startOut,
+                    x => { profile.TryGetOutput(x, out var o); return o; },
+                    countProfile: profile, allowsProtectedFloorFitting: true);
+                var needed = startOut - profile.FinalCount;
+                var guardedResult = MeasuredMeshBudget.PlanDetailed(new[] { guarded }, new[] { sourceTris }, -needed);
+                Assert.IsTrue(guardedResult.Targets.TryGetValue(0, out var guardedTarget));
+                Assert.AreEqual(profile.FinalCount, guarded.Measure(guardedTarget),
+                    "Protected FA-QEM mesh must reach its protection floor when required to meet budget.");
+                Assert.IsFalse(guardedResult.ExhaustedRunCapacity);
+
+                // 2. Same mesh without allowsProtectedFloorFitting stays strictly capped at 25%.
+                using var uncappedCheck = new MeasuredMeshResponse(0, sourceTris, sourceTris, startOut,
+                    x => { profile.TryGetOutput(x, out var o); return o; },
+                    countProfile: profile, allowsProtectedFloorFitting: false);
+                var cappedResult = MeasuredMeshBudget.PlanDetailed(new[] { uncappedCheck }, new[] { sourceTris }, -needed);
+                Assert.IsTrue(cappedResult.Targets.TryGetValue(0, out var cappedTarget));
+                Assert.GreaterOrEqual(cappedTarget, (int)Math.Ceiling(sourceTris * 0.75),
+                    "Unprotected / non-FA-QEM meshes must retain the 25% per-run safety cap.");
+                Assert.IsTrue(cappedResult.ExhaustedRunCapacity);
+            }
+            finally { Object.DestroyImmediate(source); }
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();
