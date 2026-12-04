@@ -119,6 +119,45 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0-beta.6` significantly accelerates **Analyze Build** and improves
+automatic budget fitting accuracy and infeasibility reporting.
+
+- **Content-addressed FA-QEM replay cache**: adds a bounded LRU cache keyed by a
+  Burst-hashed 128-bit mesh geometry/skinning/blendshape content fingerprint,
+  canonicalized `PreserveBones` mask, `MeshSimplifierOptions`, and
+  `ProtectedVertexSelection`. Shared across NDMF Preview and **Analyze Build**,
+  so unchanged FA-QEM meshes reuse precomputed collapse sequences in parallel
+  instead of re-running full decimation from scratch on verification passes or
+  repeat analyses. Normal Play Mode and VRChat upload builds retain their direct
+  uncached simplification path.
+- **Run-scoped unchanged-mesh reuse & parallel profile measurement**: within an
+  **Analyze Build** run, meshes whose target and inputs are unchanged since the
+  previous verification pass reuse cloned output meshes directly; missing FA-QEM
+  count profiles are prepared in parallel and exact `FaQemCountProfile` binary
+  searches eliminate sequential profile stalls and protection-floor target drift.
+- **Proportional increase planning**: when a build lands below the target budget,
+  automatic fitting now distributes triangle increases proportionally across all
+  unlocked meshes (weighted by source headroom and probing past protection
+  floors via exact count profiles) instead of filling meshes one by one in list
+  order.
+- **Doomed verification-build short-circuit & actionable `NoCapacity` message**:
+  when the initial measurement proves remaining unlocked headroom cannot reach
+  the target budget (guarded against downstream mesh inflation/amplification),
+  **Analyze Build** skips futile extra verification builds, preserves strict
+  rollback to starting allocations, and reports the estimated lowest reachable
+  triangle count in English and Japanese.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**471 / 471** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 9 new test cases covering bit-exact
+analysis-batch replay/reuse equivalence, cache key invalidation, exact
+`FaQemCountProfile` inverse lookups, floor-drift avoidance, proportional
+increase planning, and doomed-build short-circuit guards), plus bit-exact output
+verification against uncached NDMF avatar builds. `vpm.py release-check` and all
+**13 / 13** distribution tests passed. This remains a prerelease; no new VRChat
+in-game or published-feed installation test is claimed, and published
+archive/feed verification remain separate release gates.
+
 Version `1.3.0-beta.5` adds **Material slots** protection, live protected-area
 vertex/triangle statistics, cleaner new-mask defaults, and actionable
 **BudgetBreakdown** diagnostics for unmapped meshes and protection floors.

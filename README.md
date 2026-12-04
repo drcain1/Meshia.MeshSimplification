@@ -69,9 +69,9 @@ Use each row's controls to tune the result:
 - **Cogwheel:** change its algorithm, texture preservation, and protection settings. **Preview UVs** compares the original and simplified UV layouts.
 - **Marker or `/`:** open fine-tuning. Use **Reduce output by**, measure the reduction, then **Apply reduction** to keep the saving instead of giving it to other meshes.
 
-With **Auto Adjust** on, lowering a slider returns allocation to other unlocked meshes; raising it takes allocation from them. Undo restores the edit and redistribution together. FA-QEM reuses calculations for repeated slider edits, though the first edit or a change to cuts or protections may take longer.
+With **Auto Adjust** on, lowering a slider returns allocation to other unlocked meshes; raising it takes allocation from them. Undo restores the edit and redistribution together. FA-QEM reuses cached simplification sequences across slider edits, preview, and Analyze Build verification passes, though the first edit or a change to cuts or protections may take longer.
 
-**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it restores the starting allocations. Use **Find ways to reduce** to review the largest contributors, unmapped surviving meshes (with **Add to Meshia** for scene-backed meshes), and protection-floor hints. Turning a protection off is always a separate choice.
+**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it stops early once remaining headroom is exhausted, restores the starting allocations, and reports the lowest reachable total. Use **Find ways to reduce** to review the largest contributors, unmapped surviving meshes (with **Add to Meshia** for scene-backed meshes), and protection-floor hints. Turning a protection off is always a separate choice.
 
 ### Presets and protection
 
@@ -224,9 +224,9 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 - **歯車**：アルゴリズム、テクスチャ保護、形状・変形保護を設定します。**UVをプレビュー** で元の UV と軽量化後の UV を比較できます。
 - **マークまたは `/`**：微調整を開きます。**減らす三角形数** を指定して計測し、**削減を適用** すると、削減分を他のメッシュへ再配分せずに残せます。
 
-**自動調整** がオンの場合、スライダーを下げると他の固定されていないメッシュへ配分を戻し、上げると他のメッシュから配分を移します。「元に戻す」で編集と再配分をまとめて取り消せます。FA-QEM は繰り返しのスライダー操作で計算を再利用しますが、初回やカット・保護設定を変えた後は時間がかかる場合があります。
+**自動調整** がオンの場合、スライダーを下げると他の固定されていないメッシュへ配分を戻し、上げると他のメッシュから配分を移します。「元に戻す」で編集と再配分をまとめて取り消せます。FA-QEM はスライダー操作・プレビュー・ビルド解析の検証パス間で計算結果を再利用しますが、初回やカット・保護設定を変えた後は時間がかかる場合があります。
 
-**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は開始時の配分に戻します。**削減方法を確認** で三角形数の多いメッシュ、Meshia に未登録のまま残っているメッシュ（シーン上のメッシュは **Meshiaに追加** から追加可能）、保護による削減下限のヒントを確認できます。保護を自動で解除することはありません。
+**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は削減余地が尽きた時点で早期に終了して開始時の配分に戻し、到達可能な最小三角形数を案内します。**削減方法を確認** で三角形数の多いメッシュ、Meshia に未登録のまま残っているメッシュ（シーン上のメッシュは **Meshiaに追加** から追加可能）、保護による削減下限のヒントを確認できます。保護を自動で解除することはありません。
 
 ### プリセットと保護
 
