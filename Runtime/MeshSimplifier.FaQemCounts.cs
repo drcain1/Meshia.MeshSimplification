@@ -40,6 +40,48 @@ namespace Meshia.MeshSimplification
             return measurement.Complete();
         }
 
+        /// <summary>Measures multiple FA-QEM count sequences in parallel across worker threads.</summary>
+        internal static FaQemCountProfile[] MeasureFaQemCountsBatch(
+            System.Collections.Generic.IReadOnlyList<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, BitArray? PreserveBones, ProtectedVertexSelection? Protection)> requests,
+            bool recordReplay = false,
+            FaQemReplayStep[]?[]? replaySteps = null)
+        {
+            var count = requests.Count;
+            if (count == 0) return Array.Empty<FaQemCountProfile>();
+            var measurements = new FaQemCountMeasurement?[count];
+            var handles = new NativeArray<JobHandle>(count, Unity.Collections.Allocator.Temp);
+            var scheduled = 0;
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var req = requests[i];
+                    var measurement = new FaQemCountMeasurement(
+                        req.Source, req.MinimumTarget, req.Options, req.PreserveBones, recordReplay, req.Protection);
+                    measurements[i] = measurement;
+                    handles[i] = measurement.Pending;
+                    scheduled = i + 1;
+                }
+                JobHandle.ScheduleBatchedJobs();
+                JobHandle.CombineDependencies(handles).Complete();
+                var profiles = new FaQemCountProfile[count];
+                for (var i = 0; i < count; i++)
+                {
+                    var measurement = measurements[i]!;
+                    if (recordReplay && replaySteps != null) replaySteps[i] = measurement.CompleteReplay();
+                    profiles[i] = measurement.Complete();
+                }
+                return profiles;
+            }
+            finally
+            {
+                if (scheduled > 0)
+                    JobHandle.CombineDependencies(handles.GetSubArray(0, scheduled)).Complete();
+                handles.Dispose();
+                for (var i = 0; i < count; i++) measurements[i]?.Dispose();
+            }
+        }
+
         private sealed class FaQemCountMeasurement : IDisposable
         {
             private Mesh.MeshDataArray original;

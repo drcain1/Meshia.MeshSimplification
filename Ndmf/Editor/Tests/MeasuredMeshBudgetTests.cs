@@ -1341,6 +1341,138 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             });
         }
 
+        [Test]
+        public void ReductionWithCountProfileAvoidsFloorPlateauTargetDrift()
+        {
+            var source = CutMeshPreparationTests.Grid();
+            try
+            {
+                var options = MeshSimplifierOptions.ConservativeAvatar;
+                var profile = MeshSimplifier.MeasureFaQemCounts(source, 0, options);
+                var sourceTris = source.triangles.Length / 3;
+                var startTarget = Math.Min(sourceTris, profile.FinalCount + Math.Max(4, profile.FinalCount / 6));
+                profile.TryGetOutput(startTarget, out var startOut);
+                Assert.Greater(startOut, profile.FinalCount, "Fixture must have reducible triangles above its floor.");
+                var runFloor = Math.Max(1, (int)Math.Ceiling(startTarget * .75));
+                Assert.Less(runFloor, profile.FinalCount, "Run safety floor must lie strictly below protection floor to test plateau.");
+
+                using var mesh = new MeasuredMeshResponse(0, sourceTris, startTarget, startOut,
+                    _ => throw new Exception("Should use count profile directly"), countProfile: profile);
+                var plan = MeasuredMeshBudget.Plan(new[] { mesh }, new[] { startTarget }, -500);
+                Assert.IsTrue(plan.TryGetValue(0, out var chosenTarget));
+                Assert.AreEqual(profile.FinalCount, mesh.Measure(chosenTarget));
+                Assert.AreEqual(profile.FinalCount, chosenTarget,
+                    "Target must sit at the protection floor output rather than drifting down to the 25% safety floor.");
+            }
+            finally { Object.DestroyImmediate(source); }
+        }
+
+        [Test]
+        public void IncreaseDistributesProportionallyAcrossFlooredAndUnflooredMeshes()
+        {
+            // Mesh 0 is unfloored (target 1000, produced 1000, source 3000 -> 2000 headroom).
+            // Mesh 1 hit its protection floor (target 600, produced 1000, source 3000 -> 2000 headroom).
+            using var unfloored = new MeasuredMeshResponse(0, 3000, 1000, 1000, x => x);
+            using var floored = new MeasuredMeshResponse(1, 3000, 600, 1000, x => Math.Max(1000, x));
+            var targets = new[] { 1000, 600 };
+
+            var plan = MeasuredMeshBudget.Plan(new[] { unfloored, floored }, targets, 1000);
+            Assert.IsTrue(plan.ContainsKey(0), "Unfloored mesh must receive its proportional share.");
+            Assert.IsTrue(plan.ContainsKey(1), "Floored mesh must not be blind-spotted below its floor.");
+
+            var gain0 = unfloored.Measure(plan[0]) - 1000;
+            var gain1 = floored.Measure(plan[1]) - 1000;
+            Assert.That(gain0, Is.InRange(450, 500));
+            Assert.That(gain1, Is.InRange(450, 500));
+            Assert.LessOrEqual(gain0 + gain1, 1000, "Increases must never overshoot the surplus.");
+        }
+
+        [TestCase(true, false, false, false)]
+        [TestCase(false, true, false, false)]
+        [TestCase(false, false, true, false)]
+        [TestCase(false, false, false, true)]
+        public void DoomedBuildShortCircuitSkipsFutileBuildsAndRespectsAmplificationGuards(
+            bool blockedByProtections, bool blockedBySafetyLimit, bool downstreamInflation, bool observedAmplification)
+        {
+            WithInspector((component, inspector) =>
+            {
+                var source = CutMeshPreparationTests.Grid();
+                try
+                {
+                    var renderer = component.transform.parent.GetComponentsInChildren<Renderer>(true)[0];
+                    renderer.GetComponent<MeshFilter>().sharedMesh = source;
+
+                    var options = MeshSimplifierOptions.ConservativeAvatar;
+                    var profile = MeshSimplifier.MeasureFaQemCounts(source, 0, options);
+                    var sourceTris = source.triangles.Length / 3;
+                    var startTarget = blockedByProtections
+                        ? Math.Min(sourceTris, profile.FinalCount + 4)
+                        : sourceTris;
+                    profile.TryGetOutput(startTarget, out var startOut);
+
+                    component.AutoAdjustEnabled = true;
+                    foreach (var entry in component.Entries) entry.Enabled = false;
+                    component.Entries[0].Enabled = true;
+                    component.Entries[0].TargetTriangleCount = startTarget;
+
+                    var type = inspector.GetType();
+                    var totalBuilt = startOut + 1000;
+                    // For blockedByProtections, even profile.FinalCount + 1000 > budget.
+                    // For blockedBySafetyLimit / guard tests, profile.FinalCount + 1000 <= budget while 25% cap alone cannot reach budget.
+                    var budget = blockedByProtections
+                        ? profile.FinalCount + 900
+                        : Math.Max(profile.FinalCount + 1000, totalBuilt - (int)(startOut * 0.4));
+                    component.TargetTriangleCount = budget;
+
+                    Seed(inspector, totalBuilt, x =>
+                    {
+                        profile.TryGetOutput(x, out var o);
+                        return o;
+                    });
+                    var set = (MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector);
+                    set.Meshes[0] = new MeasuredMeshResponse(0, sourceTris, startTarget, startOut,
+                        x => { profile.TryGetOutput(x, out var o); return o; }, countProfile: profile);
+
+                    var key = (string)type.GetMethod("GetBuildAnalysisResultKey", Stat).Invoke(null, new object[] { component });
+                    var cache = (System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null);
+                    var cachedResult = cache[key];
+                    var allocs = cachedResult.GetType().GetField("Allocations", Inst).GetValue(cachedResult);
+                    allocs.GetType().GetField("HasPreDownstreamTriangleCount").SetValue(allocs, true);
+                    allocs.GetType().GetField("PreDownstreamTriangleCount").SetValue(allocs,
+                        downstreamInflation ? totalBuilt - 2000 : totalBuilt);
+
+                    if (observedAmplification)
+                    {
+                        type.GetMethod("EnsureFinalResponseSettings", Inst).Invoke(inspector, new object[] { set.Settings });
+                        var scales = (System.Collections.Generic.Dictionary<int, double>)type.GetField("finalResponseScales", Inst).GetValue(inspector);
+                        scales[0] = 2.0;
+                    }
+
+                    var allocated = (int)type.GetMethod("GetTotalSimplifiedTriangleCount", Inst).Invoke(inspector, new object[] { false });
+                    var changed = (bool)type.GetMethod("ApplyAnalyzedBudgetCorrection", Inst).Invoke(inspector, new object[] { allocated, null });
+
+                    var expectShortCircuit = blockedByProtections || blockedBySafetyLimit;
+                    Assert.AreEqual(!expectShortCircuit, changed);
+
+                    var diag = type.GetField("lastNoCapacityDiagnostic", Inst).GetValue(inspector);
+                    var diagType = diag.GetType();
+                    if (blockedByProtections)
+                    {
+                        Assert.IsTrue((bool)diagType.GetField("Valid", Inst).GetValue(diag));
+                        Assert.IsTrue((bool)diagType.GetField("BlockedByProtections", Inst).GetValue(diag));
+                        Assert.AreEqual(totalBuilt - (startOut - profile.FinalCount), (long)diagType.GetField("LowestReachable", Inst).GetValue(diag));
+                    }
+                    else if (blockedBySafetyLimit)
+                    {
+                        Assert.IsTrue((bool)diagType.GetField("Valid", Inst).GetValue(diag));
+                        Assert.IsFalse((bool)diagType.GetField("BlockedByProtections", Inst).GetValue(diag));
+                        Assert.IsTrue((bool)diagType.GetField("BlockedBySafetyLimit", Inst).GetValue(diag));
+                    }
+                }
+                finally { Object.DestroyImmediate(source); }
+            });
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

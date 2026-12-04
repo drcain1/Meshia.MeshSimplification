@@ -174,5 +174,184 @@ namespace Meshia.MeshSimplification.Tests
             }
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(actual); Object.DestroyImmediate(expected); }
         }
+
+        [Test]
+        public void SimplifyBatchForAnalysis_MatchesSimplifyBatchBitForBitAcrossMissReplayAndReuse()
+        {
+            FaQemReplayCache.Clear();
+            var sourceA = Fixture(false, false);
+            var sourceB = Fixture(false, true);
+            var expectedA = new Mesh();
+            var expectedB = new Mesh();
+            var expectedA2 = new Mesh();
+            var actualA1 = new Mesh();
+            var actualB1 = new Mesh();
+            var actualA2 = new Mesh();
+            var actualB2 = new Mesh();
+            try
+            {
+                var options = Options();
+                var targetA1 = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 140 };
+                var targetB1 = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 110 };
+                var targetA2 = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 90 };
+
+                MeshSimplifier.SimplifyBatch(new[]
+                {
+                    (sourceA, targetA1, options, (System.Collections.BitArray)null, expectedA),
+                    (sourceB, targetB1, options, (System.Collections.BitArray)null, expectedB),
+                });
+                MeshSimplifier.Simplify(sourceA, targetA2, options, expectedA2);
+
+                // Pass 1: cold cache miss -> computes complete count profiles (MinimumTarget == 0) + stores replay plans.
+                var profiles1 = new List<FaQemCountProfile>();
+                MeshSimplifier.SimplifyBatchForAnalysis(new[]
+                {
+                    (sourceA, targetA1, options, (System.Collections.BitArray)null, actualA1),
+                    (sourceB, targetB1, options, (System.Collections.BitArray)null, actualB1),
+                }, profiles1, null, recordFullProfilesForFullDetail: true);
+
+                Assert.AreEqual(2, profiles1.Count);
+                Assert.AreEqual(0, profiles1[0].MinimumTarget);
+                Assert.AreEqual(0, profiles1[1].MinimumTarget);
+                AssertMeshesIdentical(expectedA, actualA1, "Pass 1 mesh A");
+                AssertMeshesIdentical(expectedB, actualB1, "Pass 1 mesh B");
+                Assert.GreaterOrEqual(FaQemReplayCache.EntryCount, 2);
+
+                // Pass 2: A changes target (replay hit), B reuses cached output (tryReuseOutput hit).
+                var reusedCalls = 0;
+                var computedCalls = 0;
+                var profiles2 = new List<FaQemCountProfile>();
+                MeshSimplifier.SimplifyBatchForAnalysis(new[]
+                {
+                    (sourceA, targetA2, options, (System.Collections.BitArray)null, actualA2),
+                    (sourceB, targetB1, options, (System.Collections.BitArray)null, actualB2),
+                }, profiles2, null, recordFullProfilesForFullDetail: true,
+                tryReuseOutput: (idx, _) =>
+                {
+                    if (idx == 1)
+                    {
+                        reusedCalls++;
+                        return (true, profiles1[1]);
+                    }
+                    return (false, null);
+                },
+                onComputedOutput: (_, _, _) => computedCalls++);
+
+                Assert.AreEqual(1, reusedCalls);
+                Assert.AreEqual(1, computedCalls);
+                Assert.AreEqual(0, profiles2[0].MinimumTarget);
+                Assert.AreSame(profiles1[1], profiles2[1]);
+                AssertMeshesIdentical(expectedA2, actualA2, "Pass 2 replayed mesh A");
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(sourceA); Object.DestroyImmediate(sourceB);
+                Object.DestroyImmediate(expectedA); Object.DestroyImmediate(expectedB); Object.DestroyImmediate(expectedA2);
+                Object.DestroyImmediate(actualA1); Object.DestroyImmediate(actualB1);
+                Object.DestroyImmediate(actualA2); Object.DestroyImmediate(actualB2);
+            }
+        }
+
+        [Test]
+        public void FaQemReplayCacheKey_DistinguishesMeshAndOptionMutations()
+        {
+            var meshA = Fixture(false, false);
+            var meshB = Object.Instantiate(meshA);
+            var meshC = Object.Instantiate(meshA);
+            try
+            {
+                var options = Options();
+                var hashA = MeshContentFingerprint.Compute(meshA);
+                var hashB = MeshContentFingerprint.Compute(meshB);
+                Assert.AreEqual(hashA, hashB, "Identical mesh copies must produce the same geometry fingerprint.");
+
+                // Mutate one vertex position on meshB.
+                var verts = meshB.vertices;
+                verts[5] += new Vector3(0.01f, 0f, 0f);
+                meshB.vertices = verts;
+                Assert.AreNotEqual(hashA, MeshContentFingerprint.Compute(meshB), "Vertex mutation must invalidate fingerprint.");
+
+                // Mutate one bone weight on meshC.
+                var weights = meshC.boneWeights;
+                weights[3] = new BoneWeight { boneIndex0 = 0, weight0 = 0.5f, boneIndex1 = 0, weight1 = 0.5f };
+                meshC.boneWeights = weights;
+                Assert.AreNotEqual(hashA, MeshContentFingerprint.Compute(meshC), "Bone weight mutation must invalidate fingerprint.");
+
+                // Mutate VisibilityBoneIndices, PreserveBones, and ProtectedVertexSelection.
+                var keyBase = new FaQemReplayCache.Key(hashA, options, null, null);
+                var visOpts = options;
+                visOpts.SkinningProtection.VisibilityBoneIndices.Add(0);
+                Assert.AreNotEqual(keyBase, new FaQemReplayCache.Key(hashA, visOpts, null, null));
+
+                var preserve = new System.Collections.BitArray(2);
+                preserve[1] = true;
+                // When PreserveBorderEdges is true, preserveBones is unused so keys match.
+                Assert.AreEqual(keyBase, new FaQemReplayCache.Key(hashA, options, preserve, null));
+
+                var borderOffOpts = options;
+                borderOffOpts.PreserveBorderEdges = false;
+                var keyBorderOffBase = new FaQemReplayCache.Key(hashA, borderOffOpts, null, null);
+                var keyBorderOffPreserve = new FaQemReplayCache.Key(hashA, borderOffOpts, preserve, null);
+                Assert.AreNotEqual(keyBorderOffBase, keyBorderOffPreserve,
+                    "PreserveBones bit change must invalidate key when PreserveBorderEdges is false.");
+
+                var preserveWithTrailingZeros = new System.Collections.BitArray(64);
+                preserveWithTrailingZeros[1] = true;
+                Assert.AreEqual(keyBorderOffPreserve, new FaQemReplayCache.Key(hashA, borderOffOpts, preserveWithTrailingZeros, null),
+                    "Trailing false bits in PreserveBones must canonicalize to the same key.");
+
+                var mask = new bool[meshA.vertexCount];
+                mask[0] = true;
+                var protection = new ProtectedVertexSelection(mask);
+                Assert.AreNotEqual(keyBase, new FaQemReplayCache.Key(hashA, options, null, protection));
+            }
+            finally
+            {
+                Object.DestroyImmediate(meshA); Object.DestroyImmediate(meshB); Object.DestroyImmediate(meshC);
+            }
+        }
+
+        [Test]
+        public void FaQemCountProfile_InverseLookupsAvoidFloorDriftAndFindExactSteps()
+        {
+            var profile = new FaQemCountProfile(0, new[] { 200, 198, 194, 190, 185, 180 });
+            // Floor plateau: minTarget = 120, floorOutput = 180. Asking to save 20 from 198 should target 180, not 120.
+            Assert.IsTrue(profile.TryFindReductionTarget(198, 120, 198, 25, out var redTarget, out var redOutput));
+            Assert.AreEqual(180, redOutput);
+            Assert.AreEqual(180, redTarget);
+
+            // Partial reduction: asking to save 5 from 198 -> minAllowed = 193 -> smallest >= 193 is 194.
+            Assert.IsTrue(profile.TryFindReductionTarget(198, 120, 198, 5, out redTarget, out redOutput));
+            Assert.AreEqual(194, redOutput);
+            Assert.AreEqual(194, redTarget);
+
+            // Increase starting below floor (current = 120, produced = 180), asking +12 -> maxAllowed = 192 -> largest <= 192 is 190.
+            Assert.IsTrue(profile.TryFindIncreaseTarget(180, 121, 200, 12, out var incTarget, out var incOutput));
+            Assert.AreEqual(190, incOutput);
+            Assert.AreEqual(190, incTarget);
+        }
+
+        private static void AssertMeshesIdentical(Mesh expected, Mesh actual, string label)
+        {
+            CollectionAssert.AreEqual(expected.vertices, actual.vertices, label + " vertices");
+            CollectionAssert.AreEqual(expected.triangles, actual.triangles, label + " triangles");
+            CollectionAssert.AreEqual(expected.normals, actual.normals, label + " normals");
+            CollectionAssert.AreEqual(expected.tangents, actual.tangents, label + " tangents");
+            CollectionAssert.AreEqual(expected.boneWeights, actual.boneWeights, label + " boneWeights");
+            CollectionAssert.AreEqual(expected.bindposes, actual.bindposes, label + " bindposes");
+            Assert.AreEqual(expected.bounds, actual.bounds, label + " bounds");
+            Assert.AreEqual(expected.blendShapeCount, actual.blendShapeCount, label + " blendShapeCount");
+            for (var s = 0; s < expected.blendShapeCount; s++)
+            {
+                var ev = new Vector3[expected.vertexCount]; var en = new Vector3[ev.Length]; var et = new Vector3[ev.Length];
+                var av = new Vector3[actual.vertexCount]; var an = new Vector3[av.Length]; var at = new Vector3[av.Length];
+                expected.GetBlendShapeFrameVertices(s, 0, ev, en, et);
+                actual.GetBlendShapeFrameVertices(s, 0, av, an, at);
+                CollectionAssert.AreEqual(ev, av, label + " blendshape vertices");
+                CollectionAssert.AreEqual(en, an, label + " blendshape normals");
+                CollectionAssert.AreEqual(et, at, label + " blendshape tangents");
+            }
+        }
     }
 }

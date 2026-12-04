@@ -14,6 +14,7 @@ namespace Meshia.MeshSimplification
         public int FinalCount => counts[counts.Length - 1];
         /// <summary>Whether the algorithm stopped before reaching its requested count.</summary>
         public bool ReachedLimit { get; }
+        internal int Count => counts.Length;
 
         internal FaQemCountProfile(int requested, int[] counts)
         {
@@ -41,6 +42,69 @@ namespace Meshia.MeshSimplification
             }
             output = counts[Math.Min(low, counts.Length - 1)];
             return true;
+        }
+
+        /// <summary>
+        /// Finds the highest target in [minTarget, maxTarget] whose output saves at most maxSaving
+        /// relative to currentOutput without leaving phantom gaps below a protection floor.
+        /// </summary>
+        internal bool TryFindReductionTarget(
+            int currentOutput, int minTarget, int maxTarget, int maxSaving,
+            out int bestTarget, out int bestOutput)
+        {
+            bestTarget = maxTarget;
+            bestOutput = currentOutput;
+            minTarget = Math.Max(0, minTarget);
+            if (maxSaving <= 0 || minTarget > maxTarget || minTarget < MinimumTarget) return false;
+            if (!TryGetOutput(minTarget, out var floorOutput)) return false;
+            var minAllowedOutput = Math.Max(floorOutput, currentOutput - maxSaving);
+            if (minAllowedOutput >= currentOutput) return false;
+
+            // Find the last index with counts[idx] >= minAllowedOutput (smallest achievable output >= minAllowedOutput).
+            var low = 0;
+            var high = counts.Length;
+            while (low < high)
+            {
+                var mid = low + (high - low) / 2;
+                if (counts[mid] >= minAllowedOutput) low = mid + 1;
+                else high = mid;
+            }
+            var idx = low - 1;
+            if (idx < 0 || counts[idx] >= currentOutput) return false;
+            bestOutput = counts[idx];
+            bestTarget = Math.Max(minTarget, Math.Min(maxTarget, bestOutput));
+            return TryGetOutput(bestTarget, out var verified) && verified == bestOutput;
+        }
+
+        /// <summary>
+        /// Finds a target in [minTarget, maxTarget] whose output maximizes gain <= maxGain
+        /// above currentOutput, stepping past protection floors directly.
+        /// </summary>
+        internal bool TryFindIncreaseTarget(
+            int currentOutput, int minTarget, int maxTarget, int maxGain,
+            out int bestTarget, out int bestOutput)
+        {
+            bestTarget = minTarget;
+            bestOutput = currentOutput;
+            minTarget = Math.Max(0, minTarget);
+            if (maxGain <= 0 || minTarget > maxTarget || maxTarget < MinimumTarget) return false;
+            if (!TryGetOutput(maxTarget, out var ceilingOutput)) return false;
+            var maxAllowedOutput = Math.Min(ceilingOutput, currentOutput + maxGain);
+            if (maxAllowedOutput <= currentOutput) return false;
+
+            // Find the first index with counts[idx] <= maxAllowedOutput (largest achievable output <= maxAllowedOutput).
+            var low = 0;
+            var high = counts.Length;
+            while (low < high)
+            {
+                var mid = low + (high - low) / 2;
+                if (counts[mid] > maxAllowedOutput) low = mid + 1;
+                else high = mid;
+            }
+            if (low >= counts.Length || counts[low] <= currentOutput) return false;
+            bestOutput = counts[low];
+            bestTarget = Math.Max(minTarget, Math.Min(maxTarget, bestOutput));
+            return TryGetOutput(bestTarget, out var verified) && verified == bestOutput;
         }
     }
 }

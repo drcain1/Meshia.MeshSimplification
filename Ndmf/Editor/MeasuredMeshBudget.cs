@@ -19,6 +19,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private FaQemCountProfile? countProfile;
         private readonly Func<FaQemCountProfile>? measureProfile;
         private readonly Func<Task<FaQemCountProfile>>? measureProfileAsync;
+        private readonly (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest;
         private Task<FaQemCountProfile>? pendingProfile;
         private int pendingMeasurements;
         private bool disposed;
@@ -26,12 +27,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal Mesh? SourceMesh => disposed ? null : ownedSource;
         internal SourceVertexRanges CutOverlapVertexRanges { get; }
         internal bool CutPrepared { get; }
+        internal FaQemCountProfile? CountProfile => disposed ? null : countProfile;
 
         internal MeasuredMeshResponse(int index, int sourceCount, int requested, int produced,
             Func<int, int> evaluate, Mesh? ownedSource = null, Func<int, Task<int>>? evaluateAsync = null,
             FaQemCountProfile? countProfile = null, Func<FaQemCountProfile>? measureProfile = null,
             Func<Task<FaQemCountProfile>>? measureProfileAsync = null,
-            SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false)
+            SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false,
+            (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest = null)
         {
             Index = index;
             SourceCount = sourceCount;
@@ -41,12 +44,35 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             this.countProfile = countProfile;
             this.measureProfile = measureProfile;
             this.measureProfileAsync = measureProfileAsync;
+            this.batchProfileRequest = batchProfileRequest;
             CutOverlapVertexRanges = cutOverlapVertexRanges;
             CutPrepared = cutPrepared;
             if (requested >= 0 && produced >= 0) Outputs[requested] = produced;
         }
 
         internal bool HasCountProfile => countProfile != null || measureProfileAsync != null;
+
+        internal bool NeedsFullProfileFor(int requested)
+            => !disposed && measureProfile != null &&
+               (countProfile == null || Math.Max(0, requested) < countProfile.MinimumTarget);
+
+        internal bool TryGetBatchProfileRequest(
+            out (Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection) request)
+        {
+            if (!disposed && batchProfileRequest is { } spec && spec.Source != null)
+            {
+                request = (spec.Source, 0, spec.Options, spec.Bones, spec.Protection);
+                return true;
+            }
+            request = default;
+            return false;
+        }
+
+        internal void SetCountProfile(FaQemCountProfile profile)
+        {
+            if (disposed) return;
+            countProfile = profile;
+        }
 
         internal bool TryGetOutput(int requested, out int output)
         {
@@ -240,6 +266,32 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return best;
         }
 
+        internal readonly struct PlanResult
+        {
+            internal readonly Dictionary<int, int> Targets;
+            internal readonly long PlannedFinalDelta;
+            internal readonly long TotalRunCapacity;
+            internal readonly long TotalFloorCapacity;
+            internal readonly bool HasExactFloorCapacity;
+            internal readonly bool ExhaustedRunCapacity;
+
+            internal PlanResult(
+                Dictionary<int, int> targets,
+                long plannedFinalDelta,
+                long totalRunCapacity,
+                long totalFloorCapacity,
+                bool hasExactFloorCapacity,
+                bool exhaustedRunCapacity)
+            {
+                Targets = targets;
+                PlannedFinalDelta = plannedFinalDelta;
+                TotalRunCapacity = totalRunCapacity;
+                TotalFloorCapacity = totalFloorCapacity;
+                HasExactFloorCapacity = hasExactFloorCapacity;
+                ExhaustedRunCapacity = exhaustedRunCapacity;
+            }
+        }
+
         private sealed class ReductionCandidate
         {
             internal MeasuredMeshResponse Mesh = null!;
@@ -248,32 +300,88 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal double Scale;
         }
 
-        private static Dictionary<int, int> PlanReductions(IReadOnlyList<MeasuredMeshResponse> meshes,
+        private sealed class IncreaseCandidate
+        {
+            internal MeasuredMeshResponse Mesh = null!;
+            internal int Current, Produced, Ceiling, CeilingOutput, Capacity, Share;
+            internal long Weight;
+            internal double Scale;
+        }
+
+        private static void PrewarmMissingProfiles(
+            IReadOnlyList<MeasuredMeshResponse> meshes,
+            IReadOnlyList<int> requiredTargets,
+            Func<bool>? cancel)
+        {
+            var pendingMeshes = new List<MeasuredMeshResponse>();
+            var requests = new List<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)>();
+            for (var i = 0; i < meshes.Count; i++)
+            {
+                var mesh = meshes[i];
+                if (mesh.NeedsFullProfileFor(requiredTargets[i]) && mesh.TryGetBatchProfileRequest(out var req))
+                {
+                    pendingMeshes.Add(mesh);
+                    requests.Add(req);
+                }
+            }
+            if (requests.Count <= 1) return;
+            if (cancel?.Invoke() == true) throw new OperationCanceledException();
+            var profiles = MeshSimplifier.MeasureFaQemCountsBatch(requests);
+            for (var i = 0; i < pendingMeshes.Count; i++)
+                pendingMeshes[i].SetCountProfile(profiles[i]);
+        }
+
+        private static PlanResult PlanReductionsDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long reduction, Func<bool>? cancel,
             IReadOnlyList<int>? startingTargets, IReadOnlyList<int>? startingOutputs,
             IReadOnlyDictionary<int, double>? finalScales)
         {
-            var candidates = new List<ReductionCandidate>();
-            foreach (var mesh in meshes)
+            var probeFloors = new int[meshes.Count];
+            for (var i = 0; i < meshes.Count; i++)
             {
+                var current = targets[meshes[i].Index];
+                var start = startingTargets?[meshes[i].Index] ?? current;
+                probeFloors[i] = Math.Max(1, (int)Math.Ceiling(start * .75));
+            }
+            PrewarmMissingProfiles(meshes, probeFloors, cancel);
+
+            var candidates = new List<ReductionCandidate>();
+            long totalRunCapacity = 0;
+            long totalFloorCapacity = 0;
+            var hasExactFloorCapacity = meshes.Count > 0;
+            for (var i = 0; i < meshes.Count; i++)
+            {
+                var mesh = meshes[i];
                 if (cancel?.Invoke() == true) throw new OperationCanceledException();
                 var current = targets[mesh.Index];
                 var start = startingTargets?[mesh.Index] ?? current;
+                var scale = finalScales != null && finalScales.TryGetValue(mesh.Index, out var observed) &&
+                    observed >= .125 && observed <= 8 ? observed : 1;
+                var produced = mesh.Measure(current);
+
+                if (mesh.CountProfile is { } fullProfile && fullProfile.MinimumTarget == 0)
+                {
+                    var absRoom = Math.Max(0, produced - fullProfile.FinalCount);
+                    totalFloorCapacity += (long)Math.Floor(absRoom * scale);
+                }
+                else
+                {
+                    hasExactFloorCapacity = false;
+                }
+
                 // A whole Analyze Build run may remove at most a quarter of any
                 // starting target AND starting measured output. Never erode this
                 // floor between the verification builds of the same run.
-                var floor = Math.Max(1, (int)Math.Ceiling(start * .75));
+                var floor = probeFloors[i];
                 if (current <= floor) continue;
-                var produced = mesh.Measure(current);
                 var startOutput = startingOutputs != null && startingOutputs[mesh.Index] >= 0
                     ? startingOutputs[mesh.Index] : produced;
                 var outputRoom = produced - (int)Math.Ceiling(startOutput * .75);
                 if (outputRoom <= 0) continue;
                 var output = mesh.Measure(floor);
-                var scale = finalScales != null && finalScales.TryGetValue(mesh.Index, out var observed) &&
-                    observed >= .125 && observed <= 8 ? observed : 1;
                 var capacity = (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom, produced - output) * scale));
                 if (capacity <= 0) continue;
+                totalRunCapacity += capacity;
                 candidates.Add(new ReductionCandidate { Mesh = mesh, Current = current,
                     Produced = produced, Floor = floor, FloorOutput = output,
                     Capacity = capacity, Weight = Math.Max(1, start), Scale = scale });
@@ -298,36 +406,55 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
             var plan = new Dictionary<int, int>();
+            long plannedFinalDelta = 0;
             foreach (var c in candidates.Where(c => c.Share > 0))
             {
                 var rawShare = (int)Math.Min(int.MaxValue, Math.Floor(c.Share / c.Scale));
-                var lower = c.Floor;
-                var upper = c.Current;
-                var lowerGain = c.Produced - c.FloorOutput;
-                var upperGain = 0;
                 var best = c.Current;
                 var bestGain = 0;
-                var bisectPlateau = false;
-                if (lowerGain <= rawShare) { best = lower; bestGain = lowerGain; }
-                for (var attempt = 0; bestGain < rawShare && upper - lower > 1 && attempt < 8; attempt++)
+
+                if (c.Mesh.CountProfile is { } profile && c.Floor >= profile.MinimumTarget)
                 {
-                    if (cancel?.Invoke() == true) throw new OperationCanceledException();
-                    var fraction = !bisectPlateau && lowerGain > upperGain
-                        ? Math.Max(0, Math.Min(1, (rawShare - upperGain) / (double)(lowerGain - upperGain))) : .5;
-                    var offset = Math.Max(1, Math.Min(upper - lower - 1, (int)Math.Round((upper - lower) * fraction)));
-                    var trial = upper - offset;
-                    var gain = c.Produced - c.Mesh.Measure(trial);
-                    // Interpolation can repeatedly land on a protection plateau.
-                    // Bisect next time to leave it. Keep the search bounded, like
-                    // manual output edits; FA-QEM probes use its cached count trace.
-                    bisectPlateau = gain == lowerGain || gain == upperGain;
-                    if (gain > bestGain && gain <= rawShare) { best = trial; bestGain = gain; }
-                    if (gain > rawShare) { lower = trial; lowerGain = gain; }
-                    else { upper = trial; upperGain = gain; }
+                    if (profile.TryFindReductionTarget(c.Produced, c.Floor, c.Current, rawShare, out var exactTarget, out var exactOutput))
+                    {
+                        best = exactTarget;
+                        bestGain = c.Produced - exactOutput;
+                        c.Mesh.Measure(best);
+                    }
                 }
-                if (bestGain > 0) plan[c.Mesh.Index] = best;
+                else
+                {
+                    var lower = c.Floor;
+                    var upper = c.Current;
+                    var lowerGain = c.Produced - c.FloorOutput;
+                    var upperGain = 0;
+                    var bisectPlateau = false;
+                    if (lowerGain <= rawShare) { best = lower; bestGain = lowerGain; }
+                    for (var attempt = 0; bestGain < rawShare && upper - lower > 1 && attempt < 8; attempt++)
+                    {
+                        if (cancel?.Invoke() == true) throw new OperationCanceledException();
+                        var fraction = !bisectPlateau && lowerGain > upperGain
+                            ? Math.Max(0, Math.Min(1, (rawShare - upperGain) / (double)(lowerGain - upperGain))) : .5;
+                        var offset = Math.Max(1, Math.Min(upper - lower - 1, (int)Math.Round((upper - lower) * fraction)));
+                        var trial = upper - offset;
+                        var gain = c.Produced - c.Mesh.Measure(trial);
+                        // Interpolation can repeatedly land on a protection plateau.
+                        // Bisect next time to leave it. Keep the search bounded, like
+                        // manual output edits; FA-QEM probes use its cached count trace.
+                        bisectPlateau = gain == lowerGain || gain == upperGain;
+                        if (gain > bestGain && gain <= rawShare) { best = trial; bestGain = gain; }
+                        if (gain > rawShare) { lower = trial; lowerGain = gain; }
+                        else { upper = trial; upperGain = gain; }
+                    }
+                }
+
+                if (bestGain > 0)
+                {
+                    plan[c.Mesh.Index] = best;
+                    plannedFinalDelta -= (long)Math.Floor(bestGain * c.Scale);
+                }
             }
-            return plan;
+            return new PlanResult(plan, plannedFinalDelta, totalRunCapacity, totalFloorCapacity, hasExactFloorCapacity, remaining > 0);
         }
 
         // No targets are changed here. A candidate earns budget only from measured
@@ -336,71 +463,172 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             IReadOnlyList<int> targets, long outputChange, Func<bool>? cancel = null,
             IReadOnlyList<int>? startingTargets = null, IReadOnlyList<int>? startingOutputs = null,
             IReadOnlyDictionary<int, double>? finalScales = null)
+            => PlanDetailed(meshes, targets, outputChange, cancel, startingTargets, startingOutputs, finalScales).Targets;
+
+        internal static PlanResult PlanDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
+            IReadOnlyList<int> targets, long outputChange, Func<bool>? cancel = null,
+            IReadOnlyList<int>? startingTargets = null, IReadOnlyList<int>? startingOutputs = null,
+            IReadOnlyDictionary<int, double>? finalScales = null)
         {
             if (outputChange < 0)
-                return PlanReductions(meshes, targets, -outputChange, cancel, startingTargets, startingOutputs, finalScales);
-            if (outputChange == 0) return new Dictionary<int, int>();
-            return PlanIncreases(meshes, targets, outputChange, cancel, finalScales);
+                return PlanReductionsDetailed(meshes, targets, -outputChange, cancel, startingTargets, startingOutputs, finalScales);
+            if (outputChange == 0)
+                return new PlanResult(new Dictionary<int, int>(), 0, 0, 0, false, false);
+            return PlanIncreasesDetailed(meshes, targets, outputChange, cancel, finalScales);
         }
 
-        private static Dictionary<int, int> PlanIncreases(IReadOnlyList<MeasuredMeshResponse> meshes,
+        private static PlanResult PlanIncreasesDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long increase, Func<bool>? cancel,
             IReadOnlyDictionary<int, double>? finalScales)
         {
-            var plan = new Dictionary<int, int>();
-            var remaining = increase;
-            var ordered = meshes.OrderByDescending(m => targets[m.Index] / (double)Math.Max(1, m.Measure(targets[m.Index]))).ToArray();
-            foreach (var mesh in ordered)
+            var candidates = new List<IncreaseCandidate>();
+            long totalRunCapacity = 0;
+            foreach (var mesh in meshes)
             {
                 if (cancel?.Invoke() == true) throw new OperationCanceledException();
                 var scale = finalScales != null && finalScales.TryGetValue(mesh.Index, out var observed) &&
                     observed >= .125 && observed <= 8 ? observed : 1;
-                var meshRemaining = (long)Math.Floor(remaining / scale);
-                if (meshRemaining <= 0) continue;
+                var maxMeshIncrease = (long)Math.Floor(increase / scale);
+                if (maxMeshIncrease <= 0) continue;
+
                 var current = targets[mesh.Index];
                 var produced = mesh.Measure(current);
-                var room = mesh.SourceCount - current;
-                if (room <= 0) continue;
-                var step = (int)Math.Min(room, Math.Max(1L, Math.Max(current / 4, meshRemaining)));
-                var trial = current + step;
-                var output = mesh.Measure(trial);
-                var gain = (long)(output - produced);
-                if (gain <= 0) continue;
+                var ceiling = mesh.SourceCount;
+                if (current >= ceiling || produced >= ceiling) continue;
 
-                // Refine an oversized response with at most three measured probes.
-                // Never substitute requested savings for a measured result.
-                var lower = current;
-                var upper = trial;
-                long lowerGain = 0, upperGain = gain;
-                var bestTarget = trial;
-                var bestGain = gain > meshRemaining ? 0 : gain;
-                for (var attempt = 0; gain > meshRemaining && attempt < 3; attempt++)
+                int probeCeiling;
+                if (mesh.CountProfile != null)
                 {
-                    // Interpolate only between this mesh's measured bracket ends.
-                    // Fall back to the middle if a nonmonotonic result breaks it.
-                    var width = upper - lower;
-                    if (width <= 1) break;
-                    var fraction = upperGain > lowerGain
-                        ? Math.Max(0, Math.Min(1, (meshRemaining - lowerGain) / (double)(upperGain - lowerGain))) : .5;
-                    var offset = Math.Max(1, Math.Min(width - 1, (int)Math.Round(width * fraction)));
-                    var midpoint = lower + offset;
-                    if (midpoint == lower || midpoint == upper) break;
-                    if (cancel?.Invoke() == true) throw new OperationCanceledException();
-                    var middleGain = (long)(mesh.Measure(midpoint) - produced);
-                    if (middleGain > 0 && middleGain <= meshRemaining &&
-                        Math.Abs(middleGain - meshRemaining) < Math.Abs(bestGain - meshRemaining))
-                    { bestTarget = midpoint; bestGain = middleGain; }
-                    if (middleGain == meshRemaining) break;
-                    if (middleGain > meshRemaining) { upper = midpoint; upperGain = middleGain; }
-                    else { lower = midpoint; lowerGain = middleGain; }
+                    probeCeiling = ceiling;
                 }
-                // Increases cannot overshoot.
-                if (bestGain <= 0 || bestGain > meshRemaining) continue;
-                plan[mesh.Index] = bestTarget;
-                remaining = Math.Max(0, remaining - (long)Math.Floor(bestGain * scale));
-                if (remaining == 0) break;
+                else
+                {
+                    // Start probing above produced so meshes currently sitting below
+                    // their protection floor are not blind-spotted by a flat plateau.
+                    var baseStart = Math.Max(current, produced);
+                    var room = ceiling - baseStart;
+                    if (room <= 0) continue;
+                    var step = (int)Math.Min(room, Math.Max(1L, Math.Max(baseStart / 4, maxMeshIncrease)));
+                    probeCeiling = baseStart + step;
+                }
+
+                var ceilingOutput = mesh.Measure(probeCeiling);
+                var rawCapacity = ceilingOutput - produced;
+                if (rawCapacity <= 0) continue;
+                var capacity = (int)Math.Min(int.MaxValue, Math.Floor(rawCapacity * scale));
+                if (capacity <= 0) continue;
+
+                totalRunCapacity += capacity;
+                candidates.Add(new IncreaseCandidate
+                {
+                    Mesh = mesh,
+                    Current = current,
+                    Produced = produced,
+                    Ceiling = probeCeiling,
+                    CeilingOutput = ceilingOutput,
+                    Capacity = capacity,
+                    Weight = Math.Max(1, rawCapacity),
+                    Scale = scale,
+                });
             }
-            return plan;
+
+            // Water-fill increase capacity proportionally to each mesh's available
+            // headroom toward its source geometry instead of dumping into one mesh.
+            var remaining = increase;
+            while (remaining > 0)
+            {
+                var active = candidates.Where(c => c.Share < c.Capacity).ToArray();
+                if (active.Length == 0) break;
+                var weight = active.Sum(c => c.Weight);
+                var passRemaining = remaining;
+                foreach (var c in active)
+                {
+                    var share = (int)Math.Min(remaining, Math.Min(c.Capacity - c.Share,
+                        Math.Max(1L, (long)(passRemaining * (double)c.Weight / weight))));
+                    c.Share += share;
+                    remaining -= share;
+                    if (remaining == 0) break;
+                }
+            }
+
+            var plan = new Dictionary<int, int>();
+            long plannedFinalDelta = 0;
+            foreach (var c in candidates.Where(c => c.Share > 0))
+            {
+                var rawShare = (int)Math.Min(int.MaxValue, Math.Floor(c.Share / c.Scale));
+                if (rawShare <= 0) continue;
+
+                var bestTarget = c.Current;
+                long bestGain = 0;
+
+                if (c.Mesh.CountProfile is { } profile && c.Ceiling >= profile.MinimumTarget)
+                {
+                    if (profile.TryFindIncreaseTarget(c.Produced, c.Current + 1, c.Ceiling, rawShare, out var exactTarget, out var exactOutput))
+                    {
+                        bestTarget = exactTarget;
+                        bestGain = exactOutput - c.Produced;
+                        c.Mesh.Measure(bestTarget);
+                    }
+                }
+                else
+                {
+                    var lower = c.Current;
+                    var upper = c.Ceiling;
+                    long lowerGain = 0;
+                    long upperGain = c.CeilingOutput - c.Produced;
+                    if (upperGain <= rawShare)
+                    {
+                        bestTarget = upper;
+                        bestGain = upperGain;
+                    }
+                    else
+                    {
+                        // If current sits below a floor plateau (produced > current), probe produced first
+                        // to collapse the flat plateau in one step without skipping offset curves.
+                        if (c.Produced > lower && c.Produced < upper)
+                        {
+                            if (cancel?.Invoke() == true) throw new OperationCanceledException();
+                            var floorEdgeGain = (long)(c.Mesh.Measure(c.Produced) - c.Produced);
+                            if (floorEdgeGain > bestGain && floorEdgeGain <= rawShare)
+                            {
+                                bestTarget = c.Produced;
+                                bestGain = floorEdgeGain;
+                            }
+                            if (floorEdgeGain > rawShare) { upper = c.Produced; upperGain = floorEdgeGain; }
+                            else { lower = c.Produced; lowerGain = floorEdgeGain; }
+                        }
+
+                        var bisectPlateau = false;
+                        for (var attempt = 0; bestGain < rawShare && upper - lower > 1 && attempt < 8; attempt++)
+                        {
+                            var width = upper - lower;
+                            var fraction = !bisectPlateau && upperGain > lowerGain
+                                ? Math.Max(0, Math.Min(1, (rawShare - lowerGain) / (double)(upperGain - lowerGain))) : .5;
+                            var offset = Math.Max(1, Math.Min(width - 1, (int)Math.Round(width * fraction)));
+                            var midpoint = lower + offset;
+                            if (midpoint == lower || midpoint == upper) break;
+                            if (cancel?.Invoke() == true) throw new OperationCanceledException();
+                            var middleGain = (long)(c.Mesh.Measure(midpoint) - c.Produced);
+                            bisectPlateau = middleGain == lowerGain || middleGain == upperGain;
+                            if (middleGain > bestGain && middleGain <= rawShare)
+                            {
+                                bestTarget = midpoint;
+                                bestGain = middleGain;
+                            }
+                            if (middleGain == rawShare) break;
+                            if (middleGain > rawShare) { upper = midpoint; upperGain = middleGain; }
+                            else { lower = midpoint; lowerGain = middleGain; }
+                        }
+                    }
+                }
+
+                // Increases cannot overshoot.
+                if (bestGain <= 0 || bestGain > rawShare) continue;
+                plan[c.Mesh.Index] = bestTarget;
+                plannedFinalDelta += (long)Math.Floor(bestGain * c.Scale);
+            }
+
+            return new PlanResult(plan, plannedFinalDelta, totalRunCapacity, totalRunCapacity, false, remaining > 0);
         }
     }
 }

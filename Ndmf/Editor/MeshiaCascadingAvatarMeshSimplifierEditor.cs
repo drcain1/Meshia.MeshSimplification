@@ -35,6 +35,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             public string Settings = string.Empty;
             public string[] EntrySettings = Array.Empty<string>();
             public UnmappedBuildRenderer[] UnmappedRenderers = Array.Empty<UnmappedBuildRenderer>();
+            public bool HasPreDownstreamTriangleCount;
+            public int PreDownstreamTriangleCount;
         }
 
         private readonly struct BuildAnalysisResult
@@ -122,6 +124,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private int lastAnalysisReduction;
         private string lastAnalysisRunMessage = string.Empty;
         private int lastAnalysisRunRevision = -1;
+        private NoCapacityDiagnostic lastNoCapacityDiagnostic;
         private int observedBudget;
         private bool bindingEntryItem;
         private readonly HashSet<int> expandedEntries = new();

@@ -53,10 +53,22 @@ namespace Meshia.MeshSimplification
         {
             cancellationToken.ThrowIfCancellationRequested();
             var preserved = bones == null ? null : (BitArray)bones.Clone();
+            var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 0 };
+            ValidateFaQemTarget(target, options);
+            protection?.Validate(target, source.vertexCount);
+            var key = new FaQemReplayCache.Key(MeshContentFingerprint.Compute(source), options, preserved, protection);
+            if (FaQemReplayCache.TryGet(in key, out var cached))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new FaQemReplay(source, options, preserved, cached.Steps, cached.Counts, protection);
+            }
             using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection);
             while (!measurement.Pending.IsCompleted) await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            return new FaQemReplay(source, options, preserved, measurement.CompleteReplay(), measurement.Complete(), protection);
+            var steps = measurement.CompleteReplay();
+            var counts = measurement.Complete();
+            FaQemReplayCache.Store(in key, steps, counts);
+            return new FaQemReplay(source, options, preserved, steps, counts, protection);
         }
     }
 }

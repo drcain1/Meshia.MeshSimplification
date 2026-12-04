@@ -462,6 +462,207 @@ namespace Meshia.MeshSimplification
                 }
             }
         }
+
+        /// <summary>
+        /// Simplifies a batch during Analyze Build, reusing verified FA-QEM replay plans and
+        /// optional unchanged-target outputs while capturing complete count profiles down to zero.
+        /// </summary>
+        internal static void SimplifyBatchForAnalysis(
+            IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters,
+            IList<FaQemCountProfile?> countProfiles,
+            IReadOnlyList<ProtectedVertexSelection?>? protections,
+            bool recordFullProfilesForFullDetail,
+            Func<int, MeshContentFingerprint, (bool Hit, FaQemCountProfile? Profile)>? tryReuseOutput = null,
+            Action<int, MeshContentFingerprint, FaQemCountProfile?>? onComputedOutput = null)
+        {
+            if (protections != null)
+            {
+                if (protections.Count != parameters.Count) throw new ArgumentException("Protection count does not match batch.");
+                for (var i = 0; i < parameters.Count; i++) protections[i]?.Validate(parameters[i].Target, parameters[i].Mesh.vertexCount);
+            }
+            countProfiles.Clear();
+            var count = parameters.Count;
+            if (count == 0) return;
+            foreach (var parameter in parameters) ValidateFaQemTarget(parameter.Target, parameter.Options);
+
+            using (ListPool<Mesh>.Get(out var allMeshes))
+            {
+                for (var i = 0; i < count; i++) allMeshes.Add(parameters[i].Mesh);
+
+                using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(allMeshes);
+                var fingerprints = MeshContentFingerprint.ComputeBatch(allMeshes, originalMeshDataArray);
+
+                var reusedOutput = new bool[count];
+                var resolvedProfiles = new FaQemCountProfile?[count];
+                var replayEntries = new FaQemReplayCache.Entry?[count];
+                var cacheKeys = new FaQemReplayCache.Key[count];
+                var hasCacheKey = new bool[count];
+                var stage1MissIndices = new List<int>();
+                var stage1Requests = new List<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, BitArray? PreserveBones, ProtectedVertexSelection? Protection)>();
+
+                for (var i = 0; i < count; i++)
+                {
+                    var (mesh, target, options, preserve, _) = parameters[i];
+                    var protection = protections?[i];
+                    var isFaQem = target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
+
+                    if (tryReuseOutput != null)
+                    {
+                        var reused = tryReuseOutput(i, fingerprints[i]);
+                        if (reused.Hit)
+                        {
+                            reusedOutput[i] = true;
+                            resolvedProfiles[i] = reused.Profile;
+                            if (resolvedProfiles[i] == null && isFaQem)
+                            {
+                                var reuseKey = new FaQemReplayCache.Key(fingerprints[i], options, preserve, protection);
+                                if (FaQemReplayCache.TryGet(in reuseKey, out var cachedForReuse))
+                                    resolvedProfiles[i] = cachedForReuse.Counts;
+                            }
+                            continue;
+                        }
+                    }
+
+                    if (!isFaQem) continue;
+
+                    var key = new FaQemReplayCache.Key(fingerprints[i], options, preserve, protection);
+                    cacheKeys[i] = key;
+                    hasCacheKey[i] = true;
+                    if (FaQemReplayCache.TryGet(in key, out var cached))
+                    {
+                        replayEntries[i] = cached;
+                        resolvedProfiles[i] = cached.Counts;
+                    }
+                    else if (recordFullProfilesForFullDetail || (int)target.Value < originalMeshDataArray[i].GetTriangleCount())
+                    {
+                        stage1MissIndices.Add(i);
+                        stage1Requests.Add((mesh, 0, options, preserve, protection));
+                    }
+                }
+
+                // Stage 1: run FA-QEM collapse search to 0 in parallel for cache misses only.
+                if (stage1Requests.Count > 0)
+                {
+                    var stage1Steps = new FaQemReplayStep[]?[stage1Requests.Count];
+                    var stage1Profiles = MeasureFaQemCountsBatch(stage1Requests, recordReplay: true, replaySteps: stage1Steps);
+                    for (var m = 0; m < stage1MissIndices.Count; m++)
+                    {
+                        var idx = stage1MissIndices[m];
+                        var steps = stage1Steps[m]!;
+                        var profile = stage1Profiles[m];
+                        FaQemReplayCache.Store(in cacheKeys[idx], steps, profile);
+                        replayEntries[idx] = new FaQemReplayCache.Entry(steps, profile);
+                        resolvedProfiles[idx] = profile;
+                    }
+                }
+
+                // Stage 2: replay FA-QEM steps (or run non-FA-QEM / full-detail fallback) and write output meshes in parallel.
+                var workIndices = new List<int>(count);
+                for (var i = 0; i < count; i++)
+                {
+                    if (!reusedOutput[i]) workIndices.Add(i);
+                }
+
+                if (workIndices.Count > 0)
+                {
+                    Allocator allocator = Unity.Collections.Allocator.TempJob;
+                    var workCount = workIndices.Count;
+                    var workMeshes = new List<Mesh>(workCount);
+                    var workDestinations = new List<Mesh>(workCount);
+                    var blendShapesList = new NativeList<BlendShapeData>[workCount];
+                    var simplifiedBlendShapesList = new NativeList<BlendShapeData>[workCount];
+                    var preserveBonesList = new NativeBitArray[workCount];
+                    var meshSimplifiers = new MeshSimplifier[workCount];
+                    var hasSimplifier = new bool[workCount];
+                    var jobHandles = new JobHandle[workCount];
+
+                    var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(workCount);
+                    var applied = false;
+                    var scheduledCount = 0;
+                    try
+                    {
+                        for (var w = 0; w < workCount; w++)
+                        {
+                            var idx = workIndices[w];
+                            var (mesh, target, options, preserve, destination) = parameters[idx];
+                            workMeshes.Add(mesh);
+                            workDestinations.Add(destination);
+
+                            var originalMeshData = originalMeshDataArray[idx];
+                            var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
+                            blendShapesList[w] = blendShapes;
+
+                            var replay = replayEntries[idx];
+                            var simplifier = new MeshSimplifier(allocator)
+                            {
+                                RecordFaQemCounts = replay == null && target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
+                                ReplayFaQem = replay != null,
+                            };
+                            if (replay != null && replay.Steps.Length > 0)
+                            {
+                                simplifier.FaQemReplaySteps.ResizeUninitialized(replay.Steps.Length);
+                                NativeArray<FaQemReplayStep>.Copy(replay.Steps, simplifier.FaQemReplaySteps.AsArray());
+                            }
+                            simplifier.SetProtection(protections?[idx]);
+                            meshSimplifiers[w] = simplifier;
+                            hasSimplifier[w] = true;
+
+                            preserveBonesList[w] = CopyPreserveBones(preserve, allocator);
+                            var load = meshSimplifiers[w].ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[w],
+                                target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
+                            var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
+                            simplifiedBlendShapesList[w] = simplifiedBlendShapes;
+
+                            var simplify = meshSimplifiers[w].ScheduleSimplify(originalMeshData, blendShapes, target, preserveBonesList[w], load);
+                            var write = meshSimplifiers[w].ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[w], simplifiedBlendShapes, simplify);
+                            jobHandles[w] = write;
+                            scheduledCount = w + 1;
+                        }
+
+                        JobHandle.ScheduleBatchedJobs();
+                        jobHandles.AsSpan().CombineDependencies().Complete();
+
+                        for (var w = 0; w < workCount; w++)
+                        {
+                            var idx = workIndices[w];
+                            if (resolvedProfiles[idx] == null && meshSimplifiers[w].RecordFaQemCounts)
+                            {
+                                resolvedProfiles[idx] = new FaQemCountProfile(
+                                    (int)parameters[idx].Target.Value,
+                                    meshSimplifiers[w].FaQemTriangleCounts.AsArray().ToArray());
+                            }
+                        }
+
+                        ApplySimplifiedMeshes(workMeshes, simplifiedMeshDataArray, simplifiedBlendShapesList, workDestinations);
+                        applied = true;
+                    }
+                    finally
+                    {
+                        if (scheduledCount > 0)
+                            jobHandles.AsSpan(0, scheduledCount).CombineDependencies().Complete();
+                        if (!applied) simplifiedMeshDataArray.Dispose();
+                        for (var w = 0; w < workCount; w++)
+                        {
+                            DisposeBlendShapes(simplifiedBlendShapesList[w]);
+                            DisposeBlendShapes(blendShapesList[w]);
+                            if (preserveBonesList[w].IsCreated) preserveBonesList[w].Dispose();
+                            if (hasSimplifier[w]) meshSimplifiers[w].Dispose();
+                        }
+                    }
+
+                    if (onComputedOutput != null)
+                    {
+                        for (var w = 0; w < workCount; w++)
+                        {
+                            var idx = workIndices[w];
+                            onComputedOutput(idx, fingerprints[idx], resolvedProfiles[idx]);
+                        }
+                    }
+                }
+
+                for (var i = 0; i < count; i++) countProfiles.Add(resolvedProfiles[i]);
+            }
+        }
         /// <summary>
         /// Asynchronously simplifies the given <paramref name="mesh"/> and writes the result to <paramref name="destination"/>.
         /// </summary>

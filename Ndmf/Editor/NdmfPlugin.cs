@@ -2,8 +2,10 @@
 using Meshia.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.preview;
+using System;
 using System.Collections;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Pool;
 
@@ -19,6 +21,122 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         // Analysis subscribes only while building its own transient avatar clone.
         internal static event System.Action<GameObject, Renderer, Mesh, MeshSimplificationTarget,
             MeshSimplifierOptions, BitArray?, Mesh, FaQemCountProfile?, ProtectedVertexSelection?>? MeshMeasured;
+        internal static AnalysisBuildSession? ActiveAnalysisSession;
+
+        // Scoped to one Analyze Build run so verification builds clone unchanged
+        // simplified meshes directly (~1 ms) while keeping fresh assets isolated.
+        internal sealed class AnalysisBuildSession : IDisposable
+        {
+            private readonly struct OutputKey : IEquatable<OutputKey>
+            {
+                private readonly MeshContentFingerprint fullHash;
+                private readonly MeshSimplificationTarget target;
+                private readonly FaQemReplayCache.Key replayKey;
+                private readonly int hash;
+
+                internal OutputKey(
+                    MeshContentFingerprint fullHash,
+                    MeshSimplificationTarget target,
+                    MeshSimplifierOptions options,
+                    BitArray? preserveBones,
+                    ProtectedVertexSelection? protection)
+                {
+                    this.fullHash = fullHash;
+                    this.target = target;
+                    replayKey = new FaQemReplayCache.Key(fullHash, options, preserveBones, protection);
+                    hash = HashCode.Combine(fullHash, target.Kind, target.Value, replayKey);
+                }
+
+                public bool Equals(OutputKey other)
+                    => hash == other.hash &&
+                       fullHash == other.fullHash &&
+                       target.Equals(other.target) &&
+                       replayKey.Equals(other.replayKey);
+
+                public override bool Equals(object? obj) => obj is OutputKey other && Equals(other);
+                public override int GetHashCode() => hash;
+            }
+
+            private readonly Dictionary<OutputKey, (Mesh Mesh, FaQemCountProfile? Profile)> outputs = new();
+            internal readonly bool RecordFullProfilesForFullDetail;
+            internal readonly bool CacheOutputs;
+            private bool disposed;
+
+            internal AnalysisBuildSession(bool recordFullProfilesForFullDetail, bool cacheOutputs)
+            {
+                RecordFullProfilesForFullDetail = recordFullProfilesForFullDetail;
+                CacheOutputs = cacheOutputs;
+            }
+
+            private static MeshContentFingerprint ResolveFullHash(Mesh source, MeshContentFingerprint geometryHash)
+            {
+                if (EditorUtility.IsPersistent(source))
+                {
+                    unchecked
+                    {
+                        var id = (ulong)(uint)source.GetInstanceID();
+                        return new MeshContentFingerprint(
+                            geometryHash.H1 ^ (id * 0x9E3779B97F4A7C15UL),
+                            geometryHash.H2 ^ ((id + 1UL) * 0xBF58476D1CE4E5B9UL));
+                    }
+                }
+                return MeshContentFingerprint.ComputeFullOutputFingerprint(source, geometryHash);
+            }
+
+            internal bool TryReuseOutput(
+                Mesh source,
+                MeshContentFingerprint geometryHash,
+                MeshSimplificationTarget target,
+                MeshSimplifierOptions options,
+                BitArray? preserveBones,
+                ProtectedVertexSelection? protection,
+                out Mesh clonedOutput,
+                out FaQemCountProfile? profile)
+            {
+                clonedOutput = null!;
+                profile = null;
+                if (disposed || !CacheOutputs || outputs.Count == 0) return false;
+                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                if (!outputs.TryGetValue(key, out var cached) || cached.Mesh == null) return false;
+                clonedOutput = UnityEngine.Object.Instantiate(cached.Mesh);
+                clonedOutput.name = cached.Mesh.name;
+                clonedOutput.hideFlags = HideFlags.None;
+                profile = cached.Profile;
+                return true;
+            }
+
+            internal void StoreOutput(
+                Mesh source,
+                MeshContentFingerprint geometryHash,
+                MeshSimplificationTarget target,
+                MeshSimplifierOptions options,
+                BitArray? preserveBones,
+                ProtectedVertexSelection? protection,
+                Mesh simplified,
+                FaQemCountProfile? profile)
+            {
+                if (disposed || !CacheOutputs || simplified == null) return;
+                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                if (outputs.TryGetValue(key, out var existing) && existing.Mesh != null)
+                    UnityEngine.Object.DestroyImmediate(existing.Mesh);
+                var template = UnityEngine.Object.Instantiate(simplified);
+                template.name = simplified.name;
+                template.hideFlags = HideFlags.HideAndDontSave;
+                outputs[key] = (template, profile);
+            }
+
+            public void Dispose()
+            {
+                if (disposed) return;
+                disposed = true;
+                foreach (var entry in outputs.Values)
+                {
+                    if (entry.Mesh != null) UnityEngine.Object.DestroyImmediate(entry.Mesh);
+                }
+                outputs.Clear();
+            }
+        }
+
         private sealed class Work
         {
             internal readonly Renderer Renderer;
@@ -29,7 +147,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal readonly MeshSimplificationTarget Target;
             internal MeshSimplifierOptions Options;
             internal readonly BitArray? PreserveBones;
-            internal readonly Mesh Simplified;
+            internal Mesh Simplified;
             internal bool Retained;
             internal FaQemCountProfile? CountProfile;
             internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null)
@@ -49,6 +167,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     Prepared.Dispose();
                     throw;
                 }
+            }
+
+            internal void ReplaceSimplified(Mesh replacement)
+            {
+                if (Simplified != null && Simplified != replacement)
+                    UnityEngine.Object.DestroyImmediate(Simplified);
+                Simplified = replacement;
             }
         }
 
@@ -173,12 +298,45 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     }
                     if (batch.Count != 0)
                     {
-                        // Only analysis needs the small count trace; normal builds
-                        // and previews retain their existing simplification path.
-                        var profiles = MeshMeasured == null ? null : new List<FaQemCountProfile?>();
-                        MeshSimplifier.SimplifyBatch(batch, profiles, works.ConvertAll(w => w.Protection));
-                        if (profiles != null)
+                        var protections = works.ConvertAll(w => w.Protection);
+                        if (MeshMeasured == null)
+                        {
+                            // Normal builds retain their existing direct simplification path.
+                            MeshSimplifier.SimplifyBatch(batch, null, protections);
+                        }
+                        else
+                        {
+                            var profiles = new List<FaQemCountProfile?>(works.Count);
+                            var session = ActiveAnalysisSession;
+                            var recordFull = session == null || session.RecordFullProfilesForFullDetail;
+                            MeshSimplifier.SimplifyBatchForAnalysis(
+                                batch,
+                                profiles,
+                                protections,
+                                recordFull,
+                                session == null
+                                    ? null
+                                    : (idx, geoHash) =>
+                                    {
+                                        var w = works[idx];
+                                        if (session.TryReuseOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
+                                            out var cloned, out var cachedProfile))
+                                        {
+                                            w.ReplaceSimplified(cloned);
+                                            return (true, cachedProfile);
+                                        }
+                                        return (false, null);
+                                    },
+                                session == null
+                                    ? null
+                                    : (idx, geoHash, profile) =>
+                                    {
+                                        var w = works[idx];
+                                        session.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
+                                            w.Simplified, profile);
+                                    });
                             for (var i = 0; i < works.Count; i++) works[i].CountProfile = profiles[i];
+                        }
                     }
                     foreach (var work in works) Commit(context, work);
                 }

@@ -743,6 +743,12 @@ msgstr "Fitting stopped improving. Restored all allocations and the allowance fr
 msgid "Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections."
 msgstr "Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections."
 
+msgid "Cannot reach {0:N0} with current settings (lowest reachable: ~{1:N0}). Kept the starting allocations; review exclusions, locks, unmapped meshes, or protections."
+msgstr "Cannot reach {0:N0} with current settings (lowest reachable: ~{1:N0}). Kept the starting allocations; review exclusions, locks, unmapped meshes, or protections."
+
+msgid "Needs a larger reduction than Auto Adjust's 25% per-run safety limit. Kept the starting allocations; lower allocations manually or relax protections."
+msgstr "Needs a larger reduction than Auto Adjust's 25% per-run safety limit. Kept the starting allocations; lower allocations manually or relax protections."
+
 msgid "Reached the four-build limit without fitting. Restored the starting allocations and their measured result."
 msgstr "Reached the four-build limit without fitting. Restored the starting allocations and their measured result."
 

@@ -21,6 +21,37 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Measured, WithinBudget, Cancelled, Failed, NoProgress, NoCapacity, Limit
         }
 
+        private readonly struct NoCapacityDiagnostic
+        {
+            internal readonly bool Valid;
+            internal readonly bool BlockedByProtections;
+            internal readonly bool BlockedBySafetyLimit;
+            internal readonly long LowestReachable;
+
+            internal NoCapacityDiagnostic(bool blockedByProtections, bool blockedBySafetyLimit, long lowestReachable)
+            {
+                Valid = true;
+                BlockedByProtections = blockedByProtections;
+                BlockedBySafetyLimit = blockedBySafetyLimit;
+                LowestReachable = lowestReachable;
+            }
+        }
+
+        private static string FormatNoCapacityReason(int budget, NoCapacityDiagnostic diagnostic)
+        {
+            if (diagnostic.Valid && diagnostic.BlockedByProtections)
+            {
+                return Format(
+                    "Cannot reach {0:N0} with current settings (lowest reachable: ~{1:N0}). Kept the starting allocations; review exclusions, locks, unmapped meshes, or protections.",
+                    budget, diagnostic.LowestReachable);
+            }
+            if (diagnostic.Valid && diagnostic.BlockedBySafetyLimit)
+            {
+                return Tr("Needs a larger reduction than Auto Adjust's 25% per-run safety limit. Kept the starting allocations; lower allocations manually or relax protections.");
+            }
+            return Tr("Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections.");
+        }
+
         // A fitting run commits only a verified target-range result. All other
         // exits roll back every trial, not merely the last unsuccessful step.
         internal static BuildFitStop RunBoundedBuildFit(bool autoAdjust, int budget,
@@ -77,6 +108,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (s_analysisInProgress) return;
             lastAnalysisReduction = 0;
             lastAnalysisRunMessage = string.Empty;
+            lastNoCapacityDiagnostic = default;
             var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform);
             if (avatarRoot == null)
             {
@@ -124,6 +156,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
             button.SetEnabled(false);
             button.text = Tr("Analyzing...");
+            var previousSession = NdmfPlugin.ActiveAnalysisSession;
+            var analysisSession = new NdmfPlugin.AnalysisBuildSession(
+                recordFullProfilesForFullDetail: autoAdjust,
+                cacheOutputs: autoAdjust);
+            NdmfPlugin.ActiveAnalysisSession = analysisSession;
             try
             {
                 // Keep a genuine baseline for rollback. A projected count must
@@ -190,7 +227,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     BuildFitStop.Cancelled => Tr("Cancelled. Kept the allocations from before this run."),
                     BuildFitStop.Failed => Tr("A trial build failed. Kept the starting allocations; any displayed baseline result belongs to those settings."),
                     BuildFitStop.NoProgress => Tr("Fitting stopped improving. Restored all allocations and the allowance from before this run."),
-                    BuildFitStop.NoCapacity => Tr("Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections."),
+                    BuildFitStop.NoCapacity => FormatNoCapacityReason(Target.TargetTriangleCount, lastNoCapacityDiagnostic),
                     BuildFitStop.Limit => Tr("Reached the four-build limit without fitting. Restored the starting allocations and their measured result."),
                     _ => string.Empty,
                 };
@@ -213,6 +250,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             finally
             {
+                NdmfPlugin.ActiveAnalysisSession = previousSession;
+                analysisSession.Dispose();
                 EditorUtility.ClearProgressBar();
                 NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth;
                 button.text = originalButtonText;
@@ -250,11 +289,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             };
             GameObject? clone = null;
             MeshiaCascadingAvatarMeshSimplifier? cloneComponent = null;
+            var simplifiedCloneRenderers = new System.Collections.Generic.Dictionary<Renderer, int>();
             void CaptureMesh(GameObject root, Renderer renderer, Mesh source, MeshSimplificationTarget targetValue,
                 MeshSimplifierOptions options, System.Collections.BitArray? preserve, Mesh output, FaQemCountProfile? profile,
                 ProtectedVertexSelection? protection)
             {
-                if (root != clone || cloneComponent == null) return;
+                if (root != clone) return;
+                var produced = output.GetTriangleCount();
+                simplifiedCloneRenderers[renderer] = produced;
+                if (cloneComponent == null) return;
                 var index = cloneComponent.Entries.FindIndex(entry => entry.Enabled && entry.GetTargetRenderer(cloneComponent) == renderer);
                 if (index < 0) return;
                 var entry = Target.Entries[index];
@@ -277,7 +320,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var sourceCount = sourceCopy.GetTriangleCount();
                 var bones = preserve == null ? null : (System.Collections.BitArray)preserve.Clone();
                 var requested = Target.Entries[index].TargetTriangleCount;
-                var produced = output.GetTriangleCount();
                 allocations.Outputs[index] = produced;
                 if (captured.Meshes.TryGetValue(index, out var old)) old.Dispose();
                 var cutPrepared = CutMeshPreparation.Supports(targetValue, options);
@@ -322,7 +364,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                         ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones, protection: protection) : null,
                     cutOverlapVertexRanges: options.CutOverlapVertexRanges,
-                    cutPrepared: cutPrepared);
+                    cutPrepared: cutPrepared,
+                    batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                        ? (sourceCopy, options, bones, protection) : null);
             }
             var finalTriangleCount = 0;
             var estimate = GetTotalEstimatedFinalTriangleCount(true);
@@ -352,16 +396,32 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         mappedCloneRenderers.Add(mapped);
                 }
                 var preBuildClonePaths = new System.Collections.Generic.Dictionary<Renderer, string>();
+                var preBuildSourceTris = new System.Collections.Generic.Dictionary<Renderer, int>();
                 foreach (var renderer in clone.GetComponentsInChildren<Renderer>(true))
                 {
                     if (renderer is MeshRenderer or SkinnedMeshRenderer && !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject))
+                    {
                         preBuildClonePaths[renderer] = AnimationUtility.CalculateTransformPath(renderer.transform, clone.transform);
+                        preBuildSourceTris[renderer] = RendererUtility.GetMesh(renderer)?.GetTriangleCount() ?? 0;
+                    }
                 }
                 NdmfPlugin.MeshMeasured += CaptureMesh;
                 var buildContext = AvatarProcessor.ProcessAvatar(clone, AmbientPlatform.CurrentPlatform);
                 if (!buildContext.Successful) error = "Build reported errors; count may be incomplete.";
                 allocations.UnmappedRenderers = CollectUnmappedBuildRenderers(
                     clone, mappedCloneRenderers, preBuildClonePaths, out finalTriangleCount);
+                long preDownstreamSum = 0;
+                foreach (var pair in preBuildSourceTris)
+                {
+                    preDownstreamSum += simplifiedCloneRenderers.TryGetValue(pair.Key, out var simplifiedTris)
+                        ? simplifiedTris : pair.Value;
+                }
+                foreach (var pair in simplifiedCloneRenderers)
+                {
+                    if (!preBuildSourceTris.ContainsKey(pair.Key)) preDownstreamSum += pair.Value;
+                }
+                allocations.HasPreDownstreamTriangleCount = true;
+                allocations.PreDownstreamTriangleCount = (int)Math.Min(int.MaxValue, preDownstreamSum);
             }
             catch (Exception exception)
             {
@@ -568,6 +628,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private bool ApplyAnalyzedBudgetCorrection(int analyzedAllocation, BuildAnalysisResult? prepared = null)
         {
+            lastNoCapacityDiagnostic = default;
             var hasAnalysis = TryGetBuildAnalysisResult(Target, out var analysis);
             if (prepared.HasValue) { analysis = prepared.Value; hasAnalysis = true; }
             if (!Target.AutoAdjustEnabled || !hasAnalysis ||
@@ -576,22 +637,54 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var settings = CaptureAllocations().Settings;
             if (!HasMeasuredInputs(settings)) return false;
             var tolerance = Math.Max(1, Target.TargetTriangleCount / 1000);
-            var difference = (long)Target.TargetTriangleCount - analysis.TriangleCount;
-            if (difference >= 0 && difference <= tolerance) return false;
+            var rawDifference = (long)Target.TargetTriangleCount - analysis.TriangleCount;
+            if (rawDifference >= 0 && rawDifference <= tolerance) return false;
             // Leave room for indivisible collapses in either direction. A plan
             // landing two triangles over must not cost another whole build.
-            difference -= tolerance / 2;
+            var difference = rawDifference - tolerance / 2;
             var candidates = measuredMeshes!.Meshes.Values.Where(mesh =>
                 mesh.Index < Target.Entries.Count && Target.Entries[mesh.Index].Enabled && !Target.Entries[mesh.Index].Fixed).ToArray();
             var targets = Target.Entries.Select(entry => entry.TargetTriangleCount).ToArray();
             if (candidates.Length == 0) return false;
             EnsureFinalResponseSettings(settings);
-            var plan = MeasuredMeshBudget.Plan(candidates, targets, difference,
+            var planResult = MeasuredMeshBudget.PlanDetailed(candidates, targets, difference,
                 () => EditorUtility.DisplayCancelableProgressBar("Meshia", Tr("Measuring mesh responses..."), .5f),
                 fitStartingTargets, fitStartingOutputs, finalResponseScales);
-            if (plan.Count == 0) return false;
+
+            void RecordReductionNoCapacityDiagnostic()
+            {
+                if (rawDifference >= 0 || !planResult.HasExactFloorCapacity) return;
+                var lowestReachable = Math.Max(0L, analysis.TriangleCount - planResult.TotalFloorCapacity);
+                var blockedByProtections = lowestReachable > Target.TargetTriangleCount;
+                var blockedBySafetyLimit = !blockedByProtections && planResult.TotalFloorCapacity > planResult.TotalRunCapacity;
+                lastNoCapacityDiagnostic = new NoCapacityDiagnostic(blockedByProtections, blockedBySafetyLimit, lowestReachable);
+            }
+
+            if (planResult.Targets.Count == 0)
+            {
+                RecordReductionNoCapacityDiagnostic();
+                return false;
+            }
+
+            // Skip a provably doomed verification build when every adjustable mesh's
+            // full-run capacity is exhausted and even the upper bound on possible
+            // downstream savings cannot bring the verified build within budget.
+            if (!prepared.HasValue && rawDifference < 0 && planResult.ExhaustedRunCapacity &&
+                analysis.Allocations is { HasPreDownstreamTriangleCount: true } verifiedAllocations)
+            {
+                var excess = -rawDifference;
+                var hasObservedAmplification = finalResponseScales.Values.Any(s => s > 1.0001);
+                var downstreamInflation = Math.Max(0L, (long)analysis.TriangleCount - verifiedAllocations.PreDownstreamTriangleCount);
+                if (!hasObservedAmplification &&
+                    planResult.TotalRunCapacity + downstreamInflation + candidates.Length < excess)
+                {
+                    RecordReductionNoCapacityDiagnostic();
+                    return false;
+                }
+            }
+
             Undo.RecordObject(Target, Tr("Correct allocations from build"));
-            foreach (var item in plan) Target.Entries[item.Key].TargetTriangleCount = item.Value;
+            foreach (var item in planResult.Targets) Target.Entries[item.Key].TargetTriangleCount = item.Value;
             var allocated = GetTotalSimplifiedTriangleCount(false);
             Target.BuildTriangleReserve = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, (long)Target.TargetTriangleCount - allocated));
             EditorUtility.SetDirty(Target);

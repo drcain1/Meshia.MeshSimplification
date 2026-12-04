@@ -738,6 +738,12 @@ msgstr "改善が止まったため、配分と補正をすべて実行前の状
 msgid "Cannot safely fit this budget. Kept the starting allocations; review exclusions, locks, or protections."
 msgstr "この予算には安全に調整できません。開始時の配分を維持しました。対象外メッシュ、固定配分、保護を見直してください。"
 
+msgid "Cannot reach {0:N0} with current settings (lowest reachable: ~{1:N0}). Kept the starting allocations; review exclusions, locks, unmapped meshes, or protections."
+msgstr "現在の設定では {0:N0} に到達できません（到達可能な最小値: 約 {1:N0}）。開始時の配分を維持しました。対象外メッシュ、固定配分、未登録メッシュ、保護を見直してください。"
+
+msgid "Needs a larger reduction than Auto Adjust's 25% per-run safety limit. Kept the starting allocations; lower allocations manually or relax protections."
+msgstr "自動調整の1回あたり25%の安全上限を超える削減が必要です。開始時の配分を維持しました。手動で配分を下げるか保護を緩和してください。"
+
 msgid "Reached the four-build limit without fitting. Restored the starting allocations and their measured result."
 msgstr "4回のビルドで目標に到達しなかったため、開始時の配分とその計測結果に戻しました。"
 
