@@ -119,6 +119,59 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.0` is the stable release consolidating `1.3.0-beta.1` through
+`1.3.0-beta.9` on top of `1.2.2`, adding per-mesh **Protected areas**, paired
+thin-shell collapse, replay-cached **Analyze Build**, role-based presets with
+wrist/ankle joint protection, tiered protection-bounded budget fitting, and
+first-start/localization polish.
+
+- **Protected areas (FA-QEM)**: locks chosen regions of a mesh unchanged while
+  simplifying the rest, combining multiple entries per mesh across three modes:
+  **BlendShape** (all, searchable picker, or wildcard name filter with
+  millimeter move threshold and surface-distance **Expand area** across UV
+  seams), **Material slots** (searchable submesh picker), and **Painted
+  texture** (UV0 mask per material slot with optional `MaskTextureEditor`
+  integration). Includes live locked vertex/triangle counts, Scene view **Show
+  area** preview, fail-closed safety on missing/incompatible masks, and C#
+  defaults when adding entries.
+- **Paired thin-shell collapse & normal-aware surface envelope**: adds
+  Burst-compatible thin-shell pairing (`FaQemThinShellPairs`) so opposite-facing
+  thin double-walled cloth shells collapse atomically in lockstep without inner
+  poke-through, and updates `FaQemSurfaceEnvelope.ContainsFacing` so sampled
+  faces must match an original surface facing the same hemisphere.
+- **Faster Analyze Build & smarter budget fitting**: introduces a bounded
+  content-addressed FA-QEM replay cache (`FaQemReplayCache`) shared across NDMF
+  Preview and **Analyze Build**, run-scoped unchanged-mesh reuse, parallel
+  `FaQemCountProfile` measurement, three-tier protection-bounded reduction
+  planning down to measured FA-QEM floors, proportional budget increases, early
+  short-circuiting on infeasible targets with estimated minimum totals, and
+  **BudgetBreakdown** diagnostics with unmapped mesh reporting and **Add to
+  Meshia**.
+- **Role-based presets, 8-pair limb joints, & Inspector polish**: replaces
+  binary preset heuristics with role classification (`Face`, `Body`, `Hands`,
+  `Hair`, `Clothing`, `Rigid`) using VRChat descriptor links, facial
+  blendshapes, Modular Avatar `MergeArmature` resolution, dominant hand/finger
+  weight ratios, and EN/JA hair metadata; expands `AutomaticJointProtection`
+  from 4 to 8 pairs (adding wrists and ankles alongside knees and elbows);
+  adds world-scaled deviation limits (`Extreme` open clothing `~3.0 mm`, hair
+  `~1.5 mm`), active preset highlight and role summary, single-Undo **Reset**,
+  accurate unanalyzed first-start counts without spurious Auto Adjust on bind,
+  live `Protected areas` ListView header localization, and updated EN/JA
+  tooltips, README, and VPM landing page text.
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**489 / 489** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips) on the `1.3.0-beta.9` runtime/editor baseline;
+after the final tooltip, DocFX comment, and VPM page polish commit, Unity
+compiled with 0 errors and all **64 / 64** `InspectorLocalizationTests` passed
+(0 failures, 0 skips). Live NDMF **Analyze Build**, rendered visual checks
+(including thin double-walled cloth and BlendShape-protected areas), and EN/JA
+Inspector checks were verified across representative multi-mesh avatars.
+`vpm.py release-check` and all **13 / 13** distribution tests passed. Hosted
+Unity CI skips Unity tests when license credentials are absent; no new VRChat
+in-game session or VCC/ALCOM GUI installation test is claimed specifically for
+`1.3.0`, and published archive/feed verification remain separate release gates.
+
 Version `1.3.0-beta.9` fixes misleading polygon counts when adding
 **Meshia Cascading Avatar Mesh Simplifier** for the first time, prevents
 spurious automatic target slashing during initial Inspector binding, and
