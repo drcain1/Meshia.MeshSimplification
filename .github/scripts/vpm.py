@@ -207,13 +207,14 @@ def build_listing(out, empty=False):
 <p>An independent fork of Meshia by Ram.Type-0, maintained by drcain1.</p>
 <p>The main additions in this fork are <strong>FA-QEM</strong> (the default),
 <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
-<strong>per-mesh shape and deformation protection</strong>, and
+<strong>per-mesh shape, deformation, and protected-area masks</strong>
+(painted texture, BlendShape, and material slots), and
 <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
 Reduce avatar polygon counts while keeping existing textures and materials,
 and fit your triangle budget while respecting each mesh's chosen protections.</p>
 <p lang="ja">このフォークの主な追加機能は、<strong>FA-QEM</strong>（標準）、
 <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
-<strong>メッシュごとの形状・ボーンによる変形の保護</strong>、
+<strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット）、
 <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
 既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、
 各メッシュで選択した保護を維持しながら目標三角形数に近づくよう配分を調整します。</p>

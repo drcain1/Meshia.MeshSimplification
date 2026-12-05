@@ -44,7 +44,7 @@ namespace Meshia.MeshSimplification
         /// <summary>Maximum sampled distance from the original surface, as a fraction of the mesh bounds diagonal. Zero disables this guard.</summary>
         [Range(0, 0.1f)] public float MaxSurfaceDeviation;
 
-        /// <summary>Experimental UV-aware collapse scoring, enabled by default for beta evaluation.</summary>
+        /// <summary>Experimental UV-aware collapse scoring, enabled by default in <see cref="Default"/>.</summary>
         public bool ExperimentalUvEnabled;
         /// <summary>Research-only joint position/UV placement; requires experimental UV preservation.</summary>
         public bool ExperimentalJointUv;
