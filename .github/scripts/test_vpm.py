@@ -117,6 +117,23 @@ class DistributionTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "compiled artifacts"):
                 vpm.validate_source_paths([name])
 
+    def test_landing_page_links_title_to_github_and_translates_dependencies(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            vpm.build_listing(out, empty=True)
+            page = (out / "index.html").read_text(encoding="utf-8")
+            repo_url = f'https://github.com/{self.settings["repository"]}'
+            self.assertIn(f'<a class="brand" href="{repo_url}"', page)
+            self.assertIn(f'<h1>{self.settings["name"]}</h1>', page)
+            self.assertIn("ローカライズ用の依存パッケージとして", page)
+            self.assertIn("nadena 氏のリポジトリ", page)
+            self.assertIn("<svg", page)
+        self.assertEqual(
+            vpm._latest_stable_version({"packages": {"p": {"versions": {"1.2.2": {}, "1.3.0-beta.9": {}, "1.3.0": {}}}}}),
+            "1.3.0",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

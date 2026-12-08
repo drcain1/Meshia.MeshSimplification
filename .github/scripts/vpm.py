@@ -187,6 +187,21 @@ def add_release(listing, release, settings, fetch=download):
     versions[version] = {**manifest, "url": url, "zipSHA256": hashlib.sha256(data).hexdigest()}
 
 
+def _latest_stable_version(listing):
+    best = None
+    best_key = None
+    for package in listing["packages"].values():
+        for version in package.get("versions", {}):
+            match = SEMVER.fullmatch(version)
+            if not match or match.group(4):
+                continue
+            key = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            if best_key is None or key > best_key:
+                best_key = key
+                best = version
+    return best
+
+
 def build_listing(out, empty=False):
     settings = config()
     listing = {key: settings[key] for key in ("name", "id", "author", "url")}
@@ -197,41 +212,294 @@ def build_listing(out, empty=False):
     out.mkdir(parents=True, exist_ok=True)
     (out / "index.json").write_text(json.dumps(listing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     link = "vcc://vpm/addRepo?url=" + urllib.parse.quote(settings["url"], safe="")
+    repo_url = f'https://github.com/{settings["repository"]}'
     count = sum(len(package["versions"]) for package in listing["packages"].values())
-    status = f"{count} package version(s) available." if count else "No installable releases are available yet."
+    latest_stable = _latest_stable_version(listing)
+    if count and latest_stable:
+        status_en = f"Latest stable: v{latest_stable} · {count} versions"
+        status_ja = f"最新安定版: v{latest_stable} · 全 {count} バージョン"
+    elif count:
+        status_en = f"{count} versions available"
+        status_ja = f"全 {count} バージョンを公開中"
+    else:
+        status_en = "No installable releases are available yet."
+        status_ja = "インストール可能なリリースはまだ公開されていません。"
+    title_escaped = html.escape(settings["name"])
+    repo_escaped = html.escape(repo_url)
+    feed_escaped = html.escape(settings["url"])
+    vcc_escaped = html.escape(link)
     page = f'''<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>{html.escape(settings["name"])}</title>
-<style>body{{font:18px system-ui;max-width:760px;margin:60px auto;padding:24px;line-height:1.6}}a{{color:#3156be}}code{{overflow-wrap:anywhere}}</style>
-<h1>{html.escape(settings["name"])}</h1>
-<p>An independent fork of Meshia by Ram.Type-0, maintained by drcain1.</p>
-<p>The main additions in this fork are <strong>FA-QEM</strong> (the default),
-<strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
-<strong>per-mesh shape, deformation, and protected-area masks</strong>
-(painted texture, BlendShape, and material slots), and
-<strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
-Reduce avatar polygon counts while keeping existing textures and materials,
-and fit your triangle budget while respecting each mesh's chosen protections.</p>
-<p lang="ja">このフォークの主な追加機能は、<strong>FA-QEM</strong>（標準）、
-<strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
-<strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット）、
-<strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
-既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、
-各メッシュで選択した保護を維持しながら目標三角形数に近づくよう配分を調整します。</p>
-<p>FA-QEM paper / <span lang="ja">FA-QEM の参考論文</span>:
-<a href="https://arxiv.org/html/2605.14029v1">Fast and Robust Mesh Simplification for Generated and Real-World 3D Assets</a> (arXiv).</p>
-<p>{status}</p>
-<p><a href="{html.escape(link)}">Add repository to VCC or ALCOM</a></p>
-<p>You can also paste this URL into either application's Add Repository dialog:<br>
-<code>{html.escape(settings["url"])}</code></p>
-<p>This package replaces upstream Meshia. Back up your project and close Unity before switching.
-Install only one Meshia variant per project. Enable prerelease packages to see beta versions.</p>
-<p>Add <a href="https://vpm.anatawa12.com/vpm.json">anatawa12's repository</a> for the localization dependency.
-For avatar integration, install NDMF and Modular Avatar from <a href="https://vpm.nadena.dev/vpm.json">nadena's repository</a>.</p>
-<p><a href="../comparisons/70k/">View the 70k avatar comparison / 7万ポリゴンの比較を見る</a><br>
-Compare original and simplified renders, with the measured build count and visual tradeoffs.</p>
-<p><a href="https://github.com/{html.escape(settings["repository"])}/blob/main/docs/FORK_DISTRIBUTION.md">Migration and release status</a>
- · <a href="https://github.com/{html.escape(settings["repository"])}">Source and attribution</a></p>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title_escaped}</title>
+<link rel="icon" type="image/svg+xml" href="../images/logo.svg">
+<style>
+:root{{
+  color-scheme:dark;
+  --indigo:#6363F7;
+  --purple:#4B3AA1;
+  --coral:#FF5454;
+  --orange:#FF9354;
+  --amber:#FFC859;
+  --bg:#131126;
+  --surface:#1c1938;
+  --surface-2:#25214a;
+  --border:#39316b;
+  --text:#f4f3fc;
+  --muted:#bcb7dc;
+  --link:#a6a6ff;
+  --warn-bg:rgba(255,84,84,.10);
+  --warn-border:rgba(255,147,84,.45);
+}}
+*{{box-sizing:border-box}}
+body{{
+  margin:0;
+  font:16px/1.65 system-ui,-apple-system,"Segoe UI","Hiragino Sans","Yu Gothic UI",sans-serif;
+  background:
+    radial-gradient(640px 320px at 15% -60px,rgba(99,99,247,.22),transparent 70%),
+    radial-gradient(560px 280px at 85% -40px,rgba(255,84,84,.15),transparent 70%),
+    var(--bg);
+  color:var(--text);
+}}
+body::before{{
+  content:"";display:block;height:4px;width:100%;
+  background:linear-gradient(90deg,var(--indigo),var(--purple),var(--coral),var(--orange),var(--amber));
+}}
+main{{max-width:900px;margin:0 auto;padding:38px 22px 56px}}
+a{{color:var(--link);text-decoration-thickness:1px;text-underline-offset:3px}}
+a:hover{{color:var(--amber)}}
+strong{{color:#ffffff}}
+.hero{{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}}
+.brand{{display:flex;align-items:center;gap:14px;text-decoration:none;color:var(--text);flex:1 1 360px;min-width:0}}
+.brand:hover h1{{color:var(--amber)}}
+.brand-logo{{width:52px;height:52px;flex:none;border-radius:14px;background:var(--surface);border:1px solid var(--purple);padding:6px;display:grid;place-items:center;box-shadow:0 4px 16px rgba(75,58,161,.35)}}
+.brand-logo svg{{width:100%;height:100%;display:block}}
+h1{{margin:0;font-size:clamp(24px,4vw,32px);line-height:1.2;letter-spacing:-.01em;transition:color .15s}}
+.subtitle{{margin:4px 0 0;font-size:14px;color:var(--muted)}}
+.gh-pill{{
+  display:inline-flex;align-items:center;gap:8px;padding:8px 14px;
+  border-radius:999px;background:var(--surface);border:1px solid var(--purple);
+  color:var(--text);text-decoration:none;font-size:14px;font-weight:600;
+  transition:border-color .15s,background .15s;
+}}
+.gh-pill:hover{{border-color:var(--amber);background:var(--surface-2);color:#fff}}
+.gh-pill svg{{width:17px;height:17px;fill:currentColor}}
+.card{{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:22px 24px;margin-bottom:18px}}
+.cta-card{{border-color:rgba(99,99,247,.52);background:linear-gradient(135deg,rgba(99,99,247,.12),rgba(75,58,161,.08) 45%,rgba(255,147,84,.06)),var(--surface)}}
+.cta-row{{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:14px}}
+.btn-primary{{
+  display:inline-flex;align-items:center;gap:9px;padding:12px 20px;border-radius:10px;
+  background:linear-gradient(135deg,var(--indigo),var(--purple));color:#fff;text-decoration:none;font-weight:700;font-size:15px;
+  box-shadow:0 6px 20px rgba(99,99,247,.36);transition:filter .15s,transform .12s;
+}}
+.btn-primary:hover{{filter:brightness(1.12);color:#fff;transform:translateY(-1px)}}
+.btn-primary svg{{width:18px;height:18px;flex:none}}
+.status-pill{{
+  display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;
+  background:rgba(255,200,89,.12);border:1px solid rgba(255,200,89,.45);color:var(--amber);font-size:13px;font-weight:600;
+}}
+.status-dot{{width:8px;height:8px;border-radius:50%;background:var(--amber);box-shadow:0 0 8px rgba(255,200,89,.7)}}
+.url-box{{display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-top:8px}}
+.url-box code{{flex:1;font-size:13.5px;color:#e0deff;overflow-wrap:anywhere;user-select:all}}
+.copy-btn{{
+  font:600 13px/1 system-ui,sans-serif;color:var(--text);background:var(--surface-2);
+  border:1px solid var(--purple);border-radius:7px;padding:8px 12px;cursor:pointer;flex:none;
+}}
+.copy-btn:hover{{border-color:var(--orange);color:var(--amber)}}
+.features{{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:18px}}
+.feat{{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px}}
+.feat-art{{height:76px;border-radius:10px;background:var(--bg);border:1px solid #2b2452;display:grid;place-items:center;padding:8px}}
+.feat-art svg{{width:100%;height:100%;max-width:210px}}
+.feat h2{{margin:0;font-size:15.5px;line-height:1.35}}
+.feat p{{margin:0;font-size:13.5px;color:var(--muted);line-height:1.55}}
+.bilingual p{{margin:0 0 12px;color:#dcd9f0}}
+.bilingual p:last-child{{margin-bottom:0}}
+.ja{{color:var(--muted);font-size:14.5px}}
+.section-title{{margin:0 0 10px;font-size:16.5px;display:flex;align-items:center;gap:8px}}
+.notice{{background:var(--warn-bg);border:1px solid var(--warn-border);border-radius:12px;padding:14px 16px;margin-top:14px;font-size:14px}}
+.notice strong{{color:var(--orange)}}
+.notice p{{margin:0 0 6px;color:#ffe6db}}
+.notice p:last-child{{margin-bottom:0;color:#ebd0c5}}
+.deps-list{{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}}
+.dep-item{{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;font-size:14px}}
+.dep-item a{{font-weight:600}}
+.dep-item span{{display:block;color:var(--muted);font-size:13px;margin-top:2px}}
+.compare-card{{display:flex;align-items:center;gap:18px;text-decoration:none;color:var(--text);transition:border-color .15s,background .15s}}
+.compare-card:hover{{border-color:var(--orange);background:var(--surface-2);color:var(--text)}}
+.compare-icon{{width:64px;height:52px;flex:none;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:grid;place-items:center;padding:6px}}
+.compare-card h2{{margin:0 0 4px;font-size:16px;color:var(--amber)}}
+.compare-card p{{margin:0;font-size:14px;color:var(--muted)}}
+footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--muted);padding-top:10px;border-top:1px solid var(--border)}}
+@media(max-width:740px){{
+  .features,.deps-list{{grid-template-columns:1fr}}
+  main{{padding:26px 16px 42px}}
+  .compare-card{{flex-direction:column;align-items:flex-start}}
+}}
+</style>
+<main>
+<header class="hero">
+  <a class="brand" href="{repo_escaped}" title="View repository on GitHub">
+    <span class="brand-logo" aria-hidden="true">
+      <svg viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs><linearGradient id="mlogo" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6363F7"/><stop offset="50%" stop-color="#FF5454"/><stop offset="100%" stop-color="#FFC859"/></linearGradient></defs>
+        <path fill="#f4f3fc" d="M279 705h101V496l136 180 127-186 2 215 95-1-1-394-103-1-119 206-113-206H279Zm110-386-37 38-55-39 92 1m13 7 53 98-92-59 39-39m-81 74-32 49-1-119zm26-32-17 22-27-54zm17 89-28-56 18-25zm88-17-75 34-12-97Zm-92 32-66-12 32-48Zm72 77-46-65 75-35Zm8 4 29-100 40 71Zm73-22v125l-71-95Zm-148-48-34 48-38-59zm-42 61-35 52V485Zm46 35-33-36 34-48zm-7 6-65 18 33-50zm-35 62-32-32 68-19zm43 40-36-33 35-50 1 83m-50-33-32 35v-65zm43 42h-67l30-35z"/>
+        <path stroke="url(#mlogo)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" d="M539 865c-21 12-36 9-54 0L216 709a69 69 0 0 1-22-49V331c3-16 9-28 22-35l269-156c20-12 33-12 54 0l269 156c16 14 24 20 23 35v329c1 22-11 37-23 49z"/>
+      </svg>
+    </span>
+    <div>
+      <h1>{title_escaped}</h1>
+      <p class="subtitle">Independent fork of Meshia by Ram.Type-0, maintained by drcain1<br><span lang="ja">Ram.Type-0 氏による Meshia の独立フォーク（drcain1 メンテ）</span></p>
+    </div>
+  </a>
+  <a class="gh-pill" href="{repo_escaped}">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+    GitHub ↗
+  </a>
+</header>
+
+<section class="card cta-card">
+  <div class="cta-row">
+    <a class="btn-primary" href="{vcc_escaped}">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+      Add repository to VCC or ALCOM / VCC・ALCOMに追加
+    </a>
+    <span class="status-pill"><span class="status-dot" aria-hidden="true"></span>{html.escape(status_en)}</span>
+  </div>
+  <p class="ja" lang="ja" style="margin:0 0 8px">{html.escape(status_ja)} — URL を直接貼り付けて追加することもできます：</p>
+  <div class="url-box">
+    <code id="vpm-url">{feed_escaped}</code>
+    <button class="copy-btn" type="button" id="copy-url">Copy / コピー</button>
+  </div>
+  <div class="notice">
+    <p><strong>Replacement package:</strong> This package replaces upstream Meshia. Back up your project and close Unity before switching. Install only one Meshia variant per project. Enable prerelease packages to see beta versions.</p>
+    <p lang="ja"><strong>置き換えパッケージ：</strong>このパッケージは元の Meshia を置き換えます。切り替える前にプロジェクトをバックアップし、Unity を閉じてください。1つのプロジェクトに Meshia はどちらか1種類のみ導入してください。ベータ版を表示するにはプレリリースを有効にしてください。</p>
+  </div>
+</section>
+
+<section class="features" aria-label="Key features">
+  <div class="feat">
+    <div class="feat-art" aria-hidden="true">
+      <svg viewBox="0 0 210 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <g stroke="#5a4db8" stroke-width="1.2">
+          <polygon points="14,52 30,14 48,52"/><polygon points="30,14 48,52 64,16"/>
+          <polygon points="48,52 64,16 80,50"/><line x1="22" y1="33" x2="72" y2="33"/>
+          <line x1="30" y1="14" x2="56" y2="33"/><line x1="48" y1="52" x2="39" y2="33"/>
+        </g>
+        <path d="M94 32h22m-6-6 6 6-6 6" stroke="#FF9354" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <g stroke="#6363F7" stroke-width="1.7">
+          <polygon points="130,52 154,14 196,50" fill="rgba(99,99,247,.16)"/>
+          <line x1="154" y1="14" x2="162" y2="51"/>
+        </g>
+        <path d="M136 42c12-10 22 4 34-8 6-6 12-4 18 2" stroke="#FFC859" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <h2>FA-QEM &amp; Texture Preservation<br><span class="ja" lang="ja">テクスチャ維持の軽量化</span></h2>
+    <p>Simplifies geometry while preserving UV patterns, materials, and double-walled cloth.<br><span lang="ja">UV・マテリアルや薄肉の両面衣装を保ちながら軽量化。</span></p>
+  </div>
+  <div class="feat">
+    <div class="feat-art" aria-hidden="true">
+      <svg viewBox="0 0 210 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M62 8 54 56h102L148 8Z" fill="rgba(99,99,247,.10)" stroke="#5a4db8" stroke-width="1.4"/>
+        <path d="M58 24h94l2 16H56Z" fill="rgba(255,84,84,.24)" stroke="#FF5454" stroke-width="1.8"/>
+        <g stroke="#FF9354" stroke-width="1.05" opacity=".9">
+          <line x1="76" y1="24" x2="74" y2="40"/><line x1="94" y1="24" x2="94" y2="40"/>
+          <line x1="112" y1="24" x2="112" y2="40"/><line x1="130" y1="24" x2="132" y2="40"/>
+          <line x1="58" y1="24" x2="74" y2="40"/><line x1="76" y1="24" x2="94" y2="40"/>
+          <line x1="94" y1="24" x2="112" y2="40"/><line x1="112" y1="24" x2="132" y2="40"/>
+        </g>
+        <g stroke="#5a4db8" stroke-width="1.1">
+          <line x1="62" y1="8" x2="105" y2="24"/><line x1="148" y1="8" x2="105" y2="24"/>
+          <line x1="54" y1="56" x2="105" y2="40"/><line x1="156" y1="56" x2="105" y2="40"/>
+        </g>
+      </svg>
+    </div>
+    <h2>Protected Areas<br><span class="ja" lang="ja">保護する領域</span></h2>
+    <p>Lock BlendShape, Material slot, or painted mask regions while reducing everything else.<br><span lang="ja">ブレンドシェイプ・マテリアル・ペイント範囲だけ固定。</span></p>
+  </div>
+  <div class="feat">
+    <div class="feat-art" aria-hidden="true">
+      <svg viewBox="0 0 210 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs><linearGradient id="mbar" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#6363F7"/><stop offset="60%" stop-color="#FF9354"/><stop offset="100%" stop-color="#FFC859"/></linearGradient></defs>
+        <rect x="20" y="16" width="170" height="12" rx="6" fill="#1e1a3d" stroke="#4B3AA1"/>
+        <rect x="20" y="16" width="138" height="12" rx="6" fill="url(#mbar)"/>
+        <line x1="162" y1="10" x2="162" y2="34" stroke="#FF5454" stroke-width="2" stroke-dasharray="3 2"/>
+        <text x="166" y="15" fill="#FFC859" font-size="10" font-weight="700" font-family="system-ui,sans-serif">70k</text>
+        <line x1="24" y1="46" x2="186" y2="46" stroke="#39316b" stroke-width="3" stroke-linecap="round"/>
+        <line x1="24" y1="46" x2="122" y2="46" stroke="#FF9354" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="122" cy="46" r="6" fill="#f4f3fc" stroke="#6363F7" stroke-width="2.5"/>
+      </svg>
+    </div>
+    <h2>NDMF Budget Fitting<br><span class="ja" lang="ja">NDMF 実測バジェット調整</span></h2>
+    <p>Fits your avatar triangle target using real NDMF build measurements and replay caching.<br><span lang="ja">NDMF ビルド実測値とキャッシュで目標三角形数へ自動調整。</span></p>
+  </div>
+</section>
+
+<section class="card bilingual">
+  <h2 class="section-title">About this fork / <span lang="ja">このフォークについて</span></h2>
+  <p>The main additions in this fork are <strong>FA-QEM</strong> (the default),
+  <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
+  <strong>per-mesh shape, deformation, and protected-area masks</strong>
+  (painted texture, BlendShape, and material slots), and
+  <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
+  Reduce avatar polygon counts while keeping existing textures and materials,
+  and fit your triangle budget while respecting each mesh's chosen protections.</p>
+  <p class="ja" lang="ja">このフォークの主な追加機能は、<strong>FA-QEM</strong>（標準）、
+  <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
+  <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット）、
+  <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
+  既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、
+  各メッシュで選択した保護を維持しながら目標三角形数に近づくよう配分を調整します。</p>
+  <p style="margin-bottom:0;font-size:14px;color:var(--muted)">FA-QEM paper / <span lang="ja">FA-QEM の参考論文</span>:
+  <a href="https://arxiv.org/html/2605.14029v1">Fast and Robust Mesh Simplification for Generated and Real-World 3D Assets</a> (arXiv).</p>
+</section>
+
+<section class="card bilingual">
+  <h2 class="section-title">Required &amp; avatar dependencies / <span lang="ja">依存リポジトリ</span></h2>
+  <p>Add <a href="https://vpm.anatawa12.com/vpm.json">anatawa12's repository</a> for the localization dependency.
+  For avatar integration, install NDMF and Modular Avatar from <a href="https://vpm.nadena.dev/vpm.json">nadena's repository</a>.</p>
+  <p class="ja" lang="ja">ローカライズ用の依存パッケージとして <a href="https://vpm.anatawa12.com/vpm.json">anatawa12 氏のリポジトリ</a> を追加してください。
+  アバター向け機能を使用する場合は、<a href="https://vpm.nadena.dev/vpm.json">nadena 氏のリポジトリ</a> から NDMF と Modular Avatar をインストールしてください。</p>
+  <div class="deps-list">
+    <div class="dep-item">
+      <a href="vcc://vpm/addRepo?url=https%3A%2F%2Fvpm.anatawa12.com%2Fvpm.json">Add anatawa12's repo to VCC/ALCOM</a>
+      <span>Custom Localization for Editor Extension（ローカライズ用） · <a href="https://vpm.anatawa12.com/vpm.json">vpm.json</a></span>
+    </div>
+    <div class="dep-item">
+      <a href="vcc://vpm/addRepo?url=https%3A%2F%2Fvpm.nadena.dev%2Fvpm.json">Add nadena's repo to VCC/ALCOM</a>
+      <span>NDMF &amp; Modular Avatar（アバター統合用） · <a href="https://vpm.nadena.dev/vpm.json">vpm.json</a></span>
+    </div>
+  </div>
+</section>
+
+<a class="card compare-card" href="../comparisons/70k/">
+  <span class="compare-icon" aria-hidden="true">
+    <svg viewBox="0 0 56 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect x="2" y="4" width="52" height="36" rx="5" stroke="#4B3AA1" stroke-width="1.6"/>
+      <rect x="3" y="5" width="25" height="34" rx="4" fill="rgba(99,99,247,.25)"/>
+      <rect x="28" y="5" width="25" height="34" rx="4" fill="rgba(255,147,84,.25)"/>
+      <line x1="28" y1="2" x2="28" y2="42" stroke="#FFC859" stroke-width="2"/>
+      <path d="M21 22h-6m3-3-3 3 3 3M35 22h6m-3-3 3 3-3 3" stroke="#f4f3fc" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </span>
+  <div>
+    <h2>View the 70k avatar comparison / 7万ポリゴンの比較を見る →</h2>
+    <p>Compare original and simplified renders, with the measured build count and visual tradeoffs.<br><span lang="ja">元モデルと軽量化後のレンダリング比較、実測ポリゴン数、見た目のトレードオフを確認できます。</span></p>
+  </div>
+</a>
+
+<footer>
+  <a href="{repo_escaped}">GitHub repository</a>
+  <a href="{repo_escaped}/releases">Releases</a>
+  <a href="{repo_escaped}/blob/main/docs/FORK_DISTRIBUTION.md">Migration &amp; release status</a>
+  <a href="../">API documentation</a>
+</footer>
+</main>
+<script>
+(()=>{{const b=document.getElementById('copy-url'),u=document.getElementById('vpm-url');if(!b||!u)return;
+b.addEventListener('click',()=>{{const t=u.textContent;
+(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>{{b.textContent='Copied! / コピー済み';setTimeout(()=>b.textContent='Copy / コピー',1800);}},()=>{{const r=document.createRange();r.selectNodeContents(u);const s=window.getSelection();s.removeAllRanges();s.addRange(r);}});}});}})();
+</script>
 </html>'''
     (out / "index.html").write_text(page, encoding="utf-8")
     print(f"Listing contains {count} versions")
