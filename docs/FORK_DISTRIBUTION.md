@@ -119,6 +119,35 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.2` rebrands the fork to **Meshia Kai** (**Meshia 改**) across the
+Unity Inspector, package metadata, VPM listing, README, and documentation sites
+to avoid confusion with upstream Meshia, while preserving all package/listing
+IDs, namespaces, assembly names, component types, and asset GUIDs for seamless
+in-place upgrades. There are no geometry or runtime simplification behavior
+changes relative to `1.3.1`.
+
+- **Unity Inspector branding (`MeshiaCascadingAvatarMeshSimplifierEditor`)**:
+  adds the **Meshia 改** logo (`Ndmf/Editor/MeshiaKaiLogo.png`) next to **Auto
+  Adjust** with localized tooltips (**Meshia Kai** in English, **Meshia 改** in
+  Japanese) and responsive layout down to narrow Inspector widths.
+- **Package, VPM listing, and documentation branding**: updates package
+  `displayName` and VPM repository title to **Meshia Kai** with author
+  attribution **DrCain**, adds theme-adaptive light/dark **Meshia 改** header
+  logos to `README.md` and `.docfx/index.md`, updates the VPM landing page
+  header and DocFX icon, refreshes the English and Japanese Inspector
+  screenshots in `README.md`, and refreshes the 70k avatar comparison renders
+  (`157,848 → 69,968` triangles with the **Aggressive** preset and **Auto
+  Adjust**).
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**493 / 493** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips). English and Japanese Inspector layouts were
+visually verified against live `rurune_kaihen` NDMF builds, and `vpm.py
+release-check` plus all **14 / 14** distribution tests passed. Runtime geometry
+behavior is unchanged from `1.3.1`; hosted Unity CI skips Unity tests when
+license credentials are absent, and published archive/feed verification remain
+separate release gates.
+
 Version `1.3.1` fixes self-clipping on closely spaced double-walled and
 PhysBone-driven clothing layers during motion and swaying, and includes the
 updated VPM landing page layout from `main`.
