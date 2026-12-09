@@ -128,6 +128,8 @@ class DistributionTests(unittest.TestCase):
             self.assertIn(f'<h1>{self.settings["name"]}</h1>', page)
             self.assertIn("ローカライズ用の依存パッケージとして", page)
             self.assertIn("nadena 氏のリポジトリ", page)
+            self.assertIn("meshia-kai-logo-dark.png", page)
+            self.assertTrue((out / "meshia-kai-logo-dark.png").is_file())
             self.assertIn("<svg", page)
         self.assertEqual(
             vpm._latest_stable_version({"packages": {"p": {"versions": {"1.2.2": {}, "1.3.0-beta.9": {}, "1.3.0": {}}}}}),

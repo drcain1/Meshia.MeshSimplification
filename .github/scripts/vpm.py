@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import urllib.parse
 import urllib.request
@@ -210,6 +211,9 @@ def build_listing(out, empty=False):
         for release in releases(settings):
             add_release(listing, release, settings)
     out.mkdir(parents=True, exist_ok=True)
+    logo_src = ROOT / ".github/images/meshia-kai-logo-dark.png"
+    if logo_src.is_file():
+        shutil.copy2(logo_src, out / "meshia-kai-logo-dark.png")
     (out / "index.json").write_text(json.dumps(listing, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     link = "vcc://vpm/addRepo?url=" + urllib.parse.quote(settings["url"], safe="")
     repo_url = f'https://github.com/{settings["repository"]}'
@@ -271,12 +275,12 @@ a{{color:var(--link);text-decoration-thickness:1px;text-underline-offset:3px}}
 a:hover{{color:var(--amber)}}
 strong{{color:#ffffff}}
 .hero{{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}}
-.brand{{display:flex;align-items:center;gap:14px;text-decoration:none;color:var(--text);flex:1 1 360px;min-width:0}}
+.brand{{display:flex;flex-direction:column;align-items:flex-start;gap:8px;text-decoration:none;color:var(--text);flex:1 1 360px;min-width:0}}
 .brand:hover h1{{color:var(--amber)}}
-.brand-logo{{width:52px;height:52px;flex:none;border-radius:14px;background:var(--surface);border:1px solid var(--purple);padding:6px;display:grid;place-items:center;box-shadow:0 4px 16px rgba(75,58,161,.35)}}
-.brand-logo svg{{width:100%;height:100%;display:block}}
-h1{{margin:0;font-size:clamp(24px,4vw,32px);line-height:1.2;letter-spacing:-.01em;transition:color .15s}}
-.subtitle{{margin:4px 0 0;font-size:14px;color:var(--muted)}}
+.brand:hover .brand-lockup{{filter:brightness(1.06)}}
+.brand-lockup{{height:58px;width:auto;max-width:100%;display:block;transition:filter .15s}}
+.brand h1{{display:inline;margin:0;font-size:inherit;font-weight:700;color:#fff;letter-spacing:0;transition:color .15s}}
+.subtitle{{margin:0;font-size:14px;color:var(--muted);line-height:1.55}}
 .gh-pill{{
   display:inline-flex;align-items:center;gap:8px;padding:8px 14px;
   border-radius:999px;background:var(--surface);border:1px solid var(--purple);
@@ -340,17 +344,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
 <main>
 <header class="hero">
   <a class="brand" href="{repo_escaped}" title="View repository on GitHub">
-    <span class="brand-logo" aria-hidden="true">
-      <svg viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs><linearGradient id="mlogo" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6363F7"/><stop offset="50%" stop-color="#FF5454"/><stop offset="100%" stop-color="#FFC859"/></linearGradient></defs>
-        <path fill="#f4f3fc" d="M279 705h101V496l136 180 127-186 2 215 95-1-1-394-103-1-119 206-113-206H279Zm110-386-37 38-55-39 92 1m13 7 53 98-92-59 39-39m-81 74-32 49-1-119zm26-32-17 22-27-54zm17 89-28-56 18-25zm88-17-75 34-12-97Zm-92 32-66-12 32-48Zm72 77-46-65 75-35Zm8 4 29-100 40 71Zm73-22v125l-71-95Zm-148-48-34 48-38-59zm-42 61-35 52V485Zm46 35-33-36 34-48zm-7 6-65 18 33-50zm-35 62-32-32 68-19zm43 40-36-33 35-50 1 83m-50-33-32 35v-65zm43 42h-67l30-35z"/>
-        <path stroke="url(#mlogo)" stroke-width="32" stroke-linecap="round" stroke-linejoin="round" d="M539 865c-21 12-36 9-54 0L216 709a69 69 0 0 1-22-49V331c3-16 9-28 22-35l269-156c20-12 33-12 54 0l269 156c16 14 24 20 23 35v329c1 22-11 37-23 49z"/>
-      </svg>
-    </span>
-    <div>
-      <h1>{title_escaped}</h1>
-      <p class="subtitle">Independent fork of Meshia by Ram.Type-0, maintained by drcain1<br><span lang="ja">Meshia 改 — Ram.Type-0 氏による Meshia の独立フォーク（drcain1 メンテ）</span></p>
-    </div>
+    <img class="brand-lockup" src="meshia-kai-logo-dark.png" alt="Meshia Kai (Meshia 改)" width="642" height="184">
+    <div class="subtitle"><h1>{title_escaped}</h1> — Independent fork of Meshia by Ram.Type-0, maintained by drcain1<br><span lang="ja">Meshia 改 — Ram.Type-0 氏による Meshia の独立フォーク（drcain1 メンテ）</span></div>
   </a>
   <a class="gh-pill" href="{repo_escaped}">
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
