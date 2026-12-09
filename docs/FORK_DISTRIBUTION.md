@@ -1,6 +1,6 @@
 # Meshia Kai distribution
 
-**Meshia Kai** (Japanese: **Meshia 改**) is an independent fork maintained by drcain1, based on Meshia by Ram.Type-0.
+**Meshia Kai** (Japanese: **Meshia 改**) is an independent fork maintained by DrCain, based on Meshia by Ram.Type-0.
 It is an alternative continuation, not an official upstream release. Upstream's
 future maintenance status is unknown; a gap between releases is not a statement
 that the project has been abandoned.

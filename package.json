@@ -3,12 +3,12 @@
   "displayName": "Meshia Kai",
   "version": "1.3.1",
   "unity": "2022.3",
-  "description": "Meshia Kai — independent Meshia fork maintained by drcain1, with FA-QEM texture-mapping preservation, cascading avatar budgets, and NDMF integration. Based on Meshia by Ram.Type-0. Replaces upstream Meshia; install only one variant per project.",
+  "description": "Meshia Kai — independent Meshia fork maintained by DrCain, with FA-QEM texture-mapping preservation, cascading avatar budgets, and NDMF integration. Based on Meshia by Ram.Type-0. Replaces upstream Meshia; install only one variant per project.",
   "documentationUrl": "https://github.com/drcain1/Meshia.MeshSimplification#readme",
   "changelogUrl": "https://github.com/drcain1/Meshia.MeshSimplification/releases",
   "vrchatVersion": "2022.1.1",
   "author": {
-    "name": "drcain1",
+    "name": "DrCain",
     "url": "https://github.com/drcain1"
   },
   "keywords": [

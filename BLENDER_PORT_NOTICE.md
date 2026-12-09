@@ -24,7 +24,7 @@ upstream routine was copied or that Blender itself is included in this package.
 
 The fork adapts the collapse policy into C# and Unity Job System/Burst code, with
 Meshia topology and attribute handling, skinning protection, and other fork changes.
-The adaptations are maintained by drcain1. See Git history and release source
+The adaptations are maintained by DrCain. See Git history and release source
 archives for the implementation and modifications associated with each version.
 
 ## Distribution

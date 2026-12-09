@@ -20,7 +20,7 @@
 
 [Install](#installation) · [Get started](#how-to-use) · [Tune the result](#keeping-texture-details-and-shape) · [Troubleshoot](#troubleshooting)
 
-Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust individual meshes where detail matters. **Meshia Kai** is an independent fork of Meshia by Ram.Type-0, maintained by drcain1.
+Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust individual meshes where detail matters. **Meshia Kai** is an independent fork of Meshia by Ram.Type-0, maintained by DrCain.
 
 ### What this fork adds
 
@@ -173,7 +173,7 @@ Meshia also works as a Unity library using Burst and the Job System, with synchr
 
 [インストール](#インストール) · [使い方](#使い方) · [見た目の調整](#テクスチャの細部と形状を保つ) · [困ったときは](#困ったときは)
 
-Unity で VRChat アバターの三角形数を減らし、プレビューを見ながらメッシュごとに調整できるツールです。**Meshia 改**（Meshia Kai）は、Ram.Type-0 氏の Meshia を元に drcain1 が開発している独立したフォークです。
+Unity で VRChat アバターの三角形数を減らし、プレビューを見ながらメッシュごとに調整できるツールです。**Meshia 改**（Meshia Kai）は、Ram.Type-0 氏の Meshia を元に DrCain が開発している独立したフォークです。
 
 ### このフォークの追加機能
 

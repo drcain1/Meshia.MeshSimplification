@@ -17,7 +17,7 @@ coordinates, a combined geometry/UV solve, and FA-QEM integration.
 
 The Blender-derived code and adaptations carry GPL-2.0-or-later terms. See
 [BLENDER_PORT_NOTICE.md](BLENDER_PORT_NOTICE.md) for source attribution and changes.
-Fork contributions by drcain1 are distributed under GPL-2.0-or-later.
+Fork contributions by DrCain are distributed under GPL-2.0-or-later.
 
 This license notice does not relicense Unity, VRChat, or any other external dependency,
 and does not grant a linking exception on behalf of Blender's copyright holders.
