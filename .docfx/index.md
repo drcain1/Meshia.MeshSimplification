@@ -2,23 +2,13 @@
 _layout: landing
 ---
 
-<style>
-.meshia-hero-logo{margin:12px 0 20px}
-.meshia-hero-logo img{height:auto;max-width:360px;width:100%;display:block}
-.meshia-hero-logo .logo-dark{display:none}
-.meshia-hero-logo .logo-light{display:block}
-[data-bs-theme="dark"] .meshia-hero-logo .logo-dark{display:block}
-[data-bs-theme="dark"] .meshia-hero-logo .logo-light{display:none}
-@media(prefers-color-scheme:dark){
-  html:not([data-bs-theme="light"]) .meshia-hero-logo .logo-dark{display:block}
-  html:not([data-bs-theme="light"]) .meshia-hero-logo .logo-light{display:none}
-}
-</style>
-
-<div class="meshia-hero-logo">
-  <img class="logo-dark" src="images/meshia-kai-logo-dark.png" alt="Meshia Kai (Meshia 改)">
-  <img class="logo-light" src="images/meshia-kai-logo-light.png" alt="Meshia Kai (Meshia 改)">
-</div>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/meshia-kai-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="images/meshia-kai-logo-light.png">
+    <img alt="Meshia Kai (Meshia 改)" src="images/meshia-kai-logo-light.png" width="360">
+  </picture>
+</p>
 
 # Meshia Kai
 
