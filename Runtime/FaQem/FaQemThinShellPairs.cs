@@ -27,17 +27,27 @@ namespace Meshia.MeshSimplification
             NativeParallelMultiHashMap<int, int> containingTriangles,
             double3 center,
             double scale,
-            bool enabled)
+            bool enabled,
+            NativeArray<uint> blendIndices = default,
+            NativeArray<float> blendWeights = default)
         {
             this = default;
             var vCount = positions.Length;
             if (!enabled || vCount < 16 || !math.isfinite(scale) || scale <= 1e-12d) return;
 
-            var maxThick = scale * 0.0032d;
+            const double maxSolidTubeCurvatureRatio = 0.75d;
+            const double propagationThicknessGrowthFactor = 1.75d;
+
+            var maxThick = scale * 0.0055d;
             var minThick = math.max(1e-6d, scale * 1e-4d);
             if (maxThick <= minThick) return;
             var maxThickSq = maxThick * maxThick;
             var minThickSq = minThick * minThick;
+            var blendDimension = blendIndices.IsCreated && blendWeights.IsCreated &&
+                blendIndices.Length > 0 && blendIndices.Length == blendWeights.Length &&
+                blendIndices.Length % vCount == 0
+                ? blendIndices.Length / vCount
+                : 0;
 
             // 1. Compute unit vertex normals (source normals with area-weighted face fallback).
             using var normals = new NativeArray<double3>(vCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
@@ -65,6 +75,19 @@ namespace Meshia.MeshSimplification
                         n = sn;
                 }
                 normals.ElementAt(v) = math.normalizesafe(n);
+            }
+
+            // 1b. Compute per-vertex maximum inward normal curvature to distinguish solid tubes
+            // (toes/fingers, where both opposite walls are convex with kappa * d ~ 2.0) from
+            // curved thin cloth shells (where the inner wall is concave, min(k_u, k_v) * d <= 0).
+            using var maxInwardCurvature = new NativeArray<double>(vCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            for (var ti = 0; ti < triangles.Length; ti++)
+            {
+                if (discardedTriangles.IsSet(ti)) continue;
+                var t = triangles[ti];
+                UpdateInwardCurvature(t.x, t.y, positions, normals, maxInwardCurvature);
+                UpdateInwardCurvature(t.y, t.z, positions, normals, maxInwardCurvature);
+                UpdateInwardCurvature(t.z, t.x, positions, normals, maxInwardCurvature);
             }
 
             // 2. Spatial hash all active vertices by maxThick cells.
@@ -99,11 +122,13 @@ namespace Meshia.MeshSimplification
                         if (distSq < minThickSq || distSq >= bestDistSq) continue;
                         var no = normals[other];
                         if (math.dot(nv, no) >= -0.5d) continue;
-                        var invDist = math.rsqrt(distSq);
-                        var dir = diff * invDist;
+                        var dist = math.sqrt(distSq);
+                        var dir = diff / dist;
                         // Require other to lie behind v (-nv) and v behind other (-no) so facing
                         // surfaces separated by an air gap never pair as a solid shell.
                         if (math.dot(dir, -nv) <= 0.5d || math.dot(-dir, -no) <= 0.5d) continue;
+                        if (math.min(maxInwardCurvature[v], maxInwardCurvature[other]) * dist >= maxSolidTubeCurvatureRatio) continue;
+                        if (!AreSkinWeightsCompatible(v, other, blendIndices, blendWeights, blendDimension)) continue;
                         bestDistSq = distSq;
                         best = other;
                     }
@@ -124,10 +149,9 @@ namespace Meshia.MeshSimplification
             }
 
             // 3b. Propagate pairs topologically across exact reversed-winding twin triangles
-            // within a tight thin-shell limit so curved ruffle folds pair seamlessly without
-            // spreading onto thick non-shell geometry.
-            var propMaxThick = scale * 0.0045d;
-            var propMaxThickSq = propMaxThick * propMaxThick;
+            // with smooth thickness continuity so curved ruffle folds and tapered double-walled
+            // skirts pair seamlessly without jumping across unrelated layers or thick solid bodies.
+            var propMaxThick = scale * 0.0180d;
             using var propQueue = new NativeList<int>(vCount, Allocator.Temp);
             for (var v = 0; v < vCount; v++)
                 if (twin[v] >= 0 && v < twin[v]) propQueue.Add(v);
@@ -137,6 +161,7 @@ namespace Meshia.MeshSimplification
                 var a = propQueue[propHead++];
                 var ta = twin[a];
                 if (ta < 0) continue;
+                var distA = math.length((double3)positions[ta] - (double3)positions[a]);
                 foreach (var ti in containingTriangles.GetValuesForKey(a))
                 {
                     if (discardedTriangles.IsSet(ti)) continue;
@@ -151,8 +176,13 @@ namespace Meshia.MeshSimplification
                     {
                         var tc = twin[c];
                         var matchedTb = FindReversedTwinThirdVertex(ta, tc, triangles, discardedTriangles, containingTriangles);
+                        var refDist = math.max(distA, math.length((double3)positions[tc] - (double3)positions[c]));
+                        var localMaxThick = math.min(propMaxThick, math.max(maxThick, refDist * propagationThicknessGrowthFactor));
                         if (matchedTb >= 0 && twin[matchedTb] < 0 && !discardedVertices.IsSet(matchedTb) &&
-                            IsValidPropagatedPair(b, matchedTb, positions, normals, triangles, discardedTriangles, containingTriangles, minThickSq, propMaxThickSq))
+                            IsValidPropagatedPair(b, matchedTb, positions, normals, maxInwardCurvature,
+                                blendIndices, blendWeights, blendDimension,
+                                triangles, discardedTriangles, containingTriangles,
+                                minThickSq, localMaxThick * localMaxThick, maxSolidTubeCurvatureRatio))
                         {
                             twin.ElementAt(b) = matchedTb;
                             twin.ElementAt(matchedTb) = b;
@@ -163,8 +193,13 @@ namespace Meshia.MeshSimplification
                     {
                         var tb = twin[b];
                         var matchedTc = FindReversedTwinThirdVertex(tb, ta, triangles, discardedTriangles, containingTriangles);
+                        var refDist = math.max(distA, math.length((double3)positions[tb] - (double3)positions[b]));
+                        var localMaxThick = math.min(propMaxThick, math.max(maxThick, refDist * propagationThicknessGrowthFactor));
                         if (matchedTc >= 0 && twin[matchedTc] < 0 && !discardedVertices.IsSet(matchedTc) &&
-                            IsValidPropagatedPair(c, matchedTc, positions, normals, triangles, discardedTriangles, containingTriangles, minThickSq, propMaxThickSq))
+                            IsValidPropagatedPair(c, matchedTc, positions, normals, maxInwardCurvature,
+                                blendIndices, blendWeights, blendDimension,
+                                triangles, discardedTriangles, containingTriangles,
+                                minThickSq, localMaxThick * localMaxThick, maxSolidTubeCurvatureRatio))
                         {
                             twin.ElementAt(c) = matchedTc;
                             twin.ElementAt(matchedTc) = c;
@@ -328,17 +363,59 @@ namespace Meshia.MeshSimplification
             return found;
         }
 
+        static void UpdateInwardCurvature(int u, int v, NativeArray<float3> positions,
+            NativeArray<double3> normals, NativeArray<double> maxInwardCurvature)
+        {
+            var diff = (double3)positions[v] - (double3)positions[u];
+            var lenSq = math.lengthsq(diff);
+            if (!math.isfinite(lenSq) || lenSq <= 1e-18d) return;
+            var dropU = math.dot(-diff, normals[u]);
+            if (dropU > 0d)
+            {
+                var k = 2d * dropU / lenSq;
+                if (k > maxInwardCurvature[u]) maxInwardCurvature.ElementAt(u) = k;
+            }
+            var dropV = math.dot(diff, normals[v]);
+            if (dropV > 0d)
+            {
+                var k = 2d * dropV / lenSq;
+                if (k > maxInwardCurvature[v]) maxInwardCurvature.ElementAt(v) = k;
+            }
+        }
+
+        static bool AreSkinWeightsCompatible(int u, int v, NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int dimension)
+        {
+            if (dimension <= 0) return true;
+            const float maxTwinBoneWeightDistance = 0.35f;
+            var indices = blendIndices.AsSpan();
+            var weights = blendWeights.AsSpan();
+            var tv = SkinningCollapseMetrics.TotalVariation(
+                indices.Slice(u * dimension, dimension), weights.Slice(u * dimension, dimension),
+                indices.Slice(v * dimension, dimension), weights.Slice(v * dimension, dimension));
+            return math.isfinite(tv) && tv <= maxTwinBoneWeightDistance;
+        }
+
         static bool IsValidPropagatedPair(int u, int v, NativeArray<float3> positions, NativeArray<double3> normals,
+            NativeArray<double> maxInwardCurvature,
+            NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int blendDimension,
             NativeArray<int3> triangles, NativeBitArray discardedTriangles, NativeParallelMultiHashMap<int, int> containingTriangles,
-            double minThickSq, double maxThickSq)
+            double minThickSq, double maxThickSq, double maxSolidTubeCurvatureRatio)
         {
             if (u == v) return false;
-            var distSq = math.lengthsq((double3)positions[v] - (double3)positions[u]);
+            var diff = (double3)positions[v] - (double3)positions[u];
+            var distSq = math.lengthsq(diff);
             if (distSq < minThickSq || distSq > maxThickSq) return false;
+            var dist = math.sqrt(distSq);
             var nu = normals[u];
             var nv = normals[v];
-            if (math.lengthsq(nu) > 0.25d && math.lengthsq(nv) > 0.25d && math.dot(nu, nv) >= -0.1d)
-                return false;
+            if (math.lengthsq(nu) > 0.25d && math.lengthsq(nv) > 0.25d)
+            {
+                if (math.dot(nu, nv) >= -0.1d) return false;
+                var dir = diff / dist;
+                if (math.dot(dir, -nu) <= 0.1d || math.dot(-dir, -nv) <= 0.1d) return false;
+            }
+            if (math.min(maxInwardCurvature[u], maxInwardCurvature[v]) * dist >= maxSolidTubeCurvatureRatio) return false;
+            if (!AreSkinWeightsCompatible(u, v, blendIndices, blendWeights, blendDimension)) return false;
             return FaQemTopology.CountIncidentFacesLocal(new int2(u, v), triangles, discardedTriangles, containingTriangles) == 0;
         }
 

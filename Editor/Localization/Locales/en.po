@@ -1235,6 +1235,9 @@ msgstr "{0} body/hands"
 msgid "{0} hair"
 msgstr "{0} hair"
 
+msgid "{0} PhysBone"
+msgstr "{0} PhysBone"
+
 msgid "{0} other protected"
 msgstr "{0} other protected"
 

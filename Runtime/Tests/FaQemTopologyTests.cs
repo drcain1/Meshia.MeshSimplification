@@ -334,6 +334,267 @@ namespace Meshia.MeshSimplification.Tests
             }
         }
 
+        [Test]
+        public void ThinShellPairingShouldSynchronizeTaperedSkirtShellAndPreventSwayPokeThrough()
+        {
+            // Model a curved double-walled skirt (~0.70 m diag) whose wall thickness is 2.8 mm at the hem
+            // (above the old 0.0032 * diag = 2.2 mm ceiling) and tapers smoothly to 9.5 mm near the waist,
+            // skinned across a 3-bone PhysBone skirt chain.
+            const int gridX = 8;
+            const int gridY = 8;
+            var cols = gridX + 1;
+            var rows = gridY + 1;
+            var sideVerts = cols * rows;
+            var verts = new Vector3[sideVerts * 2];
+            var norms = new Vector3[sideVerts * 2];
+            var uvs = new Vector2[sideVerts * 2];
+            var weights = new BoneWeight[sideVerts * 2];
+            const float radius = 0.25f;
+            const float height = 0.40f;
+            for (var y = 0; y < rows; y++)
+            {
+                var v = y / (float)gridY;
+                var thickness = Mathf.Lerp(0.0028f, 0.0095f, v * v);
+                // Smooth 3-bone chain: bone 0 (top), bone 1 (mid), bone 2 (hem)
+                BoneWeight bw;
+                if (v >= 0.5f)
+                {
+                    var t = (v - 0.5f) * 2f;
+                    bw = new BoneWeight { boneIndex0 = 0, weight0 = t, boneIndex1 = 1, weight1 = 1f - t };
+                }
+                else
+                {
+                    var t = v * 2f;
+                    bw = new BoneWeight { boneIndex0 = 1, weight0 = t, boneIndex1 = 2, weight1 = 1f - t };
+                }
+                for (var x = 0; x < cols; x++)
+                {
+                    var u = x / (float)gridX;
+                    var angle = (u - 0.5f) * 1.6f;
+                    var r = radius + 0.015f * Mathf.Sin(u * Mathf.PI * 3f);
+                    var dir = new Vector3(Mathf.Sin(angle), 0f, Mathf.Cos(angle));
+                    var frontPos = new Vector3(dir.x * r, v * height, dir.z * r);
+                    var backPos = frontPos - dir * thickness;
+                    var idx = y * cols + x;
+                    verts[idx] = frontPos;
+                    verts[sideVerts + idx] = backPos;
+                    norms[idx] = dir;
+                    norms[sideVerts + idx] = -dir;
+                    uvs[idx] = new Vector2(u, v);
+                    uvs[sideVerts + idx] = new Vector2(u, v);
+                    weights[idx] = bw;
+                    weights[sideVerts + idx] = bw;
+                }
+            }
+            var tris = new List<int>(gridX * gridY * 12);
+            for (var y = 0; y < gridY; y++)
+            for (var x = 0; x < gridX; x++)
+            {
+                var i00 = y * cols + x;
+                var i10 = i00 + 1;
+                var i01 = i00 + cols;
+                var i11 = i01 + 1;
+                tris.Add(i00); tris.Add(i01); tris.Add(i10);
+                tris.Add(i10); tris.Add(i01); tris.Add(i11);
+                tris.Add(sideVerts + i00); tris.Add(sideVerts + i10); tris.Add(sideVerts + i01);
+                tris.Add(sideVerts + i10); tris.Add(sideVerts + i11); tris.Add(sideVerts + i01);
+            }
+            var source = new Mesh
+            {
+                name = "TaperedSkirtThinShell",
+                vertices = verts,
+                normals = norms,
+                uv = uvs,
+                triangles = tris.ToArray(),
+                boneWeights = weights,
+                bindposes = new[]
+                {
+                    Matrix4x4.Translate(new Vector3(0f, -0.40f, 0f)),
+                    Matrix4x4.Translate(new Vector3(0f, -0.20f, 0f)),
+                    Matrix4x4.Translate(new Vector3(0f, 0.00f, 0f)),
+                },
+            };
+            source.RecalculateBounds();
+            var destination = new Mesh();
+            try
+            {
+                var options = MeshSimplifierOptions.ExtremeAvatar;
+                options.PreserveBorderEdges = true;
+                options.SkinningProtection.Policy = SkinningProtectionPolicy.On;
+                options.SkinningProtection.Enabled = true;
+                options.SkinningProtection.PreserveJointTransitions = false;
+                options.FaQem.MaxSurfaceDeviation = 0.0020f;
+                options.FaQem.ExperimentalUvEnabled = false;
+
+                var report = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 110 },
+                    options,
+                    null,
+                    destination);
+
+                Assert.Less(report.OutputTriangleCount, 200, "Tapered thin shell must simplify cleanly.");
+                var outTris = destination.triangles;
+                var outVerts = destination.vertices;
+                var outNorms = destination.normals;
+                var outWeights = destination.boneWeights;
+                int frontTris = 0, backTris = 0;
+                for (var i = 0; i < outTris.Length; i += 3)
+                {
+                    var a = outVerts[outTris[i]];
+                    var b = outVerts[outTris[i + 1]];
+                    var c = outVerts[outTris[i + 2]];
+                    var fn = Vector3.Cross(b - a, c - a);
+                    var rad = new Vector3((a.x + b.x + c.x) / 3f, 0f, (a.z + b.z + c.z) / 3f).normalized;
+                    if (Vector3.Dot(fn, rad) > 0f) frontTris++;
+                    else backTris++;
+                }
+                Assert.AreEqual(frontTris, backTris, "Tapered skirt walls must collapse synchronously.");
+
+                // Apply a 20-degree per-segment PhysBone sway and verify every front vertex stays outside the back wall.
+                var m0 = Matrix4x4.Translate(new Vector3(0f, 0.40f, 0f)) * Matrix4x4.Rotate(Quaternion.Euler(20f, 0f, 15f));
+                var m1 = m0 * Matrix4x4.Translate(new Vector3(0f, -0.20f, 0f)) * Matrix4x4.Rotate(Quaternion.Euler(20f, 0f, 15f));
+                var m2 = m1 * Matrix4x4.Translate(new Vector3(0f, -0.20f, 0f)) * Matrix4x4.Rotate(Quaternion.Euler(20f, 0f, 15f));
+                var skinMats = new[] { m0 * source.bindposes[0], m1 * source.bindposes[1], m2 * source.bindposes[2] };
+                var posedVerts = new Vector3[outVerts.Length];
+                var posedNorms = new Vector3[outVerts.Length];
+                for (var i = 0; i < outVerts.Length; i++)
+                {
+                    var bw = outWeights[i];
+                    var p = outVerts[i];
+                    var n = outNorms[i];
+                    posedVerts[i] = skinMats[bw.boneIndex0].MultiplyPoint3x4(p) * bw.weight0 +
+                                    skinMats[bw.boneIndex1].MultiplyPoint3x4(p) * bw.weight1;
+                    posedNorms[i] = (skinMats[bw.boneIndex0].MultiplyVector(n) * bw.weight0 +
+                                     skinMats[bw.boneIndex1].MultiplyVector(n) * bw.weight1).normalized;
+                }
+                for (var i = 0; i < outVerts.Length; i++)
+                {
+                    var radRest = new Vector3(outVerts[i].x, 0f, outVerts[i].z).normalized;
+                    if (Vector3.Dot(outNorms[i], radRest) <= 0.5f) continue;
+                    var bestDist = float.MaxValue;
+                    var signedSep = 0f;
+                    for (var j = 0; j < outVerts.Length; j++)
+                    {
+                        var radJ = new Vector3(outVerts[j].x, 0f, outVerts[j].z).normalized;
+                        if (Vector3.Dot(outNorms[j], radJ) >= -0.5f) continue;
+                        var d = (posedVerts[i] - posedVerts[j]).magnitude;
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            signedSep = Vector3.Dot(posedVerts[i] - posedVerts[j], posedNorms[i]);
+                        }
+                    }
+                    Assert.Greater(signedSep, 0.0015f, "Front wall must stay strictly outside back wall during sway.");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(destination);
+            }
+        }
+
+        [Test]
+        public void ThinShellPairingShouldRejectSolidThinCylinderAndMismatchedBoneLayers()
+        {
+            // 1. Solid 8-sided thin cylinder (e.g. a finger or toe of diameter 6 mm on a 1.6 m body).
+            const int segs = 8;
+            const int rings = 10;
+            const float radius = 0.003f;
+            const float length = 0.08f;
+            var cylVerts = new Vector3[segs * rings];
+            var cylNorms = new Vector3[segs * rings];
+            for (var r = 0; r < rings; r++)
+            {
+                var y = (r / (float)(rings - 1)) * length;
+                for (var s = 0; s < segs; s++)
+                {
+                    var ang = (s / (float)segs) * Mathf.PI * 2f;
+                    var dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
+                    cylVerts[r * segs + s] = dir * radius + new Vector3(0f, y, 0f);
+                    cylNorms[r * segs + s] = dir;
+                }
+            }
+            var cylTris = new List<int>();
+            for (var r = 0; r < rings - 1; r++)
+            for (var s = 0; s < segs; s++)
+            {
+                var sNext = (s + 1) % segs;
+                var a = r * segs + s;
+                var b = r * segs + sNext;
+                var c = (r + 1) * segs + s;
+                var d = (r + 1) * segs + sNext;
+                cylTris.Add(a); cylTris.Add(c); cylTris.Add(b);
+                cylTris.Add(b); cylTris.Add(c); cylTris.Add(d);
+            }
+            using (var positions = new NativeArray<float3>(cylVerts.Length, Allocator.Temp))
+            using (var normals = new NativeArray<float4>(cylVerts.Length, Allocator.Temp))
+            using (var nativeTris = new NativeArray<int3>(cylTris.Count / 3, Allocator.Temp))
+            using (var discardedV = new NativeBitArray(cylVerts.Length, Allocator.Temp))
+            using (var discardedT = new NativeBitArray(nativeTris.Length, Allocator.Temp))
+            using (var containing = new NativeParallelMultiHashMap<int, int>(cylTris.Count, Allocator.Temp))
+            {
+                for (var i = 0; i < cylVerts.Length; i++)
+                {
+                    positions.ElementAt(i) = cylVerts[i];
+                    normals.ElementAt(i) = new float4(cylNorms[i], 0f);
+                }
+                for (var ti = 0; ti < nativeTris.Length; ti++)
+                {
+                    var t = new int3(cylTris[ti * 3], cylTris[ti * 3 + 1], cylTris[ti * 3 + 2]);
+                    nativeTris.ElementAt(ti) = t;
+                    containing.Add(t.x, ti); containing.Add(t.y, ti); containing.Add(t.z, ti);
+                }
+                // Pass a full-body scale (1.6 m) so 6 mm diameter < 0.005 * 1.6 = 8 mm; curvature guard must still reject it.
+                using var pairs = new FaQemThinShellPairs(
+                    positions, normals, nativeTris, discardedV, discardedT, containing,
+                    new double3(0d, 0.04d, 0d), 1.6d, enabled: true);
+                Assert.That(pairs.HasPairs, Is.False, "Closed solid tubes like fingers/toes must not pair as thin cloth shells.");
+            }
+
+            // 2. Two opposite-normal thin sheets weighted to completely different bones must not pair.
+            var layered = CreateCurvedThinShellMesh(gridX: 6, gridY: 6, thickness: 0.0015f, facingInwardAirGap: false);
+            try
+            {
+                var lv = layered.vertices;
+                var ln = layered.normals;
+                var lt = layered.triangles;
+                var half = lv.Length / 2;
+                using var positions = new NativeArray<float3>(lv.Length, Allocator.Temp);
+                using var normals = new NativeArray<float4>(lv.Length, Allocator.Temp);
+                using var nativeTris = new NativeArray<int3>(lt.Length / 3, Allocator.Temp);
+                using var discardedV = new NativeBitArray(lv.Length, Allocator.Temp);
+                using var discardedT = new NativeBitArray(nativeTris.Length, Allocator.Temp);
+                using var containing = new NativeParallelMultiHashMap<int, int>(lt.Length, Allocator.Temp);
+                using var blendIndices = new NativeArray<uint>(lv.Length, Allocator.Temp);
+                using var blendWeights = new NativeArray<float>(lv.Length, Allocator.Temp);
+                for (var i = 0; i < lv.Length; i++)
+                {
+                    positions.ElementAt(i) = lv[i];
+                    normals.ElementAt(i) = new float4(ln[i], 0f);
+                    blendIndices.ElementAt(i) = i < half ? 0u : 1u;
+                    blendWeights.ElementAt(i) = 1f;
+                }
+                for (var ti = 0; ti < nativeTris.Length; ti++)
+                {
+                    var t = new int3(lt[ti * 3], lt[ti * 3 + 1], lt[ti * 3 + 2]);
+                    nativeTris.ElementAt(ti) = t;
+                    containing.Add(t.x, ti); containing.Add(t.y, ti); containing.Add(t.z, ti);
+                }
+                var bounds = layered.bounds;
+                using var pairs = new FaQemThinShellPairs(
+                    positions, normals, nativeTris, discardedV, discardedT, containing,
+                    (double3)(float3)bounds.center, math.length((double3)(float3)bounds.size), enabled: true,
+                    blendIndices, blendWeights);
+                Assert.That(pairs.HasPairs, Is.False, "Opposite sheets weighted to different bones must not pair.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(layered);
+            }
+        }
+
         internal static Mesh CreateCurvedThinShellMesh(int gridX, int gridY, float thickness, bool facingInwardAirGap)
         {
             var cols = gridX + 1;

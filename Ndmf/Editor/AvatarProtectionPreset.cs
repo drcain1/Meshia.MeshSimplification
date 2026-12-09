@@ -17,6 +17,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         Body,
         Hands,
         Hair,
+        PhysBoneClothing,
         Clothing,
         Rigid,
     }
@@ -26,16 +27,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal readonly int FaceCount;
         internal readonly int BodyAndHandsCount;
         internal readonly int HairCount;
+        internal readonly int PhysBoneCount;
         internal readonly int FallbackCount;
         internal readonly int StandardCount;
 
-        internal int ProtectedCount => FaceCount + BodyAndHandsCount + HairCount + FallbackCount;
+        internal int ProtectedCount => FaceCount + BodyAndHandsCount + HairCount + PhysBoneCount + FallbackCount;
 
-        internal AvatarPresetRoleSummary(int face, int bodyAndHands, int hair, int fallback, int standard)
+        internal AvatarPresetRoleSummary(int face, int bodyAndHands, int hair, int fallback, int standard, int physBone = 0)
         {
             FaceCount = face;
             BodyAndHandsCount = bodyAndHands;
             HairCount = hair;
+            PhysBoneCount = physBone;
             FallbackCount = fallback;
             StandardCount = standard;
         }
@@ -48,6 +51,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         // from long-sleeve jackets/sweaters whose cuffs briefly touch wrists (<=11.5% hands, <=5.2% fingers).
         private const double DominantHandThreshold = 0.20d;
         private const double DominantFingerThreshold = 0.12d;
+        // Minimum dominant-vertex ratio for clothing/accessories actively driven by VRChat PhysBones
+        // (skirts, swaying coats, ribbons, tails) without catching slight hip/butt weight bleed on tights.
+        private const double DominantPhysBoneThreshold = 0.10d;
 
         // World-space surface deviation targets (meters) and safe relative fraction clamps.
         private const float AggressiveOpenTargetMeters = 0.0010f;
@@ -111,6 +117,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal readonly HashSet<string> HandNames = new();
             internal readonly HashSet<Transform> FingerBones = new();
             internal readonly HashSet<string> FingerNames = new();
+            internal readonly HashSet<Transform> PhysBoneTransforms = new();
+            internal readonly HashSet<Transform> MappedPhysBoneTransforms = new();
             internal readonly Dictionary<Transform, Transform> ClothingBoneMap;
             internal readonly SkinnedMeshRenderer? VisemeRenderer;
             internal readonly SkinnedMeshRenderer? EyelidsRenderer;
@@ -140,6 +148,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     }
                 }
                 ClothingBoneMap = AutomaticJointProtection.BuildClothingBoneMap(root);
+                CollectPhysBoneTransforms(root, ClothingBoneMap, PhysBoneTransforms, MappedPhysBoneTransforms);
                 ResolveVrcFaceRenderers(root, out VisemeRenderer, out EyelidsRenderer);
             }
         }
@@ -155,7 +164,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal static AvatarPresetRoleSummary Apply(MeshiaCascadingAvatarMeshSimplifier component, AvatarProtectionLevel level)
         {
             var context = CreateContext(component);
-            int face = 0, bodyHands = 0, hair = 0, fallback = 0, standard = 0;
+            int face = 0, bodyHands = 0, hair = 0, physBone = 0, fallback = 0, standard = 0;
             foreach (var entry in component.Entries)
             {
                 var role = ApplyToEntry(context, component, entry, level);
@@ -166,11 +175,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     case AvatarMeshRole.Body:
                     case AvatarMeshRole.Hands: bodyHands++; break;
                     case AvatarMeshRole.Hair: hair++; break;
+                    case AvatarMeshRole.PhysBoneClothing: physBone++; break;
                     case AvatarMeshRole.FallbackProtected: fallback++; break;
                     default: standard++; break;
                 }
             }
-            return new AvatarPresetRoleSummary(face, bodyHands, hair, fallback, standard);
+            return new AvatarPresetRoleSummary(face, bodyHands, hair, fallback, standard, physBone);
         }
 
         internal static AvatarMeshRole ApplyToEntry(
@@ -225,7 +235,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         internal static bool IsProtectedRole(AvatarMeshRole role)
-            => role is AvatarMeshRole.FallbackProtected or AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands or AvatarMeshRole.Hair;
+            => role is AvatarMeshRole.FallbackProtected or AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands or AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing;
 
         internal static void ComputeEntryPreset(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
@@ -269,20 +279,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 ? MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones
                 : MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
 
+            if (role == AvatarMeshRole.PhysBoneClothing && level == AvatarProtectionLevel.Aggressive)
+            {
+                // Keep world-scaled ~1 mm surface deviation on PhysBone clothing under Aggressive
+                // while retaining AutoDeforming bone-weight protection across swaying chains.
+                options.FaQem.MaxSurfaceDeviation = ComputeWorldScaledDeviation(
+                    renderer, AggressiveOpenTargetMeters, AggressiveOpenMinFrac, AggressiveOpenMaxFrac);
+                return;
+            }
+
             if (level != AvatarProtectionLevel.Extreme) return;
 
             if (HasConfiguredProtectedArea(entry))
             {
                 // When the user explicitly enabled a protected mesh and locked its sensitive area with
                 // a configured mask, allow Extreme's looser deviation on the unlocked portion.
-                // Cap Face/Hair/Hands/Fallback at 0.002 so smaller head/hand meshes stay visually safe.
+                // Cap Face/Hair/Hands/PhysBone/Fallback at 0.002 so smaller head/hand/cloth meshes stay visually safe.
                 options.FaQem.MaxSurfaceDeviation = role == AvatarMeshRole.Body
                     ? ComputeWorldScaledDeviation(renderer, ExtremeOpenTargetMeters, ExtremeOpenMinFrac, ExtremeOpenMaxFrac)
                     : ExtremeMaskedProtectedCap;
             }
-            else if (role == AvatarMeshRole.Hair)
+            else if (role is AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing)
             {
-                // Modestly relax unmasked Hair under Extreme while keeping AutoDeforming weight & border guards.
+                // Modestly relax unmasked Hair and PhysBone clothing under Extreme while keeping
+                // AutoDeforming weight & border guards and staying below typical double-wall cloth thickness.
                 options.FaQem.MaxSurfaceDeviation = ComputeWorldScaledDeviation(
                     renderer, ExtremeHairTargetMeters, ExtremeHairMinFrac, ExtremeHairMaxFrac);
             }
@@ -372,6 +392,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var isHandBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
             var isFingerBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
             var isUnderHead = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
+            var isPhysBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
 
             for (var i = 0; i < boneCount; i++)
             {
@@ -400,6 +421,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
                 if (raw != null && context.HeadBone != null)
                     isUnderHead[i] = IsDescendantOfHead(raw, context.HeadBone, context.ClothingBoneMap);
+                isPhysBone[i] = (raw != null && context.PhysBoneTransforms.Contains(raw)) ||
+                    (mapped != null && context.MappedPhysBoneTransforms.Contains(mapped));
             }
 
             var usedBones = new HashSet<int>();
@@ -407,6 +430,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var domFingerVertices = 0;
             var anyHandVertices = 0;
             var headVertices = 0;
+            var domPhysBoneVertices = 0;
             var offset = 0;
 
             for (var v = 0; v < vertexCount; v++)
@@ -439,6 +463,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     if (isHandBone[dominantIndex]) domHandVertices++;
                     if (isFingerBone[dominantIndex]) domFingerVertices++;
+                    if (isPhysBone[dominantIndex]) domPhysBoneVertices++;
                 }
             }
 
@@ -471,6 +496,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (vertexCount > 0 && (double)headVertices / vertexCount >= 0.5d &&
                 (HasHeadHairSubpartName(renderer.name) || HasHeadHairSubpartName(mesh.name)))
                 return AvatarMeshRole.Hair;
+
+            if (usedBones.Count >= 2 && vertexCount > 0 &&
+                (double)domPhysBoneVertices / vertexCount >= DominantPhysBoneThreshold)
+                return AvatarMeshRole.PhysBoneClothing;
 
             return usedBones.Count >= 2 ? AvatarMeshRole.Clothing : AvatarMeshRole.Rigid;
         }
@@ -556,6 +585,54 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
             return false;
+        }
+
+        private static void CollectPhysBoneTransforms(
+            GameObject root,
+            Dictionary<Transform, Transform> clothingBoneMap,
+            HashSet<Transform> physBoneTransforms,
+            HashSet<Transform> mappedPhysBoneTransforms)
+        {
+            var stack = new Stack<Transform>();
+            var visited = new HashSet<Transform>();
+            foreach (var comp in root.GetComponentsInChildren<Component>(true))
+            {
+                if (comp == null) continue;
+                var type = comp.GetType();
+                if (!string.Equals(type.Name, "VRCPhysBone", StringComparison.Ordinal)) continue;
+                if (comp is Behaviour behaviour && !behaviour.enabled) continue;
+
+                var rootTransform = type.GetField("rootTransform")?.GetValue(comp) as Transform ?? comp.transform;
+                if (rootTransform == null) continue;
+
+                HashSet<Transform>? ignoreSet = null;
+                if (type.GetField("ignoreTransforms")?.GetValue(comp) is System.Collections.IEnumerable ignores)
+                {
+                    foreach (var item in ignores)
+                    {
+                        if (item is Transform ignored && ignored != null)
+                        {
+                            ignoreSet ??= new HashSet<Transform>();
+                            ignoreSet.Add(ignored);
+                        }
+                    }
+                }
+
+                stack.Clear();
+                visited.Clear();
+                stack.Push(rootTransform);
+                while (stack.Count > 0)
+                {
+                    var current = stack.Pop();
+                    if (current == null || !visited.Add(current)) continue;
+                    if (ignoreSet != null && ignoreSet.Contains(current)) continue;
+                    physBoneTransforms.Add(current);
+                    var mapped = AutomaticJointProtection.ResolveMappedBone(current, clothingBoneMap);
+                    if (mapped != null) mappedPhysBoneTransforms.Add(mapped);
+                    for (var i = 0; i < current.childCount; i++)
+                        stack.Push(current.GetChild(i));
+                }
+            }
         }
 
         private static void ResolveVrcFaceRenderers(

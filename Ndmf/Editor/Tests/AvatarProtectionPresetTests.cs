@@ -618,6 +618,110 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(root);
             }
         }
+
+        private class VRCPhysBone : MonoBehaviour
+        {
+            public Transform rootTransform;
+            public List<Transform> ignoreTransforms = new();
+        }
+
+        [Test]
+        public void PhysBoneDrivenClothingReceivesAutoDeformingProtectionUnderPresets()
+        {
+            var root = new GameObject("PhysBone preset test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var hips = new GameObject("Hips"); hips.transform.SetParent(root.transform);
+            var skirt1 = new GameObject("Skirt.001"); skirt1.transform.SetParent(hips.transform);
+            var skirt2 = new GameObject("Skirt.002"); skirt2.transform.SetParent(skirt1.transform);
+            var ignoredChild = new GameObject("IgnoredPin"); ignoredChild.transform.SetParent(skirt1.transform);
+
+            // Use real VRCPhysBone if installed in this project, otherwise fall back to the reflection-compatible test component.
+            var vrcPbType = System.AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone", false))
+                .FirstOrDefault(t => t != null) ?? typeof(VRCPhysBone);
+            var pb = (Behaviour)skirt1.AddComponent(vrcPbType);
+            vrcPbType.GetField("rootTransform").SetValue(pb, skirt1.transform);
+            var ignoreList = vrcPbType.GetField("ignoreTransforms").GetValue(pb) as System.Collections.IList;
+            ignoreList?.Add(ignoredChild.transform);
+
+            Mesh MakeMesh(int totalVerts, int pbVerts, float scale = 0.5f)
+            {
+                var verts = new Vector3[totalVerts];
+                var bws = new BoneWeight[totalVerts];
+                for (var i = 0; i < totalVerts; i++)
+                {
+                    verts[i] = new Vector3((i % 5) * 0.1f * scale, (i / 5) * 0.05f * scale, (i % 2) * 0.05f * scale);
+                    bws[i] = i < pbVerts
+                        ? new BoneWeight { boneIndex0 = 1, weight0 = 0.8f, boneIndex1 = 0, weight1 = 0.2f }
+                        : new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                }
+                return new Mesh
+                {
+                    vertices = verts,
+                    triangles = new[] { 0, 1, 2 },
+                    bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity },
+                    boneWeights = bws,
+                };
+            }
+
+            var dressGo = new GameObject("Saria_Inner"); dressGo.transform.SetParent(root.transform);
+            var dressSmr = dressGo.AddComponent<SkinnedMeshRenderer>();
+            var dressMesh = MakeMesh(20, 10); // 50% dominant PhysBone vertices
+            dressSmr.sharedMesh = dressMesh;
+            dressSmr.bones = new[] { hips.transform, skirt2.transform };
+
+            var tightsGo = new GameObject("Tights"); tightsGo.transform.SetParent(root.transform);
+            var tightsSmr = tightsGo.AddComponent<SkinnedMeshRenderer>();
+            var tightsMesh = MakeMesh(20, 1); // 5% dominant PhysBone (< 10% threshold)
+            tightsSmr.sharedMesh = tightsMesh;
+            tightsSmr.bones = new[] { hips.transform, skirt2.transform };
+
+            var ignoredGo = new GameObject("IgnoredPinMesh"); ignoredGo.transform.SetParent(root.transform);
+            var ignoredSmr = ignoredGo.AddComponent<SkinnedMeshRenderer>();
+            var ignoredMesh = MakeMesh(20, 10); // Weighted to ignoredChild -> excluded from PhysBone
+            ignoredSmr.sharedMesh = ignoredMesh;
+            ignoredSmr.bones = new[] { hips.transform, ignoredChild.transform };
+
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            try
+            {
+                var summary = AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(1, summary.PhysBoneCount);
+                Assert.AreEqual(2, summary.StandardCount);
+
+                var dressEntry = component.Entries.First(e => e.RendererObjectReference.Get(component) == dressGo);
+                var tightsEntry = component.Entries.First(e => e.RendererObjectReference.Get(component) == tightsGo);
+                var ignoredEntry = component.Entries.First(e => e.RendererObjectReference.Get(component) == ignoredGo);
+
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, dressEntry.Options.SkinningProtection.Policy,
+                    "PhysBone-driven skirt/dress must receive AutoDeforming skinning protection.");
+                Assert.AreEqual(SkinningProtectionPolicy.Off, tightsEntry.Options.SkinningProtection.Policy,
+                    "Clothing below the dominant PhysBone threshold must remain standard Clothing.");
+                Assert.AreEqual(SkinningProtectionPolicy.Off, ignoredEntry.Options.SkinningProtection.Policy,
+                    "Bones listed in ignoreTransforms must not trigger PhysBone clothing protection.");
+
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, dressEntry.Options.SkinningProtection.Policy);
+                Assert.LessOrEqual(dressEntry.Options.FaQem.MaxSurfaceDeviation, 0.0020f,
+                    "Extreme preset must cap PhysBone clothing deviation like Hair to avoid crossing thin cloth walls.");
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component));
+
+                // Disabling the PhysBone restores dress to standard Clothing on next preset apply.
+                pb.enabled = false;
+                var disabledSummary = AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(0, disabledSummary.PhysBoneCount);
+                Assert.AreEqual(SkinningProtectionPolicy.Off, dressEntry.Options.SkinningProtection.Policy);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(dressMesh);
+                Object.DestroyImmediate(tightsMesh);
+                Object.DestroyImmediate(ignoredMesh);
+            }
+        }
     }
 }
 #endif

@@ -118,7 +118,8 @@ namespace Meshia.MeshSimplification
             using var thinShell = new FaQemThinShellPairs(
                 VertexPositionBuffer, VertexNormalBuffer, Triangles,
                 DiscardedVertex, DiscardedTriangle, VertexContainingTriangles,
-                center, scale, !Options.AllowUnsafeGeometry);
+                center, scale, !Options.AllowUnsafeGeometry,
+                VertexBlendIndicesBuffer, VertexBlendWeightBuffer);
             UseFaQem = true;
             using var revisions = new NativeArray<int>(VertexPositionBuffer.Length, Allocator.Temp, NativeArrayOptions.ClearMemory);
             // The queue can grow as stale candidates await removal. Reclaim
@@ -198,7 +199,7 @@ namespace Meshia.MeshSimplification
 
                 if (candidate.HasFollower)
                 {
-                    thinShell.Offset.ElementAt(survivor) = 0.5f * (thinShell.Offset[survivor] + thinShell.Offset[removed]);
+                    thinShell.Offset.ElementAt(survivor) = candidate.FollowerPosition - candidate.Position;
                     RecordFaQemCollapse(followerCandidate);
                     if (RecordFaQemReplay) FaQemReplaySteps.Add(new FaQemReplayStep
                     {
@@ -511,7 +512,8 @@ namespace Meshia.MeshSimplification
             var pinToSurvivor = false;
             var followerA = -1;
             var followerB = -1;
-            var followerOffset = float3.zero;
+            var followerOffsetA = float3.zero;
+            var followerOffsetB = float3.zero;
             FaQemQuadric followerQ = default;
             if (thinShell.HasPairs)
             {
@@ -536,7 +538,8 @@ namespace Meshia.MeshSimplification
                         IsDiscardedVertex(followerA) || IsDiscardedVertex(followerB) ||
                         FaQemTopology.CountIncidentFacesLocal(new int2(followerA, followerB), Triangles, DiscardedTriangle, VertexContainingTriangles) <= 0 ||
                         IsFaQemProtected(followerA, followerB, seamFlags, settings)) return;
-                    followerOffset = 0.5f * (thinShell.Offset[edge.x] + thinShell.Offset[edge.y]);
+                    followerOffsetA = thinShell.Offset[edge.x];
+                    followerOffsetB = thinShell.Offset[edge.y];
                     followerQ = sourceQuadrics[followerA] + sourceQuadrics[followerB];
                     isPaired = true;
                 }
@@ -584,7 +587,8 @@ namespace Meshia.MeshSimplification
                 if (hasEnvelopeCheck && !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags)) continue;
                 if (isPaired)
                 {
-                    var followerWorld = world + followerOffset;
+                    var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
+                    var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                     if (!TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
                         seamFlags, center, scale, settings, envelope, hasEnvelopeCheck, out var followerCost)) continue;
                     candidate.FollowerA = followerA;
@@ -630,7 +634,8 @@ namespace Meshia.MeshSimplification
                             IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags);
                         if (valid && isPaired)
                         {
-                            var followerWorld = world + followerOffset;
+                            var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
+                            var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                             valid = TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
                                 seamFlags, center, scale, settings, envelope, true, out var followerCost);
                             if (valid)

@@ -401,6 +401,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (summary.FaceCount > 0) protectedParts.Add(Format("{0} face", summary.FaceCount));
             if (summary.BodyAndHandsCount > 0) protectedParts.Add(Format("{0} body/hands", summary.BodyAndHandsCount));
             if (summary.HairCount > 0) protectedParts.Add(Format("{0} hair", summary.HairCount));
+            if (summary.PhysBoneCount > 0) protectedParts.Add(Format("{0} PhysBone", summary.PhysBoneCount));
             if (summary.FallbackCount > 0) protectedParts.Add(Format("{0} other protected", summary.FallbackCount));
 
             if (protectedParts.Count > 0 && summary.StandardCount > 0)

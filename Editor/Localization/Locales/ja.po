@@ -1230,6 +1230,9 @@ msgstr "素体・手 {0}"
 msgid "{0} hair"
 msgstr "髪 {0}"
 
+msgid "{0} PhysBone"
+msgstr "PhysBone {0}"
+
 msgid "{0} other protected"
 msgstr "その他保護 {0}"
 
