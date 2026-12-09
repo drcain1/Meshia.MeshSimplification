@@ -119,6 +119,44 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.1` fixes self-clipping on closely spaced double-walled and
+PhysBone-driven clothing layers during motion and swaying, and includes the
+updated VPM landing page layout from `main`.
+
+- **Wider, skin-weight-aware thin-shell pairing (`FaQemThinShellPairs` /
+  `SimplifyJob.FaQem`)**: widens thin-shell seeding (`0.0055 * scale`) and
+  tapered reversed-winding propagation (`0.0180 * scale` with `1.75x` thickness
+  continuity) so multi-millimeter linings and ruffled cloth stay paired across
+  curved folds; adds inward-normal and convex-both-sides curvature guards
+  (`min(k_u, k_v) * dist < 0.75`) so solid fingers/toes are rejected; requires
+  compatible skin weights across paired walls (`TotalVariation <= 0.35`) so
+  opposite walls stay locked to the same bone motion; and interpolates paired
+  follower offsets along the master collapse (`ComputeLerpFactor`) instead of
+  fixed midpoint averaging.
+- **PhysBone-driven clothing protection in presets (`AvatarProtectionPreset`)**:
+  adds reflection-based `VRCPhysBone` bone-chain discovery (supporting
+  unassigned `rootTransform` fallback to the component `Transform`,
+  `ignoreTransforms`, enabled state, and Modular Avatar `MergeArmature` bone
+  maps) and classifies multi-bone clothing with `>= 10%` dominant PhysBone
+  vertices as `PhysBoneClothing`. Under **Aggressive** and **Extreme**,
+  `PhysBoneClothing` retains `AutoDeforming` skinning protection with
+  `DefaultHandBones` joint transitions and monotonic world-scaled deviation caps
+  (`0.0010–0.0015` under **Aggressive**, `0.0012–0.0020` under **Extreme**),
+  and appears in the EN/JA preset summary (`{0} PhysBone` / `PhysBone {0}`).
+
+Validation: Unity 2022.3.22f1 with Burst enabled passed the full Meshia
+EditMode test suite (**493 / 493** tests across Runtime and NDMF Editor test
+assemblies, 0 failures, 0 skips, including 4 new regression tests for tapered
+thin-shell sway pairing, `PhysBoneClothing` detection, Unity fake-null
+`rootTransform` fallback, and preset deviation monotonicity). Live NDMF avatar
+builds (0 fatal errors, 0 warnings) were verified across multiple multi-mesh
+VRChat avatars, and the maintainer verified representative avatars with swaying
+double-walled clothing in VRChat in VR. `vpm.py release-check` and all
+**14 / 14** distribution tests passed. Hosted Unity CI skips Unity tests when
+license credentials are absent; no new VCC/ALCOM GUI installation test is
+claimed specifically for `1.3.1`, and published archive/feed verification
+remain separate release gates.
+
 Version `1.3.0` is the stable release consolidating `1.3.0-beta.1` through
 `1.3.0-beta.9` on top of `1.2.2`, adding per-mesh **Protected areas**, paired
 thin-shell collapse, replay-cached **Analyze Build**, role-based presets with
