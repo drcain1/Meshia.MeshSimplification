@@ -722,6 +722,92 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(ignoredMesh);
             }
         }
+
+        [Test]
+        public void PhysBoneUnassignedOrFakeNullRootFallsBackToComponentTransformAndKeepsMonotonicDeviation()
+        {
+            var root = new GameObject("PhysBone fake-null test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var hips = new GameObject("Hips"); hips.transform.SetParent(root.transform);
+            var tieRoot = new GameObject("Tie_PB"); tieRoot.transform.SetParent(hips.transform);
+            var tieTip = new GameObject("Tie_PB.001"); tieTip.transform.SetParent(tieRoot.transform);
+            var destroyedRoot = new GameObject("DestroyedRoot");
+            var destroyedTransform = destroyedRoot.transform;
+
+            var vrcPbType = System.AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType("VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone", false))
+                .FirstOrDefault(t => t != null) ?? typeof(VRCPhysBone);
+            var pb = (Behaviour)tieRoot.AddComponent(vrcPbType);
+            // Assign a destroyed Unity Transform to deterministically produce a Unity fake-null
+            // (non-null CLR reference whose Unity '==' null check is true, matching serialized unassigned fields).
+            vrcPbType.GetField("rootTransform").SetValue(pb, destroyedTransform);
+            Object.DestroyImmediate(destroyedRoot);
+            Assert.IsFalse(object.ReferenceEquals(vrcPbType.GetField("rootTransform").GetValue(pb), null),
+                "Test fixture must exercise Unity's fake-null Transform wrapper.");
+            Assert.IsTrue((vrcPbType.GetField("rootTransform").GetValue(pb) as Transform) == null);
+
+            Mesh MakeSmallMesh(float size)
+            {
+                var verts = new Vector3[20];
+                var bws = new BoneWeight[20];
+                for (var i = 0; i < 20; i++)
+                {
+                    verts[i] = new Vector3((i % 5) * 0.25f * size, (i / 5) * 0.25f * size, (i % 2) * 0.1f * size);
+                    bws[i] = i < 12
+                        ? new BoneWeight { boneIndex0 = 1, weight0 = 0.9f, boneIndex1 = 0, weight1 = 0.1f }
+                        : new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                }
+                return new Mesh
+                {
+                    vertices = verts,
+                    triangles = new[] { 0, 1, 2 },
+                    bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity },
+                    boneWeights = bws,
+                };
+            }
+
+            var tieGo = new GameObject("C_Tie"); tieGo.transform.SetParent(root.transform);
+            var tieSmr = tieGo.AddComponent<SkinnedMeshRenderer>();
+            var tieMesh = MakeSmallMesh(0.20f); // small ~0.25m mesh where Aggressive must stay <= Extreme
+            tieSmr.sharedMesh = tieMesh;
+            tieSmr.bones = new[] { hips.transform, tieTip.transform };
+
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+
+            // Also verify inactive avatar roots still classify PhysBoneClothing correctly.
+            root.SetActive(false);
+
+            try
+            {
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Conservative);
+                var conservativeDev = component.Entries[0].Options.FaQem.MaxSurfaceDeviation;
+
+                var aggSummary = AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(1, aggSummary.PhysBoneCount,
+                    "VRCPhysBone with Unity fake-null rootTransform must fall back to comp.transform.");
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, component.Entries[0].Options.SkinningProtection.Policy);
+                var aggressiveDev = component.Entries[0].Options.FaQem.MaxSurfaceDeviation;
+
+                var extSummary = AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(1, extSummary.PhysBoneCount);
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, component.Entries[0].Options.SkinningProtection.Policy);
+                var extremeDev = component.Entries[0].Options.FaQem.MaxSurfaceDeviation;
+
+                Assert.LessOrEqual(conservativeDev, aggressiveDev,
+                    "Conservative deviation must be <= Aggressive deviation.");
+                Assert.LessOrEqual(aggressiveDev, extremeDev,
+                    "Aggressive deviation on small PhysBoneClothing must never be looser than Extreme.");
+                Assert.LessOrEqual(aggressiveDev, 0.0015f);
+                Assert.LessOrEqual(extremeDev, 0.0020f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(tieMesh);
+            }
+        }
     }
 }
 #endif

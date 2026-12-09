@@ -59,6 +59,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private const float AggressiveOpenTargetMeters = 0.0010f;
         private const float AggressiveOpenMinFrac = 0.0010f;
         private const float AggressiveOpenMaxFrac = 0.0025f;
+        private const float AggressivePhysBoneMaxFrac = 0.0015f;
 
         private const float ExtremeOpenTargetMeters = 0.0030f;
         private const float ExtremeOpenMinFrac = 0.0020f;
@@ -282,9 +283,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (role == AvatarMeshRole.PhysBoneClothing && level == AvatarProtectionLevel.Aggressive)
             {
                 // Keep world-scaled ~1 mm surface deviation on PhysBone clothing under Aggressive
+                // (capped below Extreme's ceiling so Aggressive is never looser than Extreme on small meshes)
                 // while retaining AutoDeforming bone-weight protection across swaying chains.
                 options.FaQem.MaxSurfaceDeviation = ComputeWorldScaledDeviation(
-                    renderer, AggressiveOpenTargetMeters, AggressiveOpenMinFrac, AggressiveOpenMaxFrac);
+                    renderer, AggressiveOpenTargetMeters, AggressiveOpenMinFrac, AggressivePhysBoneMaxFrac);
                 return;
             }
 
@@ -602,7 +604,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (!string.Equals(type.Name, "VRCPhysBone", StringComparison.Ordinal)) continue;
                 if (comp is Behaviour behaviour && !behaviour.enabled) continue;
 
-                var rootTransform = type.GetField("rootTransform")?.GetValue(comp) as Transform ?? comp.transform;
+                var rootTransform = type.GetField("rootTransform")?.GetValue(comp) as Transform;
+                // Avoid C# '??' on UnityEngine.Object: serialized unassigned VRCPhysBone.rootTransform
+                // references are Unity fake-null objects that bypass '??' and would skip the component.
+                if (rootTransform == null) rootTransform = comp.transform;
                 if (rootTransform == null) continue;
 
                 HashSet<Transform>? ignoreSet = null;
