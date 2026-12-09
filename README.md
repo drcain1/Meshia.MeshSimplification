@@ -1,4 +1,4 @@
-# Meshia — drcain fork
+# Meshia Kai
 
 [English](#english) · [日本語](#日本語) · [VPM repository](https://drcain1.github.io/Meshia.MeshSimplification/vpm/) · [Releases](https://github.com/drcain1/Meshia.MeshSimplification/releases) · [API documentation](https://drcain1.github.io/Meshia.MeshSimplification/)
 
@@ -12,7 +12,7 @@
 
 [Install](#installation) · [Get started](#how-to-use) · [Tune the result](#keeping-texture-details-and-shape) · [Troubleshoot](#troubleshooting)
 
-Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust individual meshes where detail matters. This is an independent fork of Meshia by Ram.Type-0, maintained by drcain1.
+Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust individual meshes where detail matters. **Meshia Kai** is an independent fork of Meshia by Ram.Type-0, maintained by drcain1.
 
 ### What this fork adds
 
@@ -31,7 +31,7 @@ Use **Unity 2022.3 or later**. For VRChat projects, use the editor version suppo
 2. Make these dependency repositories available:
    - [anatawa12](https://vpm.anatawa12.com/vpm.json) for **Custom Localization for Editor Extension** 1.x, version 1.2.1 or later.
    - [nadena](https://vpm.nadena.dev/vpm.json) for **NDMF** and **Modular Avatar**, used by the avatar workflow below.
-3. Install **Meshia — drcain fork**.
+3. Install **Meshia Kai**.
 
 This package replaces upstream Meshia. Keep only one variant installed, and back up an existing project before switching. See the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
 
@@ -167,7 +167,7 @@ Meshia also works as a Unity library using Burst and the Job System, with synchr
 
 [インストール](#インストール) · [使い方](#使い方) · [見た目の調整](#テクスチャの細部と形状を保つ) · [困ったときは](#困ったときは)
 
-Unity で VRChat アバターの三角形数を減らし、プレビューを見ながらメッシュごとに調整できるツールです。Ram.Type-0 氏の Meshia を元に、drcain1 が開発している独立したフォークです。
+Unity で VRChat アバターの三角形数を減らし、プレビューを見ながらメッシュごとに調整できるツールです。**Meshia 改**（Meshia Kai）は、Ram.Type-0 氏の Meshia を元に drcain1 が開発している独立したフォークです。
 
 ### このフォークの追加機能
 
@@ -186,7 +186,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 2. 依存パッケージ用のリポジトリを追加します。
    - [anatawa12](https://vpm.anatawa12.com/vpm.json)：**Custom Localization for Editor Extension** 1.x（1.2.1 以上）。
    - [nadena](https://vpm.nadena.dev/vpm.json)：以下のアバター向け手順で使う **NDMF** と **Modular Avatar**。
-3. **Meshia — drcain fork** をインストールします。
+3. **Meshia Kai**（Meshia 改）をインストールします。
 
 このパッケージは元の Meshia を置き換えます。両方を同時に導入せず、既存のプロジェクトでは切り替える前にバックアップしてください。詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
 

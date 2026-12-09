@@ -14,9 +14,13 @@
             <ui:IntegerField label="Requested Triangle Budget" tooltip="An allocation goal, not a hard cap. Protection can stop reduction above the requested budget." value="70000" name="TargetTriangleCountField" binding-path="TargetTriangleCount" />
             <ui:DropdownField name="TargetTriangleCountPresetDropdownField" />
         </ui:GroupBox>
-        <ui:GroupBox style="flex-direction: row;">
+        <ui:GroupBox name="AdjustRow" style="flex-direction: row; align-items: center;">
             <ui:Button text="Adjust" tooltip="Redistribute the budget across unlocked meshes. This can raise targets you lowered manually. It does not guarantee the final count." name="AdjustButton" />
             <ui:Toggle label="Auto Adjust" tooltip="Changing one mesh's output rebalances the other unlocked meshes." binding-path="AutoAdjustEnabled" name="AutoAdjustEnabledToggle" />
+            <ui:VisualElement style="flex-grow: 1;" />
+            <ui:VisualElement name="BrandLogoContainer" picking-mode="Ignore" style="flex-direction: row; align-items: center; flex-shrink: 1; min-width: 0; margin-left: 6px; padding-left: 4px; padding-right: 4px; padding-top: 1px; padding-bottom: 1px; border-radius: 4px;">
+                <ui:Image name="BrandLogoImage" tooltip="Meshia Kai" style="height: 36px; width: 126px; flex-shrink: 1;" />
+            </ui:VisualElement>
         </ui:GroupBox>
         <ui:Foldout name="EstimatesAndBuildDetails" text="Triangle budget" value="true">
             <ui:Label name="AllocationSummary" tooltip="Uses measured changes from individual meshes and the last complete build. Later build steps may respond differently. Analyze Build verifies the final result." style="white-space: normal;" />

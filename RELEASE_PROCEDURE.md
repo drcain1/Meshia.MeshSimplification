@@ -50,7 +50,7 @@ gh release list --repo $Repo --limit 8
 | --- | --- |
 | Repository | `drcain1/Meshia.MeshSimplification` |
 | Package ID | `io.github.drcain1.meshia.mesh-simplification` |
-| Display name | `Meshia — drcain fork` |
+| Display name | `Meshia Kai` |
 | Tag | `fork-v<package.json version>` |
 | VPM page | https://drcain1.github.io/Meshia.MeshSimplification/vpm/ |
 | Feed | https://drcain1.github.io/Meshia.MeshSimplification/vpm/index.json |
@@ -265,7 +265,7 @@ Once the authorized release is verified, replace draft notes and publish:
 
 ```powershell
 $NotesFile = '<absolute-path-to-release-notes.md>'
-$ReleaseTitle = "Meshia drcain fork $Version — <brief user-visible change>"
+$ReleaseTitle = "Meshia Kai $Version — <brief user-visible change>"
 # Stable release:
 gh release edit $Tag --repo $Repo --title $ReleaseTitle --notes-file $NotesFile --draft=false --prerelease=false --latest
 # For a prerelease, use --prerelease=true --latest=false instead; do not run both.

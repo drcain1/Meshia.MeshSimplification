@@ -1247,3 +1247,6 @@ msgstr "「{0}」を適用 — 通常: 衣装・その他 {1}"
 
 msgid "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."
 msgstr "現在の目標三角形数に合わせて配分・固定・対象外・保護オプション・ビルド解析結果を初期状態に戻します。アルゴリズムと保護する領域は維持されます。元に戻せます。"
+
+msgid "Meshia Kai"
+msgstr "Meshia 改"

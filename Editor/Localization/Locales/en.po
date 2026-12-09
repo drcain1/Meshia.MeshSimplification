@@ -1252,3 +1252,6 @@ msgstr "Applied {0} — standard: {1} clothing/other."
 
 msgid "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."
 msgstr "Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo."
+
+msgid "Meshia Kai"
+msgstr "Meshia Kai"

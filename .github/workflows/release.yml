@@ -26,7 +26,7 @@ jobs:
           VERSION=$(python -c 'import json; print(json.load(open("package.json"))["version"])')
           PACKAGE=$(python -c 'import json; print(json.load(open("package.json"))["name"])')
           gh release create "fork-v$VERSION" "dist/$PACKAGE-$VERSION.zip" "dist/$PACKAGE-$VERSION-source.zip" package.json \
-            --draft --target "$GITHUB_SHA" --title "Meshia drcain fork $VERSION" \
+            --draft --target "$GITHUB_SHA" --title "Meshia Kai $VERSION" \
             --notes-file docs/FORK_DISTRIBUTION.md
           if [[ "$VERSION" =~ ^[^+]+- ]]; then
             gh release edit "fork-v$VERSION" --prerelease

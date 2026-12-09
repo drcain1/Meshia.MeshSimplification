@@ -349,7 +349,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     </span>
     <div>
       <h1>{title_escaped}</h1>
-      <p class="subtitle">Independent fork of Meshia by Ram.Type-0, maintained by drcain1<br><span lang="ja">Ram.Type-0 氏による Meshia の独立フォーク（drcain1 メンテ）</span></p>
+      <p class="subtitle">Independent fork of Meshia by Ram.Type-0, maintained by drcain1<br><span lang="ja">Meshia 改 — Ram.Type-0 氏による Meshia の独立フォーク（drcain1 メンテ）</span></p>
     </div>
   </a>
   <a class="gh-pill" href="{repo_escaped}">
@@ -436,15 +436,15 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
 </section>
 
 <section class="card bilingual">
-  <h2 class="section-title">About this fork / <span lang="ja">このフォークについて</span></h2>
-  <p>The main additions in this fork are <strong>FA-QEM</strong> (the default),
+  <h2 class="section-title">About Meshia Kai / <span lang="ja">Meshia 改について</span></h2>
+  <p>The main additions in Meshia Kai are <strong>FA-QEM</strong> (the default),
   <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
   <strong>per-mesh shape, deformation, and protected-area masks</strong>
   (painted texture, BlendShape, and material slots), and
   <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
   Reduce avatar polygon counts while keeping existing textures and materials,
   and fit your triangle budget while respecting each mesh's chosen protections.</p>
-  <p class="ja" lang="ja">このフォークの主な追加機能は、<strong>FA-QEM</strong>（標準）、
+  <p class="ja" lang="ja">Meshia 改の主な追加機能は、<strong>FA-QEM</strong>（標準）、
   <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
   <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット）、
   <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。

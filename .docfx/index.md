@@ -2,7 +2,7 @@
 _layout: landing
 ---
 
-# Meshia — drcain fork
+# Meshia Kai
 
 - [English](#english)
 - [日本語](#日本語)

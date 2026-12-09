@@ -137,6 +137,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         [SerializeField] VisualTreeAsset editorVisualTreeAsset = null!;
         [SerializeField] VisualTreeAsset entryEditorVisualTreeAsset = null!;
+        [SerializeField] Texture2D brandLogoTexture = null!;
         private MeshiaCascadingAvatarMeshSimplifier Target => (MeshiaCascadingAvatarMeshSimplifier)target;
 
         private SerializedProperty AutoAdjustEnabledProperty => serializedObject.FindProperty(nameof(MeshiaCascadingAvatarMeshSimplifier.AutoAdjustEnabled));
@@ -471,6 +472,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 entryEditorVisualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
                     AssetDatabase.GUIDToAssetPath("89f639b7d364db64283afa25c01d1ae3"));
             }
+            if (brandLogoTexture == null)
+            {
+                brandLogoTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    AssetDatabase.GUIDToAssetPath("15e0baabf04bc2b4d8542fe4289b423e"));
+            }
+            if (brandLogoTexture == null)
+            {
+                brandLogoTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(
+                    "Packages/io.github.drcain1.meshia.mesh-simplification/Ndmf/Editor/MeshiaKaiLogo.png");
+            }
             if (editorVisualTreeAsset == null || entryEditorVisualTreeAsset == null)
             {
                 return new HelpBox(Tr("Meshia cascading inspector UI assets could not be loaded."), HelpBoxMessageType.Error);
@@ -493,6 +504,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             root.Bind(serializedObject);
             AddBackgroundCalculationIndicator(root);
+            var brandLogoContainer = root.Q<VisualElement>("BrandLogoContainer");
+            var brandLogoImage = root.Q<Image>("BrandLogoImage");
+            if (brandLogoContainer != null && brandLogoImage != null)
+            {
+                if (brandLogoTexture != null)
+                {
+                    brandLogoImage.image = brandLogoTexture;
+                    brandLogoImage.scaleMode = ScaleMode.ScaleToFit;
+                    if (!EditorGUIUtility.isProSkin)
+                    {
+                        brandLogoContainer.style.backgroundColor = new Color(40f / 255f, 40f / 255f, 48f / 255f, 0.92f);
+                    }
+                }
+                else
+                {
+                    brandLogoContainer.style.display = DisplayStyle.None;
+                }
+            }
             var attachedToRootWarning = root.Q<HelpBox>("AttachedToRootWarning");
             var targetTriangleCountField = root.Q<IntegerField>("TargetTriangleCountField");
             targetTriangleCountField.isDelayed = true;
