@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/meshia-kai-logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset=".github/images/meshia-kai-logo-light.png">
+    <img alt="Meshia Kai (Meshia 改)" src=".github/images/meshia-kai-logo-light.png" width="380">
+  </picture>
+</p>
+
 # Meshia Kai
 
 [English](#english) · [日本語](#日本語) · [VPM repository](https://drcain1.github.io/Meshia.MeshSimplification/vpm/) · [Releases](https://github.com/drcain1/Meshia.MeshSimplification/releases) · [API documentation](https://drcain1.github.io/Meshia.MeshSimplification/)
@@ -46,9 +54,7 @@ For Git/UPM installs, install the VPM dependencies separately: Unity Package Man
 5. Click **Analyze Build**. With Auto Adjust on, Meshia measures the complete NDMF result and tries to fit the budget. With it off, analysis only measures the result.
 6. Keep **Enable NDMF Preview** on while tuning the mesh sliders. Check expressions, bent joints, and outfit toggles, then run **Analyze Build** again before uploading.
 
-![Cascading inspector with the measured avatar total and per-mesh output sliders](https://raw.githubusercontent.com/drcain1/Meshia.MeshSimplification/main/.github/images/cascading-avatar-inspector.png)
-
-*Inspector example. “Protection preset” in this screenshot is now called “Preset”.*
+![Meshia Kai cascading inspector with the measured avatar total and per-mesh output sliders](.github/images/cascading-avatar-inspector.png)
 
 For a single mesh, add **Meshia Mesh Simplifier** (`MeshiaMeshSimplifier`) to its object instead. New components use FA-QEM; existing components keep their saved algorithm and settings.
 
@@ -201,9 +207,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 5. **ビルド解析** を押します。自動調整がオンなら、NDMF ビルドの結果を実測し、予算に収まるよう調整します。オフなら計測のみ行います。
 6. **NDMFプレビューを有効化** をオンにして、メッシュごとのスライダーを調整します。表情、曲げた関節、衣装の切り替えを確認し、アップロード前にもう一度 **ビルド解析** を実行してください。
 
-![アバター全体の実測値とメッシュごとの出力スライダーを表示したインスペクター](https://raw.githubusercontent.com/drcain1/Meshia.MeshSimplification/main/.github/images/cascading-avatar-inspector-ja.png)
-
-*画像は旧表記です。現在は「プリセット（弱・中・強）」「目標三角形数」「三角形数予算」と表示されます。*
+![アバター全体の実測値とメッシュごとの出力スライダーを表示した Meshia 改インスペクター](.github/images/cascading-avatar-inspector-ja.png)
 
 単体のメッシュには、そのオブジェクトに **Meshia Mesh Simplifier**（`MeshiaMeshSimplifier`）を追加します。新規コンポーネントは FA-QEM を使用し、既存のコンポーネントは保存済みのアルゴリズムと設定を維持します。
 
