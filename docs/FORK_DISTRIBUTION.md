@@ -119,6 +119,32 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.3` surfaces **Remove Invalid Entries** (`無効な項目を削除`) directly
+above the mesh list whenever invalid or `EditorOnly` entries are present, and
+cleans up two nullable compiler warnings in `DecimationMasks.cs`. There are no
+geometry or runtime simplification behavior changes relative to `1.3.1`/`1.3.2`.
+
+- **Auto-surfaced invalid-entries bar (`MeshiaCascadingAvatarMeshSimplifierEditor`)**:
+  stays hidden when all entries are valid and appears automatically above the
+  mesh list with a localized EN/JA count and one-click **Remove Invalid Entries**
+  button whenever any missing, `EditorOnly`, or 0-triangle entry is in the list
+  (keeping the button inside **Calculation details** as well). Refreshes
+  `.editor-only` red highlights live when tags change, rebuilds the list cleanly
+  after removal, and supports Undo.
+- **Compiler & manifest hygiene**: silences both `CS8602` nullable warnings in
+  `Ndmf/Editor/DecimationMasks.cs`, fully qualifies `UnityEngine.UIElements.Image`
+  in the cascading inspector, and escapes `\u2014` in `package.json` so the
+  manifest remains pure ASCII.
+
+Validation: Unity 2022.3.22f1 with Burst enabled compiled with 0 errors and 0
+warnings and passed the full Meshia EditMode test suite (**494 / 494** tests
+across Runtime and NDMF Editor test assemblies, 0 failures, 0 skips, including
+the new `ShouldSurfaceInlineRemoveInvalidEntriesRowAndSupportUndo` test).
+`vpm.py release-check` and all **14 / 14** distribution tests passed. Runtime
+geometry behavior is unchanged from `1.3.1`/`1.3.2`; hosted Unity CI skips Unity
+tests when license credentials are absent, and published archive/feed
+verification remain separate release gates.
+
 Version `1.3.2` rebrands the fork to **Meshia Kai** (**Meshia 改**) across the
 Unity Inspector, package metadata, VPM listing, README, and documentation sites
 to avoid confusion with upstream Meshia, while preserving all package/listing
