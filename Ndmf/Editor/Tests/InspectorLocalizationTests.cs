@@ -1637,6 +1637,87 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 LocalizationProvider.CurrentLocale = locale;
             }
         }
+
+        [UnityTest]
+        public IEnumerator ShouldSurfaceInlineRemoveInvalidEntriesRowAndSupportUndo()
+        {
+            var locale = LocalizationProvider.CurrentLocale;
+            var avatar = new GameObject("Invalid entries banner avatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var keptMesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            keptMesh.name = "KeptCloth";
+            keptMesh.transform.SetParent(avatar.transform);
+            var editorOnlyMesh = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            editorOnlyMesh.name = "OldEditorOnlyCloth";
+            editorOnlyMesh.transform.SetParent(avatar.transform);
+            var child = new GameObject("Simplifier");
+            child.transform.SetParent(avatar.transform);
+            var cascade = child.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            cascade.enabled = false;
+            cascade.AutoAdjustEnabled = false;
+            cascade.RefreshEntries();
+
+            var window = ScriptableObject.CreateInstance<TestWindow>();
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                window.position = new Rect(-2000, -2000, 480, 700);
+                window.Show();
+                LocalizationProvider.CurrentLocale = "en";
+                inspector = UnityEditor.Editor.CreateEditor(cascade);
+                var root = inspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(root);
+                yield return null;
+
+                var row = root.Q<VisualElement>("InvalidEntriesRow");
+                var summary = root.Q<Label>("InvalidEntriesSummary");
+                var inlineButton = root.Q<Button>("InlineRemoveInvalidEntriesButton");
+                Assert.IsNotNull(row);
+                Assert.IsNotNull(summary);
+                Assert.IsNotNull(inlineButton);
+                Assert.AreEqual(DisplayStyle.None, row.style.display.value, "Inline invalid-entries row must stay hidden when all entries are valid.");
+
+                editorOnlyMesh.tag = "EditorOnly";
+                var deadline = EditorApplication.timeSinceStartup + 2.0;
+                while (row.style.display.value != DisplayStyle.Flex && EditorApplication.timeSinceStartup < deadline)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+
+                Assert.AreEqual(DisplayStyle.Flex, row.style.display.value, "Inline invalid-entries row must appear when an entry becomes EditorOnly.");
+                Assert.AreEqual("1 invalid or EditorOnly entry in list.", summary.text);
+
+                LocalizationProvider.CurrentLocale = "ja";
+                window.Repaint();
+                yield return null;
+                Assert.AreEqual("無効または EditorOnly の項目が 1 件あります。", summary.text);
+                Assert.AreEqual("無効な項目を削除", inlineButton.text);
+
+                var click = typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                click.Invoke(inlineButton.clickable, new object[] { null, 0 });
+                window.Repaint();
+                yield return null;
+
+                Assert.AreEqual(1, cascade.Entries.Count);
+                Assert.AreEqual(keptMesh, cascade.Entries[0].RendererObjectReference.Get(cascade));
+                Assert.AreEqual(DisplayStyle.None, row.style.display.value, "Inline invalid-entries row must hide after invalid entries are removed.");
+
+                Undo.PerformUndo();
+                window.Repaint();
+                yield return null;
+
+                Assert.AreEqual(2, cascade.Entries.Count);
+                Assert.AreEqual(DisplayStyle.Flex, row.style.display.value, "Undoing Remove Invalid Entries must restore the entry and inline row.");
+            }
+            finally
+            {
+                Undo.ClearUndo(cascade);
+                window.Close();
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                LocalizationProvider.CurrentLocale = locale;
+            }
+        }
     }
 }
 #endif

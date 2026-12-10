@@ -110,6 +110,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static bool AreCalculationDetailsVisible(VisualElement root) =>
             root.Q<Foldout>("EstimatesAndBuildDetails").value && root.Q<Foldout>("CalculationDetails").value;
 
+        private void RefreshInvalidEntriesRow(VisualElement root)
+        {
+            var row = root.Q<VisualElement>("InvalidEntriesRow");
+            if (row == null || this == null || target == null) return;
+            var invalidCount = 0;
+            var entries = Target.Entries;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (!entries[i].IsValid(Target)) invalidCount++;
+            }
+            row.style.display = invalidCount > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (invalidCount == 0) return;
+            var summary = root.Q<Label>("InvalidEntriesSummary");
+            if (summary != null)
+            {
+                summary.text = invalidCount == 1
+                    ? Tr("1 invalid or EditorOnly entry in list.")
+                    : Format("{0} invalid or EditorOnly entries in list.", invalidCount);
+            }
+        }
+
         private bool HasCompletePreviewCounts()
         {
             var any = false;
@@ -202,6 +223,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     : new StyleColor(StyleKeyword.Null);
 
             RefreshAllocationRows(root, currentAllocations);
+            RefreshInvalidEntriesRow(root);
             if (AreCalculationDetailsVisible(root))
             {
                 var reserve = Target.BuildTriangleReserve;

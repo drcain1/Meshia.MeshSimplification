@@ -577,6 +577,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
             RefreshSourceTriangleCount(itemRoot, index, current);
             var entry = Target.Entries[index];
+            var targetObjectField = itemRoot.Q<ObjectField>("TargetObjectField");
+            var targetRenderer = entry.GetTargetRenderer(Target);
+            if (targetObjectField != null && targetRenderer != null)
+                targetObjectField.EnableInClassList("editor-only", RendererUtility.IsEditorOnlyInHierarchy(targetRenderer.gameObject));
             var count = entry.TargetTriangleCount;
             var slider = itemRoot.Q<SliderInt>("TargetTriangleCountSlider");
             var field = itemRoot.Q<IntegerField>("TargetTriangleCountField");

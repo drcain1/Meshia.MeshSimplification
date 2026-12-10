@@ -42,7 +42,7 @@
                 </ui:VisualElement>
                 <ui:Label text="Shape protection can limit how far a mesh can be reduced. Analyze Build checks your avatar's final triangle count." style="white-space: normal;" />
                 <ui:GroupBox style="flex-direction: row;">
-                    <ui:Button text="Remove Invalid Entries" name="RemoveInvalidEntriesButton" />
+                    <ui:Button text="Remove Invalid Entries" name="RemoveInvalidEntriesButton" tooltip="Remove missing, EditorOnly, or empty mesh entries from this list. Supports Undo." />
                     <ui:Button text="Reset" name="ResetButton" tooltip="Reset allocations, locks, exclusions, protection options, and build analysis to defaults for the current budget. Keeps algorithms and protected areas. Supports Undo." />
                 </ui:GroupBox>
             </ui:Foldout>
@@ -60,6 +60,10 @@
                 <ui:VisualElement name="BudgetMeshRows" />
             </ui:ScrollView>
         </ui:Foldout>
+        <ui:VisualElement name="InvalidEntriesRow" style="flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; display: none; margin-top: 4px; margin-bottom: 4px; padding-left: 6px; padding-right: 4px; padding-top: 3px; padding-bottom: 3px; border-radius: 3px; border-left-width: 2px; border-left-color: rgb(220, 75, 75); background-color: rgba(255, 70, 70, 0.1);">
+            <ui:Label name="InvalidEntriesSummary" style="white-space: normal; flex-shrink: 1; font-size: 11px; margin-right: 6px;" />
+            <ui:Button text="Remove Invalid Entries" name="InlineRemoveInvalidEntriesButton" tooltip="Remove missing, EditorOnly, or empty mesh entries from this list. Supports Undo." />
+        </ui:VisualElement>
         <ui:Label text="Output / Original" tooltip="Measured mesh triangles before later build tools run. Edit an output count to request a change; Analyze Build verifies the avatar total." style="-unity-text-align: middle-right; margin-right: 56px;" />
         <ui:ListView selection-type="None" name="EntriesListView" show-bound-collection-size="false" virtualization-method="DynamicHeight" binding-path="Entries" />
         <ui:Toggle label="Enable NDMF Preview" name="NdmfPreviewToggle" />

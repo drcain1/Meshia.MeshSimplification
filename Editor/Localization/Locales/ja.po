@@ -1250,3 +1250,12 @@ msgstr "現在の目標三角形数に合わせて配分・固定・対象外・
 
 msgid "Meshia Kai"
 msgstr "Meshia 改"
+
+msgid "Remove missing, EditorOnly, or empty mesh entries from this list. Supports Undo."
+msgstr "見つからないメッシュ、EditorOnly、または空のメッシュ項目を一覧から削除します。元に戻せます。"
+
+msgid "1 invalid or EditorOnly entry in list."
+msgstr "無効または EditorOnly の項目が 1 件あります。"
+
+msgid "{0} invalid or EditorOnly entries in list."
+msgstr "無効または EditorOnly の項目が {0} 件あります。"

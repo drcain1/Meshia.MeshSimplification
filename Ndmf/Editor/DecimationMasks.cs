@@ -225,7 +225,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal static bool HasFilterTokens(string? filter)
         {
             if (string.IsNullOrWhiteSpace(filter)) return false;
-            foreach (var raw in filter.Split(FilterSeparators))
+            foreach (var raw in filter!.Split(FilterSeparators))
                 if (!string.IsNullOrWhiteSpace(raw))
                     return true;
             return false;
@@ -235,7 +235,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (string.IsNullOrEmpty(shapeName) || string.IsNullOrWhiteSpace(filter))
                 return false;
-            var tokens = filter.Split(FilterSeparators);
+            var tokens = filter!.Split(FilterSeparators);
             for (var i = 0; i < tokens.Length; i++)
             {
                 var token = tokens[i].Trim();

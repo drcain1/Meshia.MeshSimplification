@@ -505,7 +505,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             root.Bind(serializedObject);
             AddBackgroundCalculationIndicator(root);
             var brandLogoContainer = root.Q<VisualElement>("BrandLogoContainer");
-            var brandLogoImage = root.Q<Image>("BrandLogoImage");
+            var brandLogoImage = root.Q<UnityEngine.UIElements.Image>("BrandLogoImage");
             if (brandLogoContainer != null && brandLogoImage != null)
             {
                 if (brandLogoTexture != null)
@@ -541,6 +541,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             };
 
             var removeInvalidEntriesButton = root.Q<Button>("RemoveInvalidEntriesButton");
+            var inlineRemoveInvalidEntriesButton = root.Q<Button>("InlineRemoveInvalidEntriesButton");
             var resetButton = root.Q<Button>("ResetButton");
             var entriesListView = root.Q<ListView>("EntriesListView");
             var ndmfPreviewToggle = root.Q<Toggle>("NdmfPreviewToggle");
@@ -735,11 +736,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 RefreshPreviewShortfalls(root);
                 RefreshBudgetGuidance(root);
             };
-            removeInvalidEntriesButton.clicked += () =>
+            void RemoveInvalidEntries()
             {
                 var target = Target;
                 var entries = target.Entries;
+                var removedAny = false;
 
+                Undo.IncrementCurrentGroup();
+                var undoGroup = Undo.GetCurrentGroup();
                 Undo.RecordObject(target, Tr("Remove Invalid Entries"));
                 for (int i = 0; i < entries.Count;)
                 {
@@ -751,11 +755,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     else
                     {
                         entries.RemoveAt(i);
+                        removedAny = true;
                     }
                 }
+                if (!removedAny)
+                {
+                    Undo.CollapseUndoOperations(undoGroup);
+                    RefreshInvalidEntriesRow(root);
+                    return;
+                }
+                EditorUtility.SetDirty(target);
+                Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(undoGroup);
+                reversibleEditUndoGroups.Add(undoGroup);
+                Undo.IncrementCurrentGroup();
                 expandedEntries.Clear();
                 serializedObject.Update();
-            };
+                entriesListView.Rebuild();
+                RefreshBudgetGuidance(root);
+            }
+            removeInvalidEntriesButton.clicked += RemoveInvalidEntries;
+            if (inlineRemoveInvalidEntriesButton != null)
+            {
+                inlineRemoveInvalidEntriesButton.clicked += RemoveInvalidEntries;
+            }
             resetButton.clicked += () =>
             {
                 serializedObject.ApplyModifiedProperties();

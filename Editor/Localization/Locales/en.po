@@ -1255,3 +1255,12 @@ msgstr "Reset allocations, locks, exclusions, protection options, and build anal
 
 msgid "Meshia Kai"
 msgstr "Meshia Kai"
+
+msgid "Remove missing, EditorOnly, or empty mesh entries from this list. Supports Undo."
+msgstr "Remove missing, EditorOnly, or empty mesh entries from this list. Supports Undo."
+
+msgid "1 invalid or EditorOnly entry in list."
+msgstr "1 invalid or EditorOnly entry in list."
+
+msgid "{0} invalid or EditorOnly entries in list."
+msgstr "{0} invalid or EditorOnly entries in list."
