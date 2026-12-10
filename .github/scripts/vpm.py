@@ -329,6 +329,14 @@ strong{{color:#ffffff}}
 .dep-item{{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:12px 14px;font-size:14px}}
 .dep-item a{{font-weight:600}}
 .dep-item span{{display:block;color:var(--muted);font-size:13px;margin-top:2px}}
+.steps-grid{{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}}
+.steps-box{{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px 16px}}
+.steps-box h3{{margin:0 0 8px;font-size:14px;color:var(--amber);letter-spacing:.01em}}
+.steps-box ol{{margin:0;padding-left:20px;font-size:13.5px;color:#dcd9f0;line-height:1.6}}
+.steps-box.ja ol{{color:var(--muted)}}
+.steps-box li{{margin-bottom:7px}}
+.steps-box li:last-child{{margin-bottom:0}}
+.steps-box code{{font-size:12.5px;background:var(--surface);border:1px solid var(--border);border-radius:5px;padding:1px 5px;color:#e0deff;overflow-wrap:anywhere}}
 .compare-card{{display:flex;align-items:center;gap:18px;text-decoration:none;color:var(--text);transition:border-color .15s,background .15s}}
 .compare-card:hover{{border-color:var(--orange);background:var(--surface-2);color:var(--text)}}
 .compare-icon{{width:64px;height:52px;flex:none;border-radius:10px;background:var(--bg);border:1px solid var(--border);display:grid;place-items:center;padding:6px}}
@@ -336,7 +344,7 @@ strong{{color:#ffffff}}
 .compare-card p{{margin:0;font-size:14px;color:var(--muted)}}
 footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--muted);padding-top:10px;border-top:1px solid var(--border)}}
 @media(max-width:740px){{
-  .features,.deps-list{{grid-template-columns:1fr}}
+  .features,.deps-list,.steps-grid{{grid-template-columns:1fr}}
   main{{padding:26px 16px 42px}}
   .compare-card{{flex-direction:column;align-items:flex-start}}
 }}
@@ -367,8 +375,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <button class="copy-btn" type="button" id="copy-url">Copy / コピー</button>
   </div>
   <div class="notice">
-    <p><strong>Replacement package:</strong> This package replaces upstream Meshia. Back up your project and close Unity before switching. Install only one Meshia variant per project. Enable prerelease packages to see beta versions.</p>
-    <p lang="ja"><strong>置き換えパッケージ：</strong>このパッケージは元の Meshia を置き換えます。切り替える前にプロジェクトをバックアップし、Unity を閉じてください。1つのプロジェクトに Meshia はどちらか1種類のみ導入してください。ベータ版を表示するにはプレリリースを有効にしてください。</p>
+    <p><strong>Replacement package:</strong> This package replaces upstream Meshia. Back up your project and close Unity before switching. Install only one Meshia variant per project. Enable prerelease packages to see beta versions. <a href="#uninstall">Uninstall &amp; switch-back guide ↓</a></p>
+    <p lang="ja"><strong>置き換えパッケージ：</strong>このパッケージは元の Meshia を置き換えます。切り替える前にプロジェクトをバックアップし、Unity を閉じてください。1つのプロジェクトに Meshia はどちらか1種類のみ導入してください。ベータ版を表示するにはプレリリースを有効にしてください。<a href="#uninstall">アンインストール・元の Meshia へ戻す手順 ↓</a></p>
   </div>
 </section>
 
@@ -463,6 +471,32 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <div class="dep-item">
       <a href="vcc://vpm/addRepo?url=https%3A%2F%2Fvpm.nadena.dev%2Fvpm.json">Add nadena's repo to VCC/ALCOM</a>
       <span>NDMF &amp; Modular Avatar（アバター統合用） · <a href="https://vpm.nadena.dev/vpm.json">vpm.json</a></span>
+    </div>
+  </div>
+</section>
+
+<section class="card bilingual" id="uninstall">
+  <h2 class="section-title">Uninstalling &amp; switching back to upstream Meshia / <span lang="ja">アンインストール・元の Meshia に戻す手順</span></h2>
+  <p><strong>Coexistence:</strong> Meshia Kai cannot be installed alongside upstream Meshia in the same Unity project because both share component types and asset GUIDs so existing references carry over. To compare both side by side, duplicate your project first (or compare with the built-in <strong>Meshia</strong> algorithm option inside Meshia Kai).</p>
+  <p class="ja" lang="ja"><strong>元の Meshia との共存について：</strong>Meshia 改は既存のコンポーネント参照を引き継げるよう、元の Meshia と同じコンポーネント型・アセット GUID を使用しているため、同じプロジェクト内での共存はできません。両方を見比べたい場合はプロジェクトを複製して別々に検証してください（Meshia 改のアルゴリズム選択から元の <strong>Meshia</strong> アルゴリズムを選ぶこともできます）。</p>
+  <div class="steps-grid">
+    <div class="steps-box">
+      <h3>English</h3>
+      <ol>
+        <li><strong>Close Unity</strong> (and back up your project if you have not already).</li>
+        <li>In <strong>VCC or ALCOM</strong>, remove <strong>Meshia Kai</strong> (<code>io.github.drcain1.meshia.mesh-simplification</code>) from the project.</li>
+        <li>To return to upstream, install <strong>Meshia Mesh Simplification</strong> (<code>com.ramtype0.meshia.mesh-simplification</code>) from its VPM repository. If you previously installed via Git URL or local path, check <code>Packages/manifest.json</code> and <code>Packages/vpm-manifest.json</code> so no duplicate copy remains.</li>
+        <li><strong>Reopen Unity.</strong> Because Meshia Kai is non-destructive (NDMF), your original avatar meshes are untouched. Meshia Kai–only settings (such as <strong>FA-QEM</strong> and <strong>Protected areas</strong>) are not understood by upstream—switch those components back to standard Meshia settings, re-add them, or restore your pre-switch backup.</li>
+      </ol>
+    </div>
+    <div class="steps-box ja" lang="ja">
+      <h3>日本語</h3>
+      <ol>
+        <li><strong>Unity を終了します</strong>（事前にプロジェクトをバックアップしておくことをおすすめします）。</li>
+        <li><strong>VCC または ALCOM</strong> で、プロジェクトから <strong>Meshia Kai</strong>（<code>io.github.drcain1.meshia.mesh-simplification</code>）を削除します。</li>
+        <li>元の Meshia に戻す場合は、本家リポジトリから <strong>Meshia Mesh Simplification</strong>（<code>com.ramtype0.meshia.mesh-simplification</code>）を再インストールします。Git URL やローカルパスで導入していた場合は、<code>Packages/manifest.json</code> と <code>Packages/vpm-manifest.json</code> に重複が残っていないか確認してください。</li>
+        <li><strong>Unity を再度開きます。</strong>Meshia 改は NDMF による非破壊ツールのため、元のアバターメッシュ自体は変更されません。ただし <strong>FA-QEM</strong> や<strong>保護する領域</strong>など Meshia 改独自の設定は元の Meshia では認識されないため、標準の Meshia 設定へ戻すかコンポーネントを付け直す、または切り替え前のバックアップから復元してください。</li>
+      </ol>
     </div>
   </div>
 </section>

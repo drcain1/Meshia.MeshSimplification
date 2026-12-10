@@ -130,6 +130,11 @@ class DistributionTests(unittest.TestCase):
             self.assertIn("nadena 氏のリポジトリ", page)
             self.assertIn("meshia-kai-logo-dark.png", page)
             self.assertTrue((out / "meshia-kai-logo-dark.png").is_file())
+            self.assertIn('id="uninstall"', page)
+            self.assertIn('href="#uninstall"', page)
+            self.assertIn(self.manifest["name"], page)
+            self.assertIn(vpm.UPSTREAM, page)
+            self.assertIn("アンインストール・元の Meshia に戻す手順", page)
             self.assertIn("<svg", page)
         self.assertEqual(
             vpm._latest_stable_version({"packages": {"p": {"versions": {"1.2.2": {}, "1.3.0-beta.9": {}, "1.3.0": {}}}}}),
