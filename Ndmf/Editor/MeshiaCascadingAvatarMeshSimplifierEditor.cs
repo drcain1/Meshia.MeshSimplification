@@ -111,6 +111,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private MeasuredMeshSet? measuredMeshes;
         private MeasuredMeshSet? retainedStartingMeshes;
         private readonly Dictionary<int, (SourceMeshRevision sourceRevision, (ulong H1, ulong H2)? sourceFingerprint, string entrySettings, int externalRevision, MeasuredMeshResponse response)> onDemandMeshes = new();
+        private string[] lastEntryOrderKeys = Array.Empty<string>();
         private string lastEntryOrderSignature = string.Empty;
         private int[]? fitStartingTargets;
         private int[]? fitStartingOutputs;
@@ -151,6 +152,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private Mesh? pendingOutputSource;
         private SourceMeshRevision pendingOutputSourceRevision;
         private (ulong H1, ulong H2)? pendingOutputSourceFingerprint;
+        private double pendingOutputWaitDeadline = -1;
+        private int pendingOutputWaitPreviewVersion = -1;
+        private const double PendingOutputPreviewTimeoutSeconds = 5.0;
         private int outputFeedbackIndex = -1;
         private int outputFeedbackValue;
         private double outputFeedbackUntil;
@@ -351,6 +355,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             pendingOutputSource = null;
             pendingOutputSourceRevision = default;
             pendingOutputSourceFingerprint = null;
+            pendingOutputWaitDeadline = -1;
+            pendingOutputWaitPreviewVersion = -1;
         }
 
         private bool IsPendingOutputFor(int index, Renderer? renderer)
@@ -395,11 +401,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             failedEstimate = string.Empty;
         }
 
-        private string CaptureEntryOrderSignature()
+        private string[] CaptureEntryOrderKeys()
         {
-            if (target == null) return string.Empty;
+            if (target == null) return Array.Empty<string>();
             var entries = Target.Entries;
-            if (entries.Count == 0) return string.Empty;
+            if (entries.Count == 0) return Array.Empty<string>();
             var parts = new string[entries.Count];
             for (var i = 0; i < entries.Count; i++)
             {
@@ -408,17 +414,60 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     ? $"{r.GetInstanceID()}:{entries[i].RendererObjectReference.referencePath}"
                     : $"0:{entries[i].RendererObjectReference.referencePath}";
             }
-            return string.Join("|", parts);
+            return parts;
+        }
+
+        private string CaptureEntryOrderSignature()
+        {
+            var keys = CaptureEntryOrderKeys();
+            return keys.Length == 0 ? string.Empty : string.Join("|", keys);
+        }
+
+        private void UpdateEntryOrderTracking()
+        {
+            lastEntryOrderKeys = CaptureEntryOrderKeys();
+            lastEntryOrderSignature = lastEntryOrderKeys.Length == 0 ? string.Empty : string.Join("|", lastEntryOrderKeys);
+        }
+
+        private void RemapExpandedEntries(string[] oldKeys, string[] newKeys)
+        {
+            if (expandedEntries.Count == 0) return;
+            if (oldKeys.Length == 0 || newKeys.Length == 0)
+            {
+                expandedEntries.Clear();
+                return;
+            }
+            var newIndexByKey = new Dictionary<string, int>(newKeys.Length, StringComparer.Ordinal);
+            for (var i = 0; i < newKeys.Length; i++)
+            {
+                var key = newKeys[i];
+                if (string.IsNullOrEmpty(key) || key == "0:") continue;
+                newIndexByKey[key] = newIndexByKey.ContainsKey(key) ? -1 : i;
+            }
+            var remapped = new HashSet<int>();
+            foreach (var oldIndex in expandedEntries)
+            {
+                if (oldIndex < 0 || oldIndex >= oldKeys.Length) continue;
+                var oldKey = oldKeys[oldIndex];
+                if (newIndexByKey.TryGetValue(oldKey, out var newIndex) && newIndex >= 0)
+                    remapped.Add(newIndex);
+            }
+            expandedEntries.Clear();
+            foreach (var index in remapped) expandedEntries.Add(index);
         }
 
         private void InvalidateStructuralEditorState(bool clearExpanded = true)
         {
             CancelPendingOutputEdit();
+            pendingBudgetEntry = -1;
+            var newKeys = CaptureEntryOrderKeys();
             if (clearExpanded) expandedEntries.Clear();
+            else RemapExpandedEntries(lastEntryOrderKeys, newKeys);
             finalResponseScales.Clear();
             DisposeOnDemandMeshes();
             measuredMeshes?.InvalidateIndexMap();
-            lastEntryOrderSignature = CaptureEntryOrderSignature();
+            lastEntryOrderKeys = newKeys;
+            lastEntryOrderSignature = newKeys.Length == 0 ? string.Empty : string.Join("|", newKeys);
         }
 
         private void ReconcileEntryStructureIfChanged()
@@ -453,6 +502,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private bool HasMeasuredInputs(string settings) => measuredMeshes != null &&
+            !measuredMeshes.HasStaleSourceContent &&
             measuredMeshes.ExternalInputRevision == externalInputRevision &&
             measuredMeshes.Settings == settings;
 
@@ -511,14 +561,46 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             if (renderer != null && measuredMeshes.ByRendererId.TryGetValue(renderer.GetInstanceID(), out var byId))
             {
-                if (!byId.Response.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint)) return false;
+                if (!byId.Response.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint))
+                {
+                    if (verifyContentFingerprint &&
+                        byId.Response.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint: false))
+                    {
+                        measuredMeshes.InvalidateResponse(byId.Response);
+                        measuredMeshes.HasStaleSourceContent = true;
+                        InvalidateTriangleAnalysis();
+                        if (onDemandMeshes.TryGetValue(renderer.GetInstanceID(), out var staleOnDemand))
+                        {
+                            staleOnDemand.response.Dispose();
+                            onDemandMeshes.Remove(renderer.GetInstanceID());
+                        }
+                        CutMeshPreparation.Invalidate(renderer);
+                    }
+                    return false;
+                }
                 mesh = byId.Response;
                 capturedEntrySettings = byId.EntrySettings;
                 return true;
             }
 
             if (!measuredMeshes.Meshes.TryGetValue(index, out var byIndex)) return false;
-            if (!byIndex.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint)) return false;
+            if (!byIndex.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint))
+            {
+                if (verifyContentFingerprint &&
+                    byIndex.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint: false))
+                {
+                    measuredMeshes.InvalidateResponse(byIndex);
+                    measuredMeshes.HasStaleSourceContent = true;
+                    InvalidateTriangleAnalysis();
+                    if (renderer != null && onDemandMeshes.TryGetValue(renderer.GetInstanceID(), out var staleOnDemand))
+                    {
+                        staleOnDemand.response.Dispose();
+                        onDemandMeshes.Remove(renderer.GetInstanceID());
+                    }
+                    CutMeshPreparation.Invalidate(renderer);
+                }
+                return false;
+            }
             if (index < measuredMeshes.EntryRendererIds.Length && measuredMeshes.EntryRendererIds[index] != 0 &&
                 (renderer == null || renderer.GetInstanceID() != measuredMeshes.EntryRendererIds[index]))
                 return false;
@@ -705,7 +787,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 observedBudget = Target.TargetTriangleCount;
                 observedAutoAdjust = Target.AutoAdjustEnabled;
                 RefreshEntries();
-                lastEntryOrderSignature = CaptureEntryOrderSignature();
+                UpdateEntryOrderTracking();
             }
         }
 
@@ -821,6 +903,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             root.Q<Button>("ClearBuildReserveButton").clicked += () =>
             {
+                CancelPendingOutputEdit();
                 serializedObject.Update();
                 serializedObject.FindProperty(nameof(MeshiaCascadingAvatarMeshSimplifier.BuildTriangleReserve)).intValue = 0;
                 serializedObject.ApplyModifiedProperties();
@@ -856,6 +939,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             void ApplyProtectionPreset(AvatarProtectionLevel level)
             {
+                CancelPendingOutputEdit();
                 serializedObject.ApplyModifiedProperties();
                 var undoLabel = level switch
                 {
@@ -913,6 +997,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     return;
                 }
 
+                CancelPendingOutputEdit();
                 serializedObject.Update();
                 Undo.SetCurrentGroupName(Tr("Change algorithm for all meshes"));
                 for (var index = 0; index < EntriesProperty.arraySize; index++)
@@ -970,6 +1055,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 // once (Enter/focus loss), rather than redistributing while typing.
                 if (clamped != observedBudget)
                 {
+                    CancelPendingOutputEdit();
                     observedBudget = clamped;
                     TargetTriangleCountProperty.intValue = clamped;
                     serializedObject.FindProperty(nameof(MeshiaCascadingAvatarMeshSimplifier.BuildTriangleReserve)).intValue = 0;
@@ -996,6 +1082,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             adjustButton.clicked += () =>
             {
+                CancelPendingOutputEdit();
                 AdjustQuality();
                 serializedObject.ApplyModifiedProperties();
             };
@@ -1063,6 +1150,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             resetButton.clicked += () =>
             {
+                CancelPendingOutputEdit();
                 serializedObject.ApplyModifiedProperties();
                 var originalTriangleCount = GetTotalOriginalTriangleCount();
                 var resetTargetTriangleCount = Target.TargetTriangleCount;

@@ -14,7 +14,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal delegate bool CheckCuts(Renderer renderer, Mesh input, ComputeContext? context);
         private static PrepareCuts? prepare;
         private static CheckCuts? checkCuts;
-        private static readonly Dictionary<Renderer, (Mesh source, SourceMeshRevision revision, int count)> Counts = new();
+        private static readonly Dictionary<Renderer, (Mesh source, SourceMeshRevision revision, (ulong H1, ulong H2)? contentFingerprint, int count)> Counts = new();
         internal readonly Mesh Mesh;
         internal readonly bool Changed;
 
@@ -31,6 +31,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Invalidate();
         }
         internal static void Invalidate() => Counts.Clear();
+        internal static void Invalidate(Renderer? renderer)
+        {
+            if (renderer != null) Counts.Remove(renderer);
+        }
 
         internal static bool Supports(MeshSimplificationTarget target, MeshSimplifierOptions options)
             // Linear, clamped interpolation keeps unselected blendshape deltas inside
@@ -52,15 +56,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             => new(input, Supports(target, options) ? prepare?.Invoke(renderer, input, context) : null);
 
         internal static int PreparedTriangleCount(Renderer renderer, Mesh input,
-            MeshSimplificationTarget target, MeshSimplifierOptions options)
+            MeshSimplificationTarget target, MeshSimplifierOptions options,
+            (ulong H1, ulong H2)? contentFingerprint = null)
         {
-            if (!Supports(target, options)) return input.GetTriangleCount();
+            if (prepare == null || !Supports(target, options)) return input.GetTriangleCount();
             var revision = SourceMeshRevision.Capture(input);
-            if (Counts.TryGetValue(renderer, out var cached) && cached.source == input && cached.revision == revision) return cached.count;
+            if (Counts.TryGetValue(renderer, out var cached) &&
+                cached.source == input &&
+                cached.revision == revision &&
+                (!contentFingerprint.HasValue || cached.contentFingerprint == contentFingerprint))
+                return cached.count;
             PruneDeadCounts();
             using var prepared = Prepare(renderer, input, target, options);
             var count = prepared.Mesh.GetTriangleCount();
-            Counts[renderer] = (input, revision, count);
+            Counts[renderer] = (input, revision, contentFingerprint, count);
             return count;
         }
 

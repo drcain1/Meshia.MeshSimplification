@@ -3421,6 +3421,753 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 "Fingerprint deduplication test must clean up all temporary meshes.");
         }
 
+        [UnityTest]
+        public System.Collections.IEnumerator PreviewRefreshRebuildsOnSilentEditAndStrictEvictionRespectsOwnership()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(true);
+            var previousDisablePreviewDepth = nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth;
+            nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
+
+            static int CountLiveTestMeshes()
+                => Resources.FindObjectsOfTypeAll<Mesh>().Count(m => m != null && m.name.StartsWith("AstraPreviewTestMesh_", StringComparison.Ordinal));
+            var liveBefore = CountLiveTestMeshes();
+
+            var avatar = new GameObject("AstraPreviewAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGoA = new GameObject("MeshA");
+            meshGoA.transform.SetParent(avatar.transform);
+            var sourceA = CutMeshPreparationTests.Grid();
+            sourceA.name = "AstraPreviewTestMesh_SourceA";
+            sourceA.RecalculateBounds();
+            EditorUtility.ClearDirty(sourceA);
+            var filterA = meshGoA.AddComponent<MeshFilter>();
+            filterA.sharedMesh = sourceA;
+            Renderer rendererA = meshGoA.AddComponent<MeshRenderer>();
+
+            var meshGoB = new GameObject("MeshB");
+            meshGoB.transform.SetParent(avatar.transform);
+            var sourceB = CutMeshPreparationTests.Grid();
+            sourceB.name = "AstraPreviewTestMesh_SourceB";
+            sourceB.RecalculateBounds();
+            EditorUtility.ClearDirty(sourceB);
+            var filterB = meshGoB.AddComponent<MeshFilter>();
+            filterB.sharedMesh = sourceB;
+            Renderer rendererB = meshGoB.AddComponent<MeshRenderer>();
+
+            var proxyGoA = new GameObject("ProxyA");
+            var proxyFilterA = proxyGoA.AddComponent<MeshFilter>();
+            var proxyMeshA = Object.Instantiate(sourceA);
+            proxyMeshA.name = "AstraPreviewTestMesh_ProxyA";
+            proxyFilterA.sharedMesh = proxyMeshA;
+            Renderer proxyRendererA = proxyGoA.AddComponent<MeshRenderer>();
+
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.TargetTriangleCount = 800;
+            component.RefreshEntries();
+            component.Entries[0].TargetTriangleCount = 120;
+            component.Entries[1].TargetTriangleCount = 120;
+
+            var nodes = new System.Collections.Generic.List<nadena.dev.ndmf.preview.IRenderFilterNode>();
+            try
+            {
+                var filter = new Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var groupA = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.CreateRenderGroup(rendererA, component, 0);
+                var groupB = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.CreateRenderGroup(rendererB, component, 1);
+
+                // 1. S1-1: Silent interior vertex edit on sourceA followed by Refresh(changes == 0) must NOT reuse stale Prepared/Output.
+                var initATask = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    groupA, new[] { (rendererA, rendererA) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS1_1_Init"));
+                while (!initATask.IsCompleted) yield return null;
+                var nodeA1 = initATask.GetAwaiter().GetResult();
+                nodes.Add(nodeA1);
+                nodeA1.OnFrameGroup();
+                var fpBefore = SourceMeshRevision.ComputeContentFingerprint(sourceA);
+                var revBefore = SourceMeshRevision.Capture(sourceA);
+
+                var vertsA = sourceA.vertices;
+                vertsA[7 * 14 + 7] += new Vector3(0.015f, 0.015f, 0f);
+                sourceA.vertices = vertsA;
+                EditorUtility.ClearDirty(sourceA);
+                Assert.AreEqual(revBefore, SourceMeshRevision.Capture(sourceA), "Silent edit must leave lightweight SourceMeshRevision unchanged.");
+                var fpAfter = SourceMeshRevision.ComputeContentFingerprint(sourceA);
+                Assert.AreNotEqual(fpBefore, fpAfter);
+
+                var refreshATask = nodeA1.Refresh(new[] { (rendererA, rendererA) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS1_1_Refresh"), 0);
+                while (!refreshATask.IsCompleted) yield return null;
+                var nodeA2 = refreshATask.GetAwaiter().GetResult();
+                nodes.Add(nodeA2);
+                Assert.AreEqual(1, (int)nodeA2.GetType().GetField("RecomputedMeshes", Inst).GetValue(nodeA2),
+                    "Refresh with changes == 0 must rebuild Prepared and recompute mesh when content fingerprint changed.");
+                Assert.AreNotSame(
+                    nodeA1.GetType().GetField("Inputs", Inst).GetValue(nodeA1),
+                    nodeA2.GetType().GetField("Inputs", Inst).GetValue(nodeA2),
+                    "Refresh must not retain stale Prepared inputs after a silent edit.");
+                nodeA2.OnFrameGroup();
+                nodeA1.Dispose();
+                Assert.IsTrue(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(component, 0, out var freshRespA, verifyContentFingerprint: true));
+                Assert.AreEqual(fpAfter, freshRespA.SourceFingerprint);
+
+                // 2. S1-2: Strict fingerprint mismatch must evict and dispose stale SliderMeasurement so default lookup cannot resurrect it.
+                vertsA = sourceA.vertices;
+                vertsA[6 * 14 + 6] += new Vector3(0.015f, -0.015f, 0f);
+                sourceA.vertices = vertsA;
+                EditorUtility.ClearDirty(sourceA);
+                Assert.IsFalse(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(component, 0, out _, verifyContentFingerprint: true));
+                Assert.IsFalse(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(component, 0, out _),
+                    "Default lookup must not resurrect a SliderMeasurement after strict fingerprint verification rejected it.");
+
+                // 3. S1-3: Mutating proxyMesh in place before OnFrameGroup must suppress publishing stale proxy counts and slider measurements.
+                var proxyTask = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    groupA, new[] { (rendererA, proxyRendererA) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS1_3_Proxy"));
+                while (!proxyTask.IsCompleted) yield return null;
+                var proxyNode = proxyTask.GetAwaiter().GetResult();
+                nodes.Add(proxyNode);
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(rendererA);
+
+                proxyMeshA.triangles = proxyMeshA.triangles.Take(6).ToArray();
+                EditorUtility.SetDirty(proxyMeshA);
+                proxyNode.OnFrameGroup();
+                Assert.IsFalse(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.ContainsKey(rendererA),
+                    "OnFrameGroup must not publish TriangleCountCache when the proxy mesh mutated before publication.");
+                Assert.IsFalse(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(component, 0, out _),
+                    "OnFrameGroup must not publish SliderMeasurement when the proxy mesh mutated before publication.");
+
+                // 4. S1-4: Reordering entries and looking up stale measurement at index 0 must NOT evict rendererB's valid TriangleCountCache.
+                var freshATask = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    groupA, new[] { (rendererA, rendererA) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS1_4_A"));
+                while (!freshATask.IsCompleted) yield return null;
+                var freshNodeA = freshATask.GetAwaiter().GetResult();
+                nodes.Add(freshNodeA);
+                freshNodeA.OnFrameGroup();
+
+                var freshBTask = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    groupB, new[] { (rendererB, rendererB) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS1_4_B"));
+                while (!freshBTask.IsCompleted) yield return null;
+                var freshNodeB = freshBTask.GetAwaiter().GetResult();
+                nodes.Add(freshNodeB);
+                freshNodeB.OnFrameGroup();
+
+                Assert.IsTrue(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.ContainsKey(rendererB));
+                (component.Entries[0], component.Entries[1]) = (component.Entries[1], component.Entries[0]);
+                Assert.IsFalse(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(component, 0, out _, verifyContentFingerprint: true));
+                Assert.IsTrue(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.ContainsKey(rendererB),
+                    "Identity mismatch for stale entry A must not evict renderer B's valid TriangleCountCache.");
+            }
+            finally
+            {
+                foreach (var n in nodes) n.Dispose();
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(rendererA);
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(rendererB);
+                if (component != null) Undo.ClearUndo(component);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(proxyGoA);
+                Object.DestroyImmediate(sourceA);
+                Object.DestroyImmediate(sourceB);
+                Object.DestroyImmediate(proxyMeshA);
+                nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+
+            Assert.AreEqual(liveBefore, CountLiveTestMeshes(), "Preview regression test must clean up all temporary meshes.");
+        }
+
+        [Test]
+        public void CutMeshPreparationRecomputesOnFingerprintMismatchAndTargetedInvalidation()
+        {
+            var prepareField = typeof(CutMeshPreparation).GetField("prepare", BindingFlags.Static | BindingFlags.NonPublic);
+            var checkField = typeof(CutMeshPreparation).GetField("checkCuts", BindingFlags.Static | BindingFlags.NonPublic);
+            var savedPrepare = (CutMeshPreparation.PrepareCuts)prepareField.GetValue(null);
+            var savedCheck = (CutMeshPreparation.CheckCuts)checkField.GetValue(null);
+
+            var go = new GameObject("CutFingerprintTest", typeof(MeshFilter), typeof(MeshRenderer));
+            var source = CutMeshPreparationTests.Grid();
+            source.RecalculateBounds();
+            EditorUtility.ClearDirty(source);
+            go.GetComponent<MeshFilter>().sharedMesh = source;
+            var renderer = go.GetComponent<Renderer>();
+            var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 100 };
+            var options = MeshSimplifierOptions.Default;
+
+            try
+            {
+                CutMeshPreparation.Register((r, input, _) =>
+                {
+                    if (r != renderer) return null;
+                    var moved = input.vertices[7 * 14 + 7].x > 0.072f;
+                    var copy = Object.Instantiate(input);
+                    copy.hideFlags = HideFlags.HideAndDontSave;
+                    copy.triangles = input.triangles.Take((moved ? 20 : 40) * 3).ToArray();
+                    return copy;
+                }, null);
+
+                var fp1 = SourceMeshRevision.ComputeContentFingerprint(source);
+                var rev1 = SourceMeshRevision.Capture(source);
+                Assert.AreEqual(40, CutMeshPreparation.PreparedTriangleCount(renderer, source, target, options, fp1));
+
+                var verts = source.vertices;
+                verts[7 * 14 + 7] += new Vector3(0.005f, 0f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+                Assert.AreEqual(rev1, SourceMeshRevision.Capture(source));
+                var fp2 = SourceMeshRevision.ComputeContentFingerprint(source);
+                Assert.AreNotEqual(fp1, fp2);
+
+                Assert.AreEqual(20, CutMeshPreparation.PreparedTriangleCount(renderer, source, target, options, fp2),
+                    "Passing updated content fingerprint must bypass stale cached cut count.");
+
+                // Mutate back silently and verify targeted Invalidate(renderer) clears the cached entry.
+                verts[7 * 14 + 7] -= new Vector3(0.005f, 0f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+                CutMeshPreparation.Invalidate(renderer);
+                Assert.AreEqual(40, CutMeshPreparation.PreparedTriangleCount(renderer, source, target, options),
+                    "Targeted CutMeshPreparation.Invalidate(renderer) must evict the cached cut count.");
+            }
+            finally
+            {
+                CutMeshPreparation.Register(savedPrepare, savedCheck);
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(source);
+            }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator ReductionPopupRejectsSilentMutationBeforeMeasureAndApply()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(false);
+            var locale = LocalizationProvider.CurrentLocale;
+            LocalizationProvider.CurrentLocale = "en";
+
+            var avatar = new GameObject("PopupStaleAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGo = new GameObject("Mesh");
+            meshGo.transform.SetParent(avatar.transform);
+            var source = CutMeshPreparationTests.Grid();
+            source.name = "AstraPopupTestMesh_Source";
+            source.RecalculateBounds();
+            EditorUtility.ClearDirty(source);
+            meshGo.AddComponent<MeshFilter>().sharedMesh = source;
+            var renderer = meshGo.AddComponent<MeshRenderer>();
+
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.TargetTriangleCount = 400;
+            component.RefreshEntries();
+            component.Entries[0].TargetTriangleCount = 200;
+            component.BuildTriangleReserve = 0;
+
+            UnityEditor.Editor inspector = null;
+            Type type = null;
+            string analysisKey = null;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                type = inspector.GetType();
+                analysisKey = (string)type.GetMethod("GetBuildAnalysisResultKey", Stat).Invoke(null, new object[] { component });
+                var captureMethod = type.GetMethod("CaptureAllocations", Inst);
+                var popupType = type.GetNestedType("MeshOutputPopup", BindingFlags.NonPublic);
+                var popupTryGetMesh = popupType.GetMethod("TryGetMesh", Inst);
+                var popupMeasure = popupType.GetMethod("Measure", Inst);
+                var popupTryApply = popupType.GetMethod("TryApplyReduction", Inst);
+                var popupReductionField = popupType.GetField("reduction", Inst);
+                var popupCandidateField = popupType.GetField("candidate", Inst);
+
+                void SeedPopupBuild()
+                {
+                    Undo.FlushUndoRecordObjects();
+                    var snap = captureMethod.Invoke(inspector, null);
+                    var entrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap);
+                    var refPath = component.Entries[0].RendererObjectReference.referencePath ?? string.Empty;
+                    var set = new MeasuredMeshSet
+                    {
+                        Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                        InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                        ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                        EntrySettings = entrySettings,
+                        EntryRendererIds = new[] { renderer.GetInstanceID() },
+                        EntryRendererPaths = new[] { refPath },
+                    };
+                    var response = new MeasuredMeshResponse(
+                        0, source.triangles.Length / 3, 200, 200,
+                        x => x,
+                        ownedSource: null,
+                        evaluateAsync: x => Task.FromResult(x),
+                        rendererInstanceId: renderer.GetInstanceID(),
+                        sourceMeshInstanceId: source.GetInstanceID(),
+                        rendererReferencePath: refPath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(source),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(source));
+                    set.Meshes[0] = response;
+                    set.ByRendererId[renderer.GetInstanceID()] = (response, entrySettings[0]);
+                    ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                    type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+                    snap.GetType().GetField("Outputs").SetValue(snap, new[] { 200 });
+                    var revision = (int)type.GetProperty("CurrentAnalysisRevision", Stat).GetValue(null);
+                    var result = Activator.CreateInstance(type.GetNestedType("BuildAnalysisResult", BindingFlags.NonPublic),
+                        Inst, null, new[] { (object)200, 200, revision, null, snap }, null);
+                    type.GetMethod("StoreBuildAnalysisResult", Stat).Invoke(null, new object[] { component, result });
+                }
+
+                // Case A: Silent edit before Measure rejects measurement and evicts stale build response.
+                SeedPopupBuild();
+                var popupA = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                var meshArgsA = new object[] { null };
+                Assert.IsTrue((bool)popupTryGetMesh.Invoke(popupA, meshArgsA));
+                popupReductionField.SetValue(popupA, 50);
+
+                var revBefore = SourceMeshRevision.Capture(source);
+                var verts = source.vertices;
+                verts[7 * 14 + 7] += new Vector3(0.01f, 0.01f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+                Assert.AreEqual(revBefore, SourceMeshRevision.Capture(source));
+
+                var measureTaskA = (Task)popupMeasure.Invoke(popupA, new object[] { meshArgsA[0], 200, 200 });
+                while (!measureTaskA.IsCompleted) yield return null;
+                measureTaskA.GetAwaiter().GetResult();
+                Assert.AreEqual(-1, (int)popupCandidateField.GetValue(popupA),
+                    "MeshOutputPopup.Measure must not produce a candidate after a silent mesh edit.");
+                Assert.IsFalse((bool)popupTryGetMesh.Invoke(popupA, new object[] { null }),
+                    "Stale build response must be evicted after fingerprint mismatch in MeshOutputPopup.");
+                Assert.IsFalse((bool)type.GetMethod("HasMeasuredInputs", Inst).Invoke(inspector, new object[] { ((string)captureMethod.Invoke(inspector, null).GetType().GetField("Settings").GetValue(captureMethod.Invoke(inspector, null))) }),
+                    "Evicting a stale build response must mark aggregate build measurements stale.");
+
+                // Case B: Measure succeeds on unchanged mesh, then silent edit happens before Apply reduction.
+                SeedPopupBuild();
+                var popupB = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                var meshArgsB = new object[] { null };
+                Assert.IsTrue((bool)popupTryGetMesh.Invoke(popupB, meshArgsB));
+                popupReductionField.SetValue(popupB, 50);
+                var measureTaskB = (Task)popupMeasure.Invoke(popupB, new object[] { meshArgsB[0], 200, 200 });
+                while (!measureTaskB.IsCompleted) yield return null;
+                measureTaskB.GetAwaiter().GetResult();
+                Assert.AreEqual(150, (int)popupCandidateField.GetValue(popupB));
+
+                verts = source.vertices;
+                verts[6 * 14 + 6] += new Vector3(0.01f, -0.01f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+
+                Assert.IsFalse((bool)popupTryApply.Invoke(popupB, new object[] { meshArgsB[0] }),
+                    "MeshOutputPopup must reject applying a candidate after a silent mesh edit.");
+                Assert.AreEqual(200, component.Entries[0].TargetTriangleCount);
+                Assert.AreEqual(0, component.BuildTriangleReserve);
+            }
+            finally
+            {
+                if (type != null && !string.IsNullOrEmpty(analysisKey))
+                {
+                    ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null)).Remove(analysisKey);
+                    SessionState.EraseString(analysisKey);
+                }
+                if (component != null) Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(source);
+                LocalizationProvider.CurrentLocale = locale;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator QueuedEditHandlesResetStaleBuildFallbackAndBoundedPreviewWait()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(true);
+            var locale = LocalizationProvider.CurrentLocale;
+            LocalizationProvider.CurrentLocale = "en";
+            var previousDisablePreviewDepth = nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth;
+            nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
+
+            var avatar = new GameObject("AstraOutputEditAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGo = new GameObject("Mesh");
+            meshGo.transform.SetParent(avatar.transform);
+            var source = CutMeshPreparationTests.Grid();
+            source.name = "AstraOutputEditMesh_Source";
+            source.RecalculateBounds();
+            EditorUtility.ClearDirty(source);
+            meshGo.AddComponent<MeshFilter>().sharedMesh = source;
+            Renderer renderer = meshGo.AddComponent<MeshRenderer>();
+
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.TargetTriangleCount = 400;
+            component.RefreshEntries();
+            component.Entries[0].TargetTriangleCount = 200;
+
+            var window = ScriptableObject.CreateInstance<TestWindow>();
+            UnityEditor.Editor inspector = null;
+            Type type = null;
+            string analysisKey = null;
+            var nodes = new System.Collections.Generic.List<nadena.dev.ndmf.preview.IRenderFilterNode>();
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                type = inspector.GetType();
+                analysisKey = (string)type.GetMethod("GetBuildAnalysisResultKey", Stat).Invoke(null, new object[] { component });
+                var root = inspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(root);
+                window.Show();
+
+                var captureMethod = type.GetMethod("CaptureAllocations", Inst);
+                var queueMethod = type.GetMethod("QueueOutputEdit", Inst);
+                var applyMethod = type.GetMethod("ApplyOutputEditAsync", Inst);
+                var serialField = type.GetField("outputEditSerial", Inst);
+                var pendingIndexField = type.GetField("pendingOutputIndex", Inst);
+                var waitDeadlineField = type.GetField("pendingOutputWaitDeadline", Inst);
+                var filter = new Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var group = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.CreateRenderGroup(renderer, component, 0);
+
+                // 1. S2-3: Stale build response (silent edit) + fresh preview node -> strict & CurrentFast agree and edit succeeds.
+                Undo.FlushUndoRecordObjects();
+                var snap = captureMethod.Invoke(inspector, null);
+                var entrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap);
+                var refPath = component.Entries[0].RendererObjectReference.referencePath ?? string.Empty;
+                var buildSet = new MeasuredMeshSet
+                {
+                    Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                    InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                    ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                    EntrySettings = entrySettings,
+                    EntryRendererIds = new[] { renderer.GetInstanceID() },
+                    EntryRendererPaths = new[] { refPath },
+                };
+                var staleBuildResp = new MeasuredMeshResponse(
+                    0, source.triangles.Length / 3, 200, 200, x => 200,
+                    evaluateAsync: _ => Task.FromResult(200),
+                    rendererInstanceId: renderer.GetInstanceID(),
+                    sourceMeshInstanceId: source.GetInstanceID(),
+                    rendererReferencePath: refPath,
+                    sourceMeshRevision: SourceMeshRevision.Capture(source),
+                    sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(source));
+                buildSet.Meshes[0] = staleBuildResp;
+                buildSet.ByRendererId[renderer.GetInstanceID()] = (staleBuildResp, entrySettings[0]);
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, buildSet);
+
+                // Silently mutate sourceA, then publish a fresh preview node with the NEW fingerprint.
+                var verts = source.vertices;
+                verts[7 * 14 + 7] += new Vector3(0.015f, 0.015f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+
+                var freshNodeTask = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    group, new[] { (renderer, renderer) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS2_3_FreshPreview"));
+                while (!freshNodeTask.IsCompleted) yield return null;
+                var freshNode = freshNodeTask.GetAwaiter().GetResult();
+                nodes.Add(freshNode);
+                freshNode.OnFrameGroup();
+
+                queueMethod.Invoke(inspector, new object[] { root, 0, 120 });
+                var editSerial = (int)serialField.GetValue(inspector);
+                var applyTask = (Task)applyMethod.Invoke(inspector, new object[] { root, 0, 120, editSerial });
+                while (!applyTask.IsCompleted) yield return null;
+                applyTask.GetAwaiter().GetResult();
+                Assert.Less(component.Entries[0].TargetTriangleCount, 200,
+                    "Slider edit must succeed using the fresh preview measurement after evicting the stale build response.");
+
+                // 2. S2-4: Stale preview wait must not re-hash geometry every 33ms and must time out cleanly.
+                verts = source.vertices;
+                verts[6 * 14 + 6] += new Vector3(0.015f, -0.015f, 0f);
+                source.vertices = verts;
+                EditorUtility.ClearDirty(source);
+
+                queueMethod.Invoke(inspector, new object[] { root, 0, 90 });
+                var waitSerial = (int)serialField.GetValue(inspector);
+                var firstDispatch = (Task)applyMethod.Invoke(inspector, new object[] { root, 0, 90, waitSerial });
+                while (!firstDispatch.IsCompleted) yield return null;
+                firstDispatch.GetAwaiter().GetResult();
+                Assert.AreEqual(0, (int)pendingIndexField.GetValue(inspector));
+
+                var waitVerBefore = (int)type.GetField("pendingOutputWaitPreviewVersion", Inst).GetValue(inspector);
+                var pubBefore = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.GetPublicationVersion(component, 0);
+                var serialBeforeWait = (int)serialField.GetValue(inspector);
+                SourceMeshRevision.ContentFingerprintCallCount = 0;
+                var waitUntil = EditorApplication.timeSinceStartup + 0.12;
+                while (EditorApplication.timeSinceStartup < waitUntil)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                var waitVerAfter = (int)type.GetField("pendingOutputWaitPreviewVersion", Inst).GetValue(inspector);
+                var pubAfter = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.GetPublicationVersion(component, 0);
+                var serialAfterWait = (int)serialField.GetValue(inspector);
+                Assert.AreEqual(0, SourceMeshRevision.ContentFingerprintCallCount,
+                    $"Waiting for a preview publication must not re-hash geometry on every 33ms retry tick (waitVer={waitVerBefore}->{waitVerAfter}, pub={pubBefore}->{pubAfter}, serial={serialBeforeWait}->{serialAfterWait}, pending={pendingIndexField.GetValue(inspector)}).");
+
+                waitDeadlineField.SetValue(inspector, EditorApplication.timeSinceStartup - 1.0);
+                var timeoutWait = EditorApplication.timeSinceStartup + 0.08;
+                while (EditorApplication.timeSinceStartup < timeoutWait && (int)pendingIndexField.GetValue(inspector) >= 0)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.AreEqual(-1, (int)pendingIndexField.GetValue(inspector),
+                    "Bounded preview wait must clear pendingOutputIndex after timeout when no replacement arrives.");
+
+                // 3. S2-2: Reset must cancel queued output edits so delayed dispatch cannot overwrite Reset.
+                var freshNode2Task = ((nadena.dev.ndmf.preview.IRenderFilter)filter).Instantiate(
+                    group, new[] { (renderer, renderer) }, new nadena.dev.ndmf.preview.ComputeContext("AstraS2_2_Fresh"));
+                while (!freshNode2Task.IsCompleted) yield return null;
+                var freshNode2 = freshNode2Task.GetAwaiter().GetResult();
+                nodes.Add(freshNode2);
+                freshNode2.OnFrameGroup();
+
+                component.Entries[0].TargetTriangleCount = 200;
+                queueMethod.Invoke(inspector, new object[] { root, 0, 80 });
+                Assert.AreEqual(0, (int)pendingIndexField.GetValue(inspector));
+
+                var resetButton = root.Q<Button>("ResetButton");
+                using (var click = NavigationSubmitEvent.GetPooled())
+                {
+                    click.target = resetButton;
+                    resetButton.SendEvent(click);
+                }
+                Assert.AreEqual(-1, (int)pendingIndexField.GetValue(inspector),
+                    "ResetButton must immediately cancel pending output edits.");
+                var targetAfterReset = component.Entries[0].TargetTriangleCount;
+
+                var postResetWait = EditorApplication.timeSinceStartup + 0.08;
+                while (EditorApplication.timeSinceStartup < postResetWait)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.AreEqual(targetAfterReset, component.Entries[0].TargetTriangleCount,
+                    "Cancelled queued output edit must never overwrite Reset allocations.");
+            }
+            finally
+            {
+                foreach (var n in nodes) n.Dispose();
+                Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(renderer);
+                if (type != null && !string.IsNullOrEmpty(analysisKey))
+                {
+                    ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null)).Remove(analysisKey);
+                    SessionState.EraseString(analysisKey);
+                }
+                window.Close();
+                if (component != null) Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(source);
+                nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth;
+                LocalizationProvider.CurrentLocale = locale;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+        }
+
+        [UnityTest]
+        public System.Collections.IEnumerator DelayedAllocationEstimateReschedulesAndUndoRemapsExpandedEntries()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(false);
+            var locale = LocalizationProvider.CurrentLocale;
+            LocalizationProvider.CurrentLocale = "en";
+
+            var avatar = new GameObject("AstraPollingAndUndoAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var editorOnlyGo = new GameObject("EditorOnlyPart");
+            editorOnlyGo.tag = "EditorOnly";
+            editorOnlyGo.transform.SetParent(avatar.transform);
+            var sourceE = CutMeshPreparationTests.Grid();
+            editorOnlyGo.AddComponent<MeshFilter>().sharedMesh = sourceE;
+            editorOnlyGo.AddComponent<MeshRenderer>();
+
+            var bodyGo = new GameObject("BodyPart");
+            bodyGo.transform.SetParent(avatar.transform);
+            var sourceBody = CutMeshPreparationTests.Grid();
+            bodyGo.AddComponent<MeshFilter>().sharedMesh = sourceBody;
+            var bodyRenderer = bodyGo.AddComponent<MeshRenderer>();
+
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.TargetTriangleCount = 400;
+            component.Entries.Add(new MeshiaCascadingAvatarMeshSimplifierRendererEntry(editorOnlyGo.GetComponent<Renderer>()) { TargetTriangleCount = 200 });
+            component.Entries.Add(new MeshiaCascadingAvatarMeshSimplifierRendererEntry(bodyRenderer) { TargetTriangleCount = 200 });
+
+            var window = ScriptableObject.CreateInstance<TestWindow>();
+            UnityEditor.Editor inspector = null;
+            Type type = null;
+            string analysisKey = null;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                type = inspector.GetType();
+                analysisKey = (string)type.GetMethod("GetBuildAnalysisResultKey", Stat).Invoke(null, new object[] { component });
+                var root = inspector.CreateInspectorGUI();
+                window.rootVisualElement.Add(root);
+                window.Show();
+
+                // 1. S2-6: Remove Invalid Entries -> expand Body at index 0 -> Undo -> Body stays expanded at index 1, EditorOnly at index 0 is NOT expanded, pendingBudgetEntry cleared.
+                var removeButton = root.Q<Button>("RemoveInvalidEntriesButton");
+                using (var click = NavigationSubmitEvent.GetPooled())
+                {
+                    click.target = removeButton;
+                    removeButton.SendEvent(click);
+                }
+                Assert.AreEqual(1, component.Entries.Count);
+
+                var expandedSet = (System.Collections.Generic.HashSet<int>)type.GetField("expandedEntries", Inst).GetValue(inspector);
+                var pendingBudgetField = type.GetField("pendingBudgetEntry", Inst);
+                expandedSet.Add(0);
+                pendingBudgetField.SetValue(inspector, 0);
+
+                Undo.PerformUndo();
+                Assert.AreEqual(2, component.Entries.Count);
+                Assert.AreEqual(-1, (int)pendingBudgetField.GetValue(inspector),
+                    "Undo structural change must clear pendingBudgetEntry.");
+                Assert.IsFalse(expandedSet.Contains(0),
+                    "Restored EditorOnly entry at index 0 must not inherit Body's expanded state.");
+                Assert.IsTrue(expandedSet.Contains(1),
+                    "Body's expanded state must remap to its restored index 1 after Undo.");
+
+                // 2. S2-5: Delayed allocation estimate (A replaced by B before 250ms) must not stall permanently.
+                var captureMethod = type.GetMethod("CaptureAllocations", Inst);
+                var refreshPanelsMethod = type.GetMethod("RefreshPanelsWithSharedSnapshot", Inst);
+                var pollMethod = type.GetMethod("RefreshInspectorOnPollTick", Inst);
+                var estimateScheduledField = type.GetField("estimateScheduled", Inst);
+
+                Undo.FlushUndoRecordObjects();
+                var snap = captureMethod.Invoke(inspector, null);
+                var entrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap);
+                var refPath = component.Entries[1].RendererObjectReference.referencePath ?? string.Empty;
+                var set = new MeasuredMeshSet
+                {
+                    Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                    InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                    ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                    EntrySettings = entrySettings,
+                    EntryRendererIds = new[] { 0, bodyRenderer.GetInstanceID() },
+                    EntryRendererPaths = new[] { component.Entries[0].RendererObjectReference.referencePath ?? string.Empty, refPath },
+                };
+                var response = new MeasuredMeshResponse(
+                    1, sourceBody.triangles.Length / 3, 200, 200,
+                    x => x,
+                    evaluateAsync: x => Task.FromResult(x),
+                    rendererInstanceId: bodyRenderer.GetInstanceID(),
+                    sourceMeshInstanceId: sourceBody.GetInstanceID(),
+                    rendererReferencePath: refPath,
+                    sourceMeshRevision: SourceMeshRevision.Capture(sourceBody),
+                    sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(sourceBody));
+                set.Meshes[1] = response;
+                set.ByRendererId[bodyRenderer.GetInstanceID()] = (response, entrySettings[1]);
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+                snap.GetType().GetField("Outputs").SetValue(snap, new[] { -1, 200 });
+                var revision = (int)type.GetProperty("CurrentAnalysisRevision", Stat).GetValue(null);
+                var result = Activator.CreateInstance(type.GetNestedType("BuildAnalysisResult", BindingFlags.NonPublic),
+                    Inst, null, new[] { (object)200, 200, revision, null, snap }, null);
+                type.GetMethod("StoreBuildAnalysisResult", Stat).Invoke(null, new object[] { component, result });
+
+                // Allocation A (150) schedules the 250ms delayed estimate.
+                component.Entries[1].TargetTriangleCount = 150;
+                refreshPanelsMethod.Invoke(inspector, new object[] { root, null });
+                Assert.IsTrue((bool)estimateScheduledField.GetValue(inspector));
+
+                // Before 250ms, allocation B (120) replaces A and idle poll caches B's hash.
+                component.Entries[1].TargetTriangleCount = 120;
+                pollMethod.Invoke(inspector, new object[] { root });
+                Assert.IsTrue((bool)estimateScheduledField.GetValue(inspector));
+
+                // Drive editor updates past both 250ms delays: B (120) must be measured rather than stalling.
+                var deadline = EditorApplication.timeSinceStartup + 1.2;
+                while (EditorApplication.timeSinceStartup < deadline && !response.Outputs.ContainsKey(120))
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+                Assert.IsTrue(response.Outputs.ContainsKey(120),
+                    "Delayed allocation estimate must reschedule and measure allocation B after A becomes obsolete.");
+                StringAssert.Contains("~120", root.Q<Label>("AllocationSummary").text);
+            }
+            finally
+            {
+                if (type != null && !string.IsNullOrEmpty(analysisKey))
+                {
+                    ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null)).Remove(analysisKey);
+                    SessionState.EraseString(analysisKey);
+                }
+                window.Close();
+                if (component != null) Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(sourceE);
+                Object.DestroyImmediate(sourceBody);
+                LocalizationProvider.CurrentLocale = locale;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+        }
+
+        [Test]
+        public void BenignDirtyCountBumpOnNonPersistentMeshPreservesRevisionWhileRealEditsInvalidate()
+        {
+            var mesh = CutMeshPreparationTests.Grid();
+            mesh.hideFlags = HideFlags.HideAndDontSave;
+            mesh.RecalculateBounds();
+            try
+            {
+                var initial = SourceMeshRevision.Capture(mesh);
+                Assert.IsTrue(initial.IsValid);
+
+                // Benign dirty count bumps (e.g. EreMorphVRChat / ExecuteInEditMode during Object.Instantiate)
+                // with unchanged geometry and blendshapes must keep SourceMeshRevision identical.
+                var rawBefore = EditorUtility.GetDirtyCount(mesh);
+                EditorUtility.SetDirty(mesh);
+                EditorUtility.SetDirty(mesh);
+                Assert.Greater(EditorUtility.GetDirtyCount(mesh), rawBefore);
+                Assert.AreEqual(initial, SourceMeshRevision.Capture(mesh),
+                    "Benign DirtyCount bump without geometry or blendshape edits must not invalidate SourceMeshRevision.");
+
+                // Real interior vertex edit + SetDirty must still advance SourceMeshRevision.
+                var verts = mesh.vertices;
+                verts[7 * 14 + 7] += new Vector3(0.005f, 0.005f, 0f);
+                mesh.vertices = verts;
+                EditorUtility.SetDirty(mesh);
+                var afterVertexEdit = SourceMeshRevision.Capture(mesh);
+                Assert.AreNotEqual(initial, afterVertexEdit,
+                    "In-place vertex edit + SetDirty must advance SourceMeshRevision.");
+
+                // Blendshape-delta-only edit (same frame count) + SetDirty must also advance SourceMeshRevision.
+                var shapeName = mesh.GetBlendShapeName(0);
+                var frameCount = mesh.GetBlendShapeFrameCount(0);
+                var dv = new Vector3[mesh.vertexCount];
+                var dn = new Vector3[mesh.vertexCount];
+                var dt = new Vector3[mesh.vertexCount];
+                var weights = new float[frameCount];
+                var deltas = new Vector3[frameCount][];
+                for (var f = 0; f < frameCount; f++)
+                {
+                    weights[f] = mesh.GetBlendShapeFrameWeight(0, f);
+                    mesh.GetBlendShapeFrameVertices(0, f, dv, dn, dt);
+                    deltas[f] = (Vector3[])dv.Clone();
+                }
+                deltas[0][7 * 14 + 7] += new Vector3(0f, 0f, 0.01f);
+                mesh.ClearBlendShapes();
+                for (var f = 0; f < frameCount; f++)
+                    mesh.AddBlendShapeFrame(shapeName, weights[f], deltas[f], null, null);
+                EditorUtility.SetDirty(mesh);
+                var afterBlendShapeEdit = SourceMeshRevision.Capture(mesh);
+                Assert.AreNotEqual(afterVertexEdit, afterBlendShapeEdit,
+                    "In-place blendshape delta edit + SetDirty must advance SourceMeshRevision.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

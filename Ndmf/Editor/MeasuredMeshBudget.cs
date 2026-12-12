@@ -38,6 +38,99 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             BoundsHash = boundsHash;
         }
 
+        private struct NonPersistentContentState
+        {
+            internal int LastRawDirty;
+            internal int VertexCount;
+            internal int TriangleCount;
+            internal int SubMeshCount;
+            internal int BlendShapeCount;
+            internal int BoundsHash;
+            internal MeshContentFingerprint ContentFingerprint;
+            internal int ContentEpoch;
+        }
+
+        private static readonly Dictionary<Mesh, NonPersistentContentState> NonPersistentStates = new();
+
+        private static void PruneDeadNonPersistentStates()
+        {
+            if (NonPersistentStates.Count < 64) return;
+            List<Mesh>? dead = null;
+            foreach (var key in NonPersistentStates.Keys)
+            {
+                if (key == null)
+                {
+                    dead ??= new List<Mesh>();
+                    dead.Add(key!);
+                }
+            }
+            if (dead == null) return;
+            foreach (var key in dead) NonPersistentStates.Remove(key);
+        }
+
+        private static int ResolveDirtyRevision(
+            Mesh mesh,
+            int rawDirty,
+            int vertexCount,
+            int triangleCount,
+            int subMeshCount,
+            int blendShapeCount,
+            int boundsHash)
+        {
+            // Persistent asset meshes do not have their dirty count bumped by Object.Instantiate,
+            // and unreadable meshes cannot have their content verified.
+            if (!mesh.isReadable || UnityEditor.EditorUtility.IsPersistent(mesh))
+                return rawDirty;
+
+            // Scene-embedded / HideAndDontSave meshes (e.g. [ExecuteInEditMode] morph tools like
+            // EreMorphVRChat) can have Unity's dirty count bumped during Object.Instantiate or NDMF
+            // clone builds without changing any geometry, skinning, bindpose, or blendshape data.
+            // Track a content-verified epoch for non-persistent meshes so O(1) warm checks remain
+            // fast while benign dirty bumps never falsely invalidate builds or live previews.
+            if (NonPersistentStates.TryGetValue(mesh, out var state))
+            {
+                var sameMeta = state.VertexCount == vertexCount &&
+                    state.TriangleCount == triangleCount &&
+                    state.SubMeshCount == subMeshCount &&
+                    state.BlendShapeCount == blendShapeCount &&
+                    state.BoundsHash == boundsHash;
+                if (sameMeta && state.LastRawDirty == rawDirty)
+                    return state.ContentEpoch;
+
+                var fullFp = MeshContentFingerprint.ComputeFullOutputFingerprint(
+                    mesh, MeshContentFingerprint.Compute(mesh));
+                state.LastRawDirty = rawDirty;
+                if (!sameMeta || fullFp != state.ContentFingerprint)
+                {
+                    state.VertexCount = vertexCount;
+                    state.TriangleCount = triangleCount;
+                    state.SubMeshCount = subMeshCount;
+                    state.BlendShapeCount = blendShapeCount;
+                    state.BoundsHash = boundsHash;
+                    state.ContentFingerprint = fullFp;
+                    state.ContentEpoch++;
+                }
+                NonPersistentStates[mesh] = state;
+                return state.ContentEpoch;
+            }
+
+            PruneDeadNonPersistentStates();
+            var initialFp = MeshContentFingerprint.ComputeFullOutputFingerprint(
+                mesh, MeshContentFingerprint.Compute(mesh));
+            NonPersistentStates[mesh] = new NonPersistentContentState
+            {
+                LastRawDirty = rawDirty,
+                VertexCount = vertexCount,
+                TriangleCount = triangleCount,
+                SubMeshCount = subMeshCount,
+                BlendShapeCount = blendShapeCount,
+                BoundsHash = boundsHash,
+                ContentFingerprint = initialFp,
+                ContentEpoch = 1,
+            };
+            return 1;
+        }
+
         internal static SourceMeshRevision Capture(Mesh? mesh)
         {
             if (mesh == null) return default;
@@ -45,13 +138,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var boundsHash = HashCode.Combine(
                 bounds.center.x, bounds.center.y, bounds.center.z,
                 bounds.size.x, bounds.size.y, bounds.size.z);
+            var vertexCount = mesh.vertexCount;
+            var triangleCount = mesh.GetTriangleCount();
+            var subMeshCount = mesh.subMeshCount;
+            var blendShapeCount = mesh.blendShapeCount;
+            var rawDirty = UnityEditor.EditorUtility.GetDirtyCount(mesh);
+            var dirtyRevision = ResolveDirtyRevision(
+                mesh, rawDirty, vertexCount, triangleCount, subMeshCount, blendShapeCount, boundsHash);
             return new SourceMeshRevision(
                 mesh.GetInstanceID(),
-                UnityEditor.EditorUtility.GetDirtyCount(mesh),
-                mesh.vertexCount,
-                mesh.GetTriangleCount(),
-                mesh.subMeshCount,
-                mesh.blendShapeCount,
+                dirtyRevision,
+                vertexCount,
+                triangleCount,
+                subMeshCount,
+                blendShapeCount,
                 boundsHash);
         }
 
@@ -268,6 +368,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal string Settings = string.Empty;
         internal int InputRevision;
         internal int ExternalInputRevision;
+        internal bool HasStaleSourceContent;
         internal string[] EntrySettings = Array.Empty<string>();
         internal int[] EntryRendererIds = Array.Empty<int>();
         internal string[] EntryRendererPaths = Array.Empty<string>();
@@ -285,6 +386,42 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             EntrySettings = Array.Empty<string>();
             EntryRendererIds = Array.Empty<int>();
             EntryRendererPaths = Array.Empty<string>();
+        }
+
+        internal bool InvalidateResponse(MeasuredMeshResponse target)
+        {
+            if (target == null) return false;
+            var removed = false;
+            List<int>? staleIndices = null;
+            foreach (var pair in Meshes)
+            {
+                if (ReferenceEquals(pair.Value, target))
+                {
+                    staleIndices ??= new List<int>();
+                    staleIndices.Add(pair.Key);
+                }
+            }
+            if (staleIndices != null)
+            {
+                foreach (var key in staleIndices) Meshes.Remove(key);
+                removed = true;
+            }
+            List<int>? staleRenderers = null;
+            foreach (var pair in ByRendererId)
+            {
+                if (ReferenceEquals(pair.Value.Response, target))
+                {
+                    staleRenderers ??= new List<int>();
+                    staleRenderers.Add(pair.Key);
+                }
+            }
+            if (staleRenderers != null)
+            {
+                foreach (var key in staleRenderers) ByRendererId.Remove(key);
+                removed = true;
+            }
+            if (removed) target.Dispose();
+            return removed;
         }
 
         public void Dispose()

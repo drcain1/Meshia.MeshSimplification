@@ -26,7 +26,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 !CanCreateOnDemandMeshCore(index, verifyContentFingerprint: true, precomputedFingerprint: targetSourceFingerprint))
                 return;
             var sourceCount = hasMeasurement ? mesh.SourceCount
-                : TryGetAvailableTriangleCount(Target.Entries[index], out var available) ? available : 0;
+                : TryGetAvailableTriangleCount(Target.Entries[index], out var available, targetSourceFingerprint) ? available : 0;
             ++outputEditSerial;
             pendingOutputIndex = index;
             pendingOutputCount = Math.Max(0, Math.Min(sourceCount, desired));
@@ -34,6 +34,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             pendingOutputSource = targetSource;
             pendingOutputSourceRevision = SourceMeshRevision.Capture(targetSource);
             pendingOutputSourceFingerprint = targetSourceFingerprint;
+            pendingOutputWaitDeadline = -1;
+            pendingOutputWaitPreviewVersion = -1;
             RefreshBackgroundCalculationIndicator(root);
             outputFeedbackIndex = -1;
             RefreshAllocationRows(root, current);
@@ -67,6 +69,33 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     ScheduleOutputEdit(root);
                     return;
+                }
+                if (pendingOutputWaitPreviewVersion >= 0)
+                {
+                    var currentPreviewVersion = Preview.MeshiaCascadingAvatarMeshSimplifierPreview.GetPublicationVersion(Target, pendingOutputIndex);
+                    if (currentPreviewVersion == pendingOutputWaitPreviewVersion)
+                    {
+                        var renderer = pendingOutputRenderer;
+                        var previewBusy = renderer != null && Preview.PreviewActivity.IsPending(renderer);
+                        if (previewBusy)
+                        {
+                            pendingOutputWaitDeadline = EditorApplication.timeSinceStartup + PendingOutputPreviewTimeoutSeconds;
+                            ScheduleOutputEdit(root);
+                            return;
+                        }
+                        if (!CanRequestPreviewOutput(pendingOutputIndex) ||
+                            EditorApplication.timeSinceStartup >= pendingOutputWaitDeadline)
+                        {
+                            outputEditSerial++;
+                            ClearPendingOutputState();
+                            RefreshBackgroundCalculationIndicator(root);
+                            if (!s_analysisInProgress) RefreshPanelsWithSharedSnapshot(root);
+                            return;
+                        }
+                        ScheduleOutputEdit(root);
+                        return;
+                    }
+                    pendingOutputWaitPreviewVersion = -1;
                 }
                 var index = pendingOutputIndex;
                 var desired = pendingOutputCount;
@@ -132,7 +161,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 !MatchesPendingOutputIdentity(index, expectedRenderer, expectedSource, expectedSourceRevision, expectedSourceFingerprint,
                     verifyContentFingerprint: true, precomputedFingerprint: entryFingerprint))
             {
-                Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(currentRenderer);
+                Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCountIfStale(currentRenderer, entryFingerprint);
+                CutMeshPreparation.Invalidate(currentRenderer);
                 if (serial == outputEditSerial)
                 {
                     outputEditSerial++;
@@ -152,6 +182,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         verifyContentFingerprint: true, precomputedFingerprint: entryFingerprint) &&
                     CanRequestPreviewOutput(index))
                 {
+                    pendingOutputWaitPreviewVersion = Preview.MeshiaCascadingAvatarMeshSimplifierPreview.GetPublicationVersion(Target, index);
+                    if (pendingOutputWaitDeadline < 0)
+                        pendingOutputWaitDeadline = EditorApplication.timeSinceStartup + PendingOutputPreviewTimeoutSeconds;
                     ScheduleOutputEdit(root);
                 }
                 else if (serial == outputEditSerial)
@@ -210,7 +243,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         !TryGetExistingEditableMesh(index, starting, out var finalMesh, verifyContentFingerprint: true, precomputedFingerprint: commitFingerprint) ||
                         finalMesh != mesh)
                     {
-                        Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(targetRenderer);
+                        Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCountIfStale(targetRenderer, commitFingerprint);
+                        CutMeshPreparation.Invalidate(targetRenderer);
                         if (serial == outputEditSerial)
                         {
                             outputEditSerial++;
@@ -307,6 +341,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return false;
             }
 
+            private bool VerifyCurrentMeshContent(MeasuredMeshResponse expectedMesh)
+            {
+                return Current() &&
+                    owner.TryGetOriginalIndexBuildMesh(index, out var verified, verifyContentFingerprint: true) &&
+                    ReferenceEquals(verified, expectedMesh);
+            }
+
+            private bool TryApplyReduction(MeasuredMeshResponse expectedMesh)
+            {
+                if (running || candidate < 0 || owner == null || owner.target == null ||
+                    index < 0 || index >= owner.Target.Entries.Count ||
+                    owner.Target.Entries[index].Fixed || !VerifyCurrentMeshContent(expectedMesh))
+                {
+                    candidate = -1;
+                    message = string.Empty;
+                    return false;
+                }
+                owner.ApplyMeshReduction(index, candidate);
+                return true;
+            }
+
             public override Vector2 GetWindowSize() => new(370, 310);
             public override void OnClose() => closed = true;
 
@@ -343,8 +398,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     if (GUILayout.Button(Tr("Apply reduction")))
                     {
-                        owner.ApplyMeshReduction(index, candidate);
-                        editorWindow.Close();
+                        if (TryApplyReduction(mesh))
+                            editorWindow.Close();
+                        else
+                            editorWindow?.Repaint();
                     }
                 }
                 GUILayout.Label(Tr("Keeps this saving instead of redistributing it. Undo restores the previous targets."), EditorStyles.wordWrappedMiniLabel);
@@ -354,12 +411,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             private async System.Threading.Tasks.Task Measure(MeasuredMeshResponse mesh, int targetCount, int output)
             {
+                if (!VerifyCurrentMeshContent(mesh))
+                {
+                    candidate = -1;
+                    message = string.Empty;
+                    if (!closed && editorWindow != null) editorWindow.Repaint();
+                    return;
+                }
                 running = owner.estimateRunning = true;
                 candidate = -1;
                 try
                 {
-                    var found = await MeasuredMeshBudget.FindReductionAsync(mesh, targetCount, reduction, Current);
-                    if (!Current()) return;
+                    var searchTask = MeasuredMeshBudget.FindReductionAsync(mesh, targetCount, reduction, Current);
+                    var yielded = !searchTask.IsCompleted;
+                    var found = await searchTask;
+                    if (!Current() || (yielded && !VerifyCurrentMeshContent(mesh))) return;
                     var saving = output - mesh.Outputs[found];
                     if (saving > 0)
                     {

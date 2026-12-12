@@ -251,9 +251,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private void ApplyEntryExpansionVisibility(TemplateContainer itemRoot, bool expanded)
         {
             var display = expanded ? DisplayStyle.Flex : DisplayStyle.None;
-            itemRoot.Q<DropdownField>("AlgorithmField").style.display = display;
-            itemRoot.Q<Button>("PreviewUvsButton").style.display = display;
-            itemRoot.Q<PropertyField>("OptionsField").style.display = display;
+            if (itemRoot.Q<DropdownField>("AlgorithmField") is { } algorithmField)
+                algorithmField.style.display = display;
+            if (itemRoot.Q<Button>("PreviewUvsButton") is { } previewUvsButton)
+                previewUvsButton.style.display = display;
+            if (itemRoot.Q<PropertyField>("OptionsField") is { } optionsField)
+                optionsField.style.display = display;
             var protectedAreasField = itemRoot.Q<PropertyField>("ProtectedAreasField");
             if (protectedAreasField != null)
             {
@@ -270,7 +273,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     });
                 }
             }
-            itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout").style.display = display;
+            if (itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout") is { } borderFoldout)
+                borderFoldout.style.display = display;
             UpdateAlgorithmOptionAvailability(itemRoot);
         }
 
@@ -278,6 +282,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             root.Query<TemplateContainer>().ForEach(row =>
             {
+                if (target != null && row.userData is int index && index >= 0 && index < Target.Entries.Count)
+                {
+                    var optionsToggle = row.Q<Toggle>("OptionsToggle");
+                    if (optionsToggle != null)
+                    {
+                        var expanded = expandedEntries.Contains(index);
+                        if (optionsToggle.value != expanded) optionsToggle.SetValueWithoutNotify(expanded);
+                        ApplyEntryExpansionVisibility(row, expanded);
+                    }
+                }
                 RefreshJointBoneSelection(row);
                 RefreshBorderEdgeBoneSelection(row);
                 UpdateAlgorithmOptionAvailability(row);
@@ -601,13 +615,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             root.Query<TemplateContainer>().ForEach(row => RefreshAllocationFieldsFromSnapshot(row, current));
         }
 
-        private bool TryGetAvailableTriangleCount(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, out int count)
+        private bool TryGetAvailableTriangleCount(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            out int count,
+            (ulong H1, ulong H2)? contentFingerprint = null)
         {
             count = -1;
             if (entry.GetTargetRenderer(Target) is not { } renderer || RendererUtility.GetMesh(renderer) is not { } source)
                 return false;
             count = CutMeshPreparation.PreparedTriangleCount(renderer, source,
-                entry.CreateTarget(source.GetTriangleCount()), entry.Options);
+                entry.CreateTarget(source.GetTriangleCount()), entry.Options, contentFingerprint);
             return true;
         }
 

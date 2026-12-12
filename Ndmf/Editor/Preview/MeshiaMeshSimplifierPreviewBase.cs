@@ -17,6 +17,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
         public static readonly Dictionary<Renderer, (int proxy, int simplified)> TriangleCountCache = new();
         private static readonly Dictionary<Renderer, Node> TriangleCountOwners = new();
         private static readonly Dictionary<Renderer, SourceMeshRevision> TriangleCountRevisions = new();
+        private static readonly Dictionary<Renderer, (ulong H1, ulong H2)?> TriangleCountFingerprints = new();
 
         internal static bool TryGetCurrentTriangleCount(Renderer renderer, out (int proxy, int simplified) count)
         {
@@ -41,6 +42,38 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             TriangleCountCache.Remove(renderer);
             TriangleCountOwners.Remove(renderer);
             TriangleCountRevisions.Remove(renderer);
+            TriangleCountFingerprints.Remove(renderer);
+        }
+
+        internal static void InvalidateTriangleCountIfOwned(Renderer? renderer, object? expectedOwner)
+        {
+            if (renderer == null) return;
+            if (expectedOwner != null &&
+                TriangleCountOwners.TryGetValue(renderer, out var owner) &&
+                !ReferenceEquals(owner, expectedOwner))
+                return;
+            InvalidateTriangleCount(renderer);
+        }
+
+        internal static void InvalidateTriangleCountIfStale(Renderer? renderer, (ulong H1, ulong H2)? currentFingerprint)
+        {
+            if (renderer == null || !TriangleCountCache.ContainsKey(renderer)) return;
+            if (TriangleCountRevisions.TryGetValue(renderer, out var recordedRevision) && recordedRevision.IsValid)
+            {
+                var liveRevision = SourceMeshRevision.Capture(RendererUtility.GetMesh(renderer));
+                if (liveRevision != recordedRevision)
+                {
+                    InvalidateTriangleCount(renderer);
+                    return;
+                }
+            }
+            if (currentFingerprint.HasValue &&
+                TriangleCountFingerprints.TryGetValue(renderer, out var recordedFingerprint) &&
+                recordedFingerprint.HasValue &&
+                recordedFingerprint != currentFingerprint)
+            {
+                InvalidateTriangleCount(renderer);
+            }
         }
         public static TogglablePreviewNode PreviewControlNode { get; } = TogglablePreviewNode.Create(
             () => typeof(TDerived).Name, qualifiedName: typeof(TDerived).FullName);
@@ -80,6 +113,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 var settings = new Settings[pairs.Length];
                 var publishers = new SliderMeasurementPublisher?[pairs.Length];
                 var supportsCuts = new bool[pairs.Length];
+                var originalMeshes = new Mesh?[pairs.Length];
+                var originalRevisions = new SourceMeshRevision[pairs.Length];
+                var originalFingerprints = new (ulong H1, ulong H2)?[pairs.Length];
+                var proxyRevisions = new SourceMeshRevision[pairs.Length];
+                var proxyFingerprints = new (ulong H1, ulong H2)?[pairs.Length];
                 for (var i = 0; i < pairs.Length; i++)
                 {
                     var (original, proxy) = pairs[i];
@@ -90,25 +128,35 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     options = NdmfPlugin.ResolvePreviewOptions(context, context.GetAvatarRoot(original.gameObject), original, options);
                     options = VisibilityCutProtection.Resolve(proxy, options, context);
                     settings[i] = new Settings(selected, target, options, bones);
-                    if (selected) publishers[i] = CaptureMeasurementPublisher(context, group, original);
                     supportsCuts[i] = CutMeshPreparation.Supports(target, options);
+
+                    var originalMesh = RendererUtility.GetMesh(original);
+                    originalMeshes[i] = originalMesh;
+                    originalRevisions[i] = SourceMeshRevision.Capture(originalMesh);
+                    originalFingerprints[i] = SourceMeshRevision.ComputeContentFingerprint(originalMesh);
+                    proxyRevisions[i] = SourceMeshRevision.Capture(originals[i]);
+                    proxyFingerprints[i] = originals[i] == originalMesh
+                        ? originalFingerprints[i]
+                        : SourceMeshRevision.ComputeContentFingerprint(originals[i]);
                 }
 
                 // Targets only change the stopping count. Cuts and overlap regions
                 // remain valid until their observations, upstream geometry or pose change.
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
-                var originalRevisions = pairs.Select(p => SourceMeshRevision.Capture(RendererUtility.GetMesh(p.Item1))).ToArray();
-                var proxyRevisions = originals.Select(SourceMeshRevision.Capture).ToArray();
                 if (previous != null && changes == 0 &&
-                    previous.Inputs.CanReuse(renderers, originals, originalRevisions, proxyRevisions, supportsCuts, poses))
+                    previous.Inputs.CanReuse(renderers, originals, originalRevisions, originalFingerprints,
+                        proxyRevisions, proxyFingerprints, supportsCuts, poses))
                     prepared = previous.Inputs.Retain();
-                else prepared = new Prepared(pairs, originals, originalRevisions, proxyRevisions, supportsCuts, settings, poses);
+                else prepared = new Prepared(pairs, originals, originalRevisions, originalFingerprints,
+                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
                 for (var i = 0; i < pairs.Length; i++)
                 {
                     if (!settings[i].Selected) continue;
+                    publishers[i] = CaptureMeasurementPublisher(context, group, renderers[i],
+                        originalMeshes[i], prepared.OriginalRevisions[i], prepared.OriginalFingerprints[i]);
                     var setting = settings[i];
                     setting.Protection = DecimationMasks.Resolve(renderers[i], prepared.Inputs[i].Mesh, QueryMasks(context, group, renderers[i]), context);
                     setting.Target = DecimationMasks.SupportedTarget(setting.Target, prepared.Inputs[i].Mesh, setting.Protection);
@@ -156,7 +204,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     }
                 }
                 await Task.WhenAll(Worker(), Worker());
-                for (var i = 0; i < pairs.Length; i++) ThrowIfDestroyedOrCancelled(i);
+                for (var i = 0; i < pairs.Length; i++)
+                {
+                    ThrowIfDestroyedOrCancelled(i);
+                    if (!prepared.IsCurrent(i))
+                    {
+                        cancellation.Cancel();
+                        cancellation.Token.ThrowIfCancellationRequested();
+                    }
+                }
                 return new Node(this, group, renderers, prepared, settings, outputs, request, work.Count, publishers);
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested ||
@@ -211,14 +267,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 TriangleCountCache.Remove(key);
                 TriangleCountOwners.Remove(key);
                 TriangleCountRevisions.Remove(key);
+                TriangleCountFingerprints.Remove(key);
             }
         }
 
         protected virtual bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original) => true;
-        protected delegate IDisposable? SliderMeasurementPublisher(FaQemCountProfile? profile,
+        protected delegate IDisposable? SliderMeasurementPublisher(object owner, FaQemCountProfile? profile,
             Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced);
         protected virtual SliderMeasurementPublisher? CaptureMeasurementPublisher(
-            ComputeContext context, RenderGroup group, Renderer original) => null;
+            ComputeContext context, RenderGroup group, Renderer original,
+            Mesh? originalMesh, SourceMeshRevision originalRevision, (ulong H1, ulong H2)? originalFingerprint) => null;
         protected virtual IReadOnlyList<DecimationMask>? QueryMasks(
             ComputeContext context, RenderGroup group, Renderer original) => DecimationMasks.Find(original, context);
         protected abstract (MeshSimplificationTarget, MeshSimplifierOptions, BitArray?) QueryTarget(
@@ -280,7 +338,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             internal readonly CutOverlapProtection.Protection[] Protections;
             internal readonly Mesh[] Originals;
             internal readonly SourceMeshRevision[] OriginalRevisions;
+            internal readonly (ulong H1, ulong H2)?[] OriginalFingerprints;
             private readonly SourceMeshRevision[] proxyRevisions;
+            private readonly (ulong H1, ulong H2)?[] proxyFingerprints;
             private readonly Renderer[] renderers;
             private readonly bool[] supportsCuts;
             private readonly Pose[] poses;
@@ -288,9 +348,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
-                SourceMeshRevision[] proxyRevisions, bool[] supports, Settings[] settings, Pose[] poses)
+                (ulong H1, ulong H2)?[] originalFingerprints,
+                SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
+                bool[] supports, Settings[] settings, Pose[] poses)
             {
-                Originals = originals; OriginalRevisions = originalRevisions; this.proxyRevisions = proxyRevisions;
+                Originals = originals; OriginalRevisions = originalRevisions; OriginalFingerprints = originalFingerprints;
+                this.proxyRevisions = proxyRevisions; this.proxyFingerprints = proxyFingerprints;
                 supportsCuts = supports; this.poses = poses;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
@@ -314,12 +377,43 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 }
                 catch { Dispose(); throw; }
             }
-            internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals, SourceMeshRevision[] currentOriginalRevisions,
-                SourceMeshRevision[] currentProxyRevisions, bool[] supports, Pose[] currentPoses) =>
+            private static bool FingerprintsEqual((ulong H1, ulong H2)?[] a, (ulong H1, ulong H2)?[] b)
+            {
+                if (a.Length != b.Length) return false;
+                for (var i = 0; i < a.Length; i++)
+                {
+                    if (a[i] != b[i]) return false;
+                }
+                return true;
+            }
+            internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals,
+                SourceMeshRevision[] currentOriginalRevisions, (ulong H1, ulong H2)?[] currentOriginalFingerprints,
+                SourceMeshRevision[] currentProxyRevisions, (ulong H1, ulong H2)?[] currentProxyFingerprints,
+                bool[] supports, Pose[] currentPoses) =>
                 !Context.IsInvalidated && renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&
-                proxyRevisions.SequenceEqual(currentProxyRevisions) && supportsCuts.SequenceEqual(supports) &&
+                FingerprintsEqual(OriginalFingerprints, currentOriginalFingerprints) &&
+                proxyRevisions.SequenceEqual(currentProxyRevisions) &&
+                FingerprintsEqual(proxyFingerprints, currentProxyFingerprints) &&
+                supportsCuts.SequenceEqual(supports) &&
                 poses.Length == currentPoses.Length && poses.Select((p, i) => p.Same(currentPoses[i])).All(same => same);
+            internal bool IsCurrent(int index)
+            {
+                if (index < 0 || index >= renderers.Length || Context.IsInvalidated) return false;
+                var renderer = renderers[index];
+                var proxyMesh = Originals[index];
+                if (renderer == null || proxyMesh == null || index >= Inputs.Count || Inputs[index].Mesh == null)
+                    return false;
+                var recordedOriginalRevision = OriginalRevisions[index];
+                if (recordedOriginalRevision.IsValid &&
+                    SourceMeshRevision.Capture(RendererUtility.GetMesh(renderer)) != recordedOriginalRevision)
+                    return false;
+                var recordedProxyRevision = proxyRevisions[index];
+                if (recordedProxyRevision.IsValid &&
+                    SourceMeshRevision.Capture(proxyMesh) != recordedProxyRevision)
+                    return false;
+                return true;
+            }
             internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings)
             {
                 if (replays.TryGetValue(index, out var entry) && entry.settings.SameOptions(settings) &&
@@ -394,22 +488,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 {
                     var renderer = renderers[i];
                     if (renderer == null || !Outputs.TryGetValue(renderer, out var output) || output.Mesh == null) continue;
-                    var originalMesh = Inputs.Originals[i];
-                    var inputMesh = Inputs.Inputs[i].Mesh;
-                    if (originalMesh == null || inputMesh == null) continue;
-                    var recordedOriginalRevision = Inputs.OriginalRevisions[i];
-                    if (recordedOriginalRevision.IsValid &&
-                        SourceMeshRevision.Capture(RendererUtility.GetMesh(renderer)) != recordedOriginalRevision)
+                    if (!Inputs.IsCurrent(i))
                     {
-                        InvalidateTriangleCount(renderer);
+                        InvalidateTriangleCountIfOwned(renderer, this);
                         continue;
                     }
+                    var originalMesh = Inputs.Originals[i];
+                    var inputMesh = Inputs.Inputs[i].Mesh;
+                    var recordedOriginalRevision = Inputs.OriginalRevisions[i];
+                    var recordedOriginalFingerprint = Inputs.OriginalFingerprints[i];
                     var simplifiedCount = output.Mesh.GetTriangleCount();
                     TriangleCountCache[renderer] = (originalMesh.GetTriangleCount(), simplifiedCount);
                     TriangleCountOwners[renderer] = this;
                     TriangleCountRevisions[renderer] = recordedOriginalRevision;
+                    TriangleCountFingerprints[renderer] = recordedOriginalFingerprint;
                     var index = i;
-                    if (publishers[i]?.Invoke(Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
+                    if (publishers[i]?.Invoke(this, Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
                         inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount) is { } measurement)
                         measurements.Add(measurement);
                 }
@@ -418,11 +512,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             private async Task<FaQemCountProfile> MeasureProfileAsync(int index)
             {
                 if (disposed) throw new ObjectDisposedException(nameof(Node));
+                if (!Inputs.IsCurrent(index)) throw new OperationCanceledException();
                 // A full-detail mesh does not need a reduction sequence until its
                 // slider is lowered. Retain the prepared source while that job runs,
                 // even if its preview node is replaced or the inspector is closed.
                 var inputs = Inputs.Retain();
-                try { return (await inputs.GetReplay(index, Settings[index])).Counts; }
+                try
+                {
+                    var replay = await inputs.GetReplay(index, Settings[index]);
+                    if (disposed || !inputs.IsCurrent(index)) throw new OperationCanceledException();
+                    return replay.Counts;
+                }
                 finally { inputs.Dispose(); }
             }
             public void Dispose()
@@ -436,6 +536,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                         TriangleCountOwners.Remove(renderer);
                         TriangleCountCache.Remove(renderer);
                         TriangleCountRevisions.Remove(renderer);
+                        TriangleCountFingerprints.Remove(renderer);
                     }
                 }
                 foreach (var measurement in measurements) measurement.Dispose();

@@ -140,6 +140,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             AddInt(MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() ? 1 : 0);
             AddInt(pendingOutputIndex);
             AddInt(pendingOutputCount);
+            AddInt(estimateScheduled ? 1 : 0);
             AddInt(estimateRunning ? 1 : 0);
             AddInt(s_analysisInProgress ? 1 : 0);
             AddInt(outputFeedbackIndex >= 0 && EditorApplication.timeSinceStartup < outputFeedbackUntil ? 1 : 0);
@@ -742,6 +743,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Target.Entries.Add(added);
             EditorUtility.SetDirty(Target);
             serializedObject.Update();
+            ReconcileEntryStructureIfChanged();
             cachedPresetDetectSettings = string.Empty;
             InvalidateTriangleAnalysis();
             root.Q<ListView>("EntriesListView")?.Rebuild();
@@ -917,8 +919,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     root.schedule.Execute(() =>
                     {
                         estimateScheduled = false;
-                        if (this == null || target == null || s_analysisInProgress ||
-                            !HasMeasuredInputs(current.Settings) || !CaptureAllocations().Counts.SequenceEqual(current.Counts)) return;
+                        if (this == null || target == null || root.panel == null || s_analysisInProgress) return;
+                        if (!HasMeasuredInputs(current.Settings) || !CaptureAllocations().Counts.SequenceEqual(current.Counts))
+                        {
+                            RefreshPanelsWithSharedSnapshot(root);
+                            return;
+                        }
                         _ = MeasureAllocationProjectionAsync(root, current, missing, key);
                     }).StartingIn(250);
                 }

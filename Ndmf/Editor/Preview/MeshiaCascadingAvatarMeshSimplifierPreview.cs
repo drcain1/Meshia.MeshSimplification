@@ -14,15 +14,38 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
     internal class MeshiaCascadingAvatarMeshSimplifierPreview : MeshiaMeshSimplifierPreviewBase<MeshiaCascadingAvatarMeshSimplifierPreview>
     {
         private static readonly Dictionary<(MeshiaCascadingAvatarMeshSimplifier, int), SliderMeasurement> SliderMeasurements = new();
+        private static readonly Dictionary<(MeshiaCascadingAvatarMeshSimplifier, int), int> SliderPublicationVersions = new();
+
+        internal static int GetPublicationVersion(MeshiaCascadingAvatarMeshSimplifier? component, int index)
+            => component != null && SliderPublicationVersions.TryGetValue((component, index), out var version) ? version : 0;
+
+        private static void PrunePublicationVersions()
+        {
+            if (SliderPublicationVersions.Count < 64) return;
+            List<(MeshiaCascadingAvatarMeshSimplifier, int)>? dead = null;
+            foreach (var key in SliderPublicationVersions.Keys)
+            {
+                if (key.Item1 == null)
+                {
+                    dead ??= new List<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+                    dead.Add(key);
+                }
+            }
+            if (dead == null) return;
+            foreach (var key in dead) SliderPublicationVersions.Remove(key);
+        }
 
         // Managed count curves only: no preview mesh or native allocation escapes its node.
         private sealed class SliderMeasurement : IDisposable
         {
+            internal readonly Renderer OriginalRenderer;
+            internal readonly object? Owner;
             internal readonly MeasuredMeshResponse Response;
             internal readonly Func<bool> IsCurrent;
             private readonly (MeshiaCascadingAvatarMeshSimplifier, int) key;
-            internal SliderMeasurement((MeshiaCascadingAvatarMeshSimplifier, int) key, MeasuredMeshResponse response, Func<bool> isCurrent)
-            { this.key = key; Response = response; IsCurrent = isCurrent; }
+            internal SliderMeasurement((MeshiaCascadingAvatarMeshSimplifier, int) key, Renderer originalRenderer, object? owner,
+                MeasuredMeshResponse response, Func<bool> isCurrent)
+            { this.key = key; OriginalRenderer = originalRenderer; Owner = owner; Response = response; IsCurrent = isCurrent; }
             public void Dispose()
             {
                 if (SliderMeasurements.TryGetValue(key, out var current) && current == this) SliderMeasurements.Remove(key);
@@ -49,11 +72,25 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             var renderer = entry.GetTargetRenderer(component);
             var uncutSource = renderer != null ? RendererUtility.GetMesh(renderer) : null;
             var refPath = entry.RendererObjectReference.referencePath ?? string.Empty;
+            var sameRenderer = renderer != null && measurement.OriginalRenderer == renderer;
+            var resolvedFingerprint = precomputedFingerprint;
+            if (verifyContentFingerprint && !resolvedFingerprint.HasValue && sameRenderer &&
+                measurement.Response.SourceFingerprint.HasValue &&
+                measurement.Response.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint: false))
+            {
+                resolvedFingerprint = SourceMeshRevision.ComputeContentFingerprint(uncutSource);
+            }
             var identityMatches = measurement.Response.MatchesIdentity(
-                renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint);
+                renderer, uncutSource, refPath, verifyContentFingerprint, resolvedFingerprint);
             if (!identityMatches)
             {
-                InvalidateTriangleCount(renderer);
+                if (sameRenderer)
+                {
+                    measurement.Dispose();
+                    InvalidateTriangleCountIfOwned(measurement.OriginalRenderer, measurement.Owner);
+                    InvalidateTriangleCountIfStale(measurement.OriginalRenderer, resolvedFingerprint);
+                    CutMeshPreparation.Invalidate(measurement.OriginalRenderer);
+                }
                 return false;
             }
             if (!measurement.IsCurrent())
@@ -72,17 +109,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             => aMasks == bMasks && (a with { ProtectedAreas = null! }).Equals(b with { ProtectedAreas = null! });
 
         protected override SliderMeasurementPublisher? CaptureMeasurementPublisher(
-            ComputeContext context, RenderGroup group, Renderer original)
+            ComputeContext context, RenderGroup group, Renderer original,
+            Mesh? originalMesh, SourceMeshRevision originalRevision, (ulong H1, ulong H2)? originalFingerprint)
         {
             var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
             if (index < 0) (component, index) = FindGroupedTarget(context, original);
             if (component == null || index < 0 || index >= component.Entries.Count ||
                 component.Entries[index].Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem) return null;
             var entry = component.Entries[index];
-            var originalMesh = RendererUtility.GetMesh(original);
-            var originalRevision = SourceMeshRevision.Capture(originalMesh);
             if (originalMesh == null || !originalRevision.IsValid) return null;
-            var originalFingerprint = SourceMeshRevision.ComputeContentFingerprint(originalMesh);
             var originalRefPath = entry.RendererObjectReference.referencePath ?? string.Empty;
             var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! };
             var snapshotMasks = DecimationMasks.ContentSignature(entry.ProtectedAreas);
@@ -100,13 +135,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false },
                     DecimationMasks.ContentSignature(current.ProtectedAreas));
             }
-            return (profile, measureAsync, source, requested, produced) =>
+            return (owner, profile, measureAsync, source, requested, produced) =>
             {
                 if (!Current())
                 {
                     var liveMesh = original != null ? RendererUtility.GetMesh(original) : null;
                     if (liveMesh != originalMesh || SourceMeshRevision.Capture(liveMesh) != originalRevision)
-                        InvalidateTriangleCount(original);
+                        InvalidateTriangleCountIfOwned(original, owner);
                     return null;
                 }
                 int Evaluate(int count) => profile != null && profile.TryGetOutput(count, out var output) ? output
@@ -120,8 +155,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     rendererReferencePath: originalRefPath,
                     sourceMeshRevision: originalRevision,
                     sourceMeshFingerprint: originalFingerprint);
-                var measurement = new SliderMeasurement((component, index), response, Current);
+                var measurement = new SliderMeasurement((component, index), original, owner, response, Current);
                 SliderMeasurements[(component, index)] = measurement;
+                PrunePublicationVersions();
+                SliderPublicationVersions[(component, index)] = GetPublicationVersion(component, index) + 1;
                 return measurement;
             };
         }
