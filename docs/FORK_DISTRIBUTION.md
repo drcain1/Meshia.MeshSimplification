@@ -119,6 +119,53 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.6` fixes false build-analysis and live-preview cache invalidation
+on non-persistent / `HideAndDontSave` scene meshes (such as morph-tool meshes
+like `EreMorphVRChat`), and hardens live preview cache ownership, in-place
+mutation detection, and build/inspector cache lifecycle guards.
+
+- **Content-verified `SourceMeshRevision` epochs for non-persistent meshes
+  (`MeasuredMeshBudget.cs`)**: replaces raw `EditorUtility.GetDirtyCount`
+  comparisons on readable non-persistent / `HideAndDontSave` meshes with a
+  content-verified epoch (`ResolveDirtyRevision`) while keeping O(1) warm checks
+  on unchanged dirty counts; prevents benign `Object.Instantiate` dirty-count
+  bumps during **Analyze Build** from falsely flagging freshly analyzed builds
+  as out of date or hiding cached preview triangle counts, while still catching
+  real geometry, skinning, bindpose, and blendshape mutations.
+- **Live preview cache ownership, proxy revision & async staleness guards
+  (`MeshiaMeshSimplifierPreviewBase.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierPreview.cs`)**: tracks owning preview
+  nodes and content fingerprints in `TriangleCountCache`, verifies proxy mesh
+  revisions in `IsCurrent`, cancels stale `MeasureProfileAsync` completions on
+  disposal or source mutation, and increments publication versions on slider
+  measurement updates so rapid rebinds never overwrite or clear a newer preview
+  node's cache.
+- **Analyze Build, `CutMeshPreparation`, and Inspector lifecycle hardening
+  (`MeasuredMeshBudget.cs`, `CutMeshPreparation.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierEditor*.cs`)**: cancels pending slider
+  edits and clears stale `CutMeshPreparation` counts when starting
+  `AnalyzeNdmfBuild`, guards `sourceCopy` ownership against mid-loop exceptions,
+  adds content-fingerprint checking and per-renderer invalidation to
+  `CutMeshPreparation`, removes stale `MeasuredMeshResponse` entries via
+  `InvalidateResponse` / `HasStaleSourceContent`, and null-guards inspector row
+  controls and queued-edit lifecycle checks across rebuilds.
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and
+passed **520 / 522** non-skipped Meshia EditMode tests in headless batchmode
+with graphics enabled (`Meshia.MeshSimplification.Runtime.Tests`: **205 / 205**,
+`Meshia.MeshSimplification.Ndmf.Editor.Tests`: **315 / 317** including
+**118 / 118** `MeasuredMeshBudgetTests`; 9 optional AAO tests skipped without
+AAO installed; 2 `-batchmode` EditorWindow sizing/input tests verified in the
+interactive Unity Editor where all 531 Meshia EditMode tests ran with 0
+assertion failures and 8/8 non-Undo AAO `CutMeshPreparationTests` passed, with
+Undo tests affected only by an unrelated VRCSDK `VRCExpressionsMenuEditor`
+inspector NRE in that scene). Live-verified on a multi-outfit VRChat avatar with
+an `EreMorphVRChat` `HideAndDontSave` mesh (`Analyze Build`, live preview counts,
+and NDMF PC Medium build with 0 fatal errors / 0 warnings). `vpm.py
+release-check` and all **14 / 14** distribution tests passed. Hosted Unity CI
+skips Unity tests when license credentials are absent; published archive and
+VPM feed verification remain separate release gates.
+
 Version `1.3.5` hardens FA-QEM simplification/replay caching, closes stale
 in-place mesh edit gaps across build caches and live NDMF previews, deduplicates
 geometry hashing during slider edits so large meshes stay responsive, and fixes
