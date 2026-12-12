@@ -119,6 +119,58 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.4` refines role-aware protection presets, updates the cascading
+component defaults and protection icon cycle, and adds automatic knee/elbow
+joint protection for limb-spanning clothing so tight garments and gloves deform
+cleanly out of the box without manual per-mesh tuning.
+
+- **Role-aware Aggressive defaults (`MeshiaCascadingAvatarMeshSimplifierEditor`)**:
+  newly added cascading components, newly discovered meshes, **Add to Meshia**,
+  and **Reset** now initialize with role-aware **Aggressive** protection options
+  while preserving existing saved entries and customizations on upgrade.
+- **Ascending protection toggle (`MeshiaCascadingAvatarMeshSimplifierEditor.Entries`)**:
+  changes the per-mesh protection icon cycle to **gray → yellow → green → gray**
+  with localized EN/JA tooltips; clicking a yellow icon once promotes the mesh
+  to green with at least **Conservative** geometry and deformation limits
+  (preserving any tighter custom limits) for one-click fixes on close-fitting
+  clothing.
+- **Automatic knee/elbow limb-clothing protection (`AvatarProtectionPreset`)**:
+  adds `AvatarMeshRole.LimbClothing`, detecting clothing with blended vertex
+  weights across humanoid knee (`UpperLeg <-> LowerLeg`) or elbow
+  (`UpperArm <-> LowerArm`) bone pairs (resolved through Modular Avatar
+  `MergeArmature`) and applying `AutoDeforming` with automatic joint-transition
+  protection under both **Aggressive** (`~1 mm`, clamped `0.001-0.0015`) and
+  **Extreme** (`~1.5 mm`, clamped `0.0012-0.0020`), plus localized preset
+  summary reporting (`{0} joint clothing` / `関節衣装 {0}`).
+- **Tighter hand/body presets & smarter accessory filtering (`AvatarProtectionPreset`)**:
+  keeps curl-safe hand/glove skinning bounds (`Strength = 1.0`,
+  `MaxWeightDistance = 0.15`, `MaxDiscardedWeight = 0.05`) under both
+  **Aggressive** (`0.0006`) and **Extreme** (`0.0008`, relaxing to `0.002` when
+  explicitly masked); tightens anatomical **Body** skinning weights under
+  **Aggressive** (`1.0 / 0.15 / 0.05 / 0.001`) and caps explicitly masked
+  **Body** meshes at `0.0015` under **Extreme**; requires multi-bone vertex
+  blending (`>= 1%` vertices with secondary weight `>= 0.05`) for
+  `PhysBoneClothing` so rigid dangling props fall through to standard clothing;
+  and prevents explicit non-hair accessories (earrings, pins, clips, ribbons,
+  bows, halos, hats, crowns, glasses, chokers, necklaces) inside hair prefabs
+  from inheriting `Hair` solely via ancestor container names.
+- **Documentation (`README.md`)**: updates English and Japanese default,
+  preset, and protection-cycle guidance to match `1.3.4` behavior.
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and
+passed the full Meshia EditMode test suite (**500 / 500** tests across
+`Meshia.MeshSimplification.Runtime.Tests` [203] and
+`Meshia.MeshSimplification.Ndmf.Editor.Tests` [297], 0 failures, 0 skips, run
+within a `977 / 977` project-wide EditMode pass), including new regression
+tests for `Hands`, `Body`, `LimbClothing`, rigid PhysBone filtering, hair
+prefab accessory exclusion, role-aware defaults, and the ascending
+Yellow-to-Green toggle. Verified across representative multi-outfit NDMF builds,
+animated bending/clipping checks (including deep 130-degree knee bends and full
+body animation sweeps), and live in-game VRChat dogfooding on optimized
+avatars. `vpm.py release-check` and all **14 / 14** distribution tests passed.
+Hosted Unity CI skips Unity tests when license credentials are absent, and
+published archive/feed verification remain separate release gates.
+
 Version `1.3.3` surfaces **Remove Invalid Entries** (`無効な項目を削除`) directly
 above the mesh list whenever invalid or `EditorOnly` entries are present, and
 cleans up two nullable compiler warnings in `DecimationMasks.cs`. There are no
