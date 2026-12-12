@@ -14,7 +14,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal delegate bool CheckCuts(Renderer renderer, Mesh input, ComputeContext? context);
         private static PrepareCuts? prepare;
         private static CheckCuts? checkCuts;
-        private static readonly Dictionary<Renderer, (Mesh source, int count)> Counts = new();
+        private static readonly Dictionary<Renderer, (Mesh source, SourceMeshRevision revision, int count)> Counts = new();
         internal readonly Mesh Mesh;
         internal readonly bool Changed;
 
@@ -55,11 +55,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             MeshSimplificationTarget target, MeshSimplifierOptions options)
         {
             if (!Supports(target, options)) return input.GetTriangleCount();
-            if (Counts.TryGetValue(renderer, out var cached) && cached.source == input) return cached.count;
+            var revision = SourceMeshRevision.Capture(input);
+            if (Counts.TryGetValue(renderer, out var cached) && cached.source == input && cached.revision == revision) return cached.count;
             PruneDeadCounts();
             using var prepared = Prepare(renderer, input, target, options);
             var count = prepared.Mesh.GetTriangleCount();
-            Counts[renderer] = (input, count);
+            Counts[renderer] = (input, revision, count);
             return count;
         }
 

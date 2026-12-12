@@ -7,6 +7,80 @@ using UnityEngine;
 
 namespace Meshia.MeshSimplification.Ndmf.Editor
 {
+    /// <summary>Lightweight snapshot of an uncut scene mesh's identity and in-place mutation state.</summary>
+    internal readonly struct SourceMeshRevision : IEquatable<SourceMeshRevision>
+    {
+        internal readonly int InstanceId;
+        internal readonly int DirtyCount;
+        internal readonly int VertexCount;
+        internal readonly int TriangleCount;
+        internal readonly int SubMeshCount;
+        internal readonly int BlendShapeCount;
+        internal readonly int BoundsHash;
+
+        internal bool IsValid => InstanceId != 0;
+
+        private SourceMeshRevision(
+            int instanceId,
+            int dirtyCount,
+            int vertexCount,
+            int triangleCount,
+            int subMeshCount,
+            int blendShapeCount,
+            int boundsHash)
+        {
+            InstanceId = instanceId;
+            DirtyCount = dirtyCount;
+            VertexCount = vertexCount;
+            TriangleCount = triangleCount;
+            SubMeshCount = subMeshCount;
+            BlendShapeCount = blendShapeCount;
+            BoundsHash = boundsHash;
+        }
+
+        internal static SourceMeshRevision Capture(Mesh? mesh)
+        {
+            if (mesh == null) return default;
+            var bounds = mesh.bounds;
+            var boundsHash = HashCode.Combine(
+                bounds.center.x, bounds.center.y, bounds.center.z,
+                bounds.size.x, bounds.size.y, bounds.size.z);
+            return new SourceMeshRevision(
+                mesh.GetInstanceID(),
+                UnityEditor.EditorUtility.GetDirtyCount(mesh),
+                mesh.vertexCount,
+                mesh.GetTriangleCount(),
+                mesh.subMeshCount,
+                mesh.blendShapeCount,
+                boundsHash);
+        }
+
+        internal static int ContentFingerprintCallCount;
+
+        internal static (ulong H1, ulong H2)? ComputeContentFingerprint(Mesh? mesh)
+        {
+            if (mesh == null || !mesh.isReadable) return null;
+            ContentFingerprintCallCount++;
+            var fp = MeshContentFingerprint.Compute(mesh);
+            return (fp.H1, fp.H2);
+        }
+
+        public bool Equals(SourceMeshRevision other)
+            => InstanceId == other.InstanceId &&
+               DirtyCount == other.DirtyCount &&
+               VertexCount == other.VertexCount &&
+               TriangleCount == other.TriangleCount &&
+               SubMeshCount == other.SubMeshCount &&
+               BlendShapeCount == other.BlendShapeCount &&
+               BoundsHash == other.BoundsHash;
+
+        public override bool Equals(object? obj) => obj is SourceMeshRevision other && Equals(other);
+        public override int GetHashCode()
+            => HashCode.Combine(InstanceId, DirtyCount, VertexCount, TriangleCount, SubMeshCount, BlendShapeCount, BoundsHash);
+        public static bool operator ==(SourceMeshRevision left, SourceMeshRevision right) => left.Equals(right);
+        public static bool operator !=(SourceMeshRevision left, SourceMeshRevision right) => !left.Equals(right);
+    }
+
     // Owns a copy of the exact input seen by the build, plus results of bounded trials.
     internal sealed class MeasuredMeshResponse : IDisposable
     {
@@ -28,6 +102,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal SourceVertexRanges CutOverlapVertexRanges { get; }
         internal bool CutPrepared { get; }
         internal bool AllowsProtectedFloorFitting { get; }
+        internal int RendererInstanceId { get; }
+        internal int SourceMeshInstanceId { get; }
+        internal string RendererReferencePath { get; }
+        internal SourceMeshRevision SourceRevision { get; }
+        internal (ulong H1, ulong H2)? SourceFingerprint { get; }
         internal FaQemCountProfile? CountProfile => disposed ? null : countProfile;
 
         internal MeasuredMeshResponse(int index, int sourceCount, int requested, int produced,
@@ -36,7 +115,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Func<Task<FaQemCountProfile>>? measureProfileAsync = null,
             SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false,
             (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest = null,
-            bool allowsProtectedFloorFitting = false)
+            bool allowsProtectedFloorFitting = false,
+            int rendererInstanceId = 0, int sourceMeshInstanceId = 0, string? rendererReferencePath = null,
+            SourceMeshRevision sourceMeshRevision = default, (ulong H1, ulong H2)? sourceMeshFingerprint = null)
         {
             Index = index;
             SourceCount = sourceCount;
@@ -50,7 +131,37 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             CutOverlapVertexRanges = cutOverlapVertexRanges;
             CutPrepared = cutPrepared;
             AllowsProtectedFloorFitting = allowsProtectedFloorFitting;
+            RendererInstanceId = rendererInstanceId;
+            SourceMeshInstanceId = sourceMeshInstanceId != 0 ? sourceMeshInstanceId : sourceMeshRevision.InstanceId;
+            RendererReferencePath = rendererReferencePath ?? string.Empty;
+            SourceRevision = sourceMeshRevision;
+            SourceFingerprint = sourceMeshFingerprint;
             if (requested >= 0 && produced >= 0) Outputs[requested] = produced;
+        }
+
+        internal bool MatchesIdentity(
+            Renderer? renderer,
+            Mesh? uncutSource,
+            string? referencePath,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+        {
+            if (disposed) return false;
+            if (RendererInstanceId != 0 && (renderer == null || renderer.GetInstanceID() != RendererInstanceId))
+                return false;
+            if (SourceMeshInstanceId != 0 && (uncutSource == null || uncutSource.GetInstanceID() != SourceMeshInstanceId))
+                return false;
+            if (!string.IsNullOrEmpty(RendererReferencePath) &&
+                !string.Equals(RendererReferencePath, referencePath, StringComparison.Ordinal))
+                return false;
+            if (SourceRevision.IsValid && (uncutSource == null || SourceMeshRevision.Capture(uncutSource) != SourceRevision))
+                return false;
+            if (verifyContentFingerprint && SourceFingerprint.HasValue)
+            {
+                var currentFingerprint = precomputedFingerprint ?? SourceMeshRevision.ComputeContentFingerprint(uncutSource);
+                if (currentFingerprint != SourceFingerprint) return false;
+            }
+            return true;
         }
 
         internal bool HasCountProfile => countProfile != null || measureProfileAsync != null;
@@ -158,11 +269,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal int InputRevision;
         internal int ExternalInputRevision;
         internal string[] EntrySettings = Array.Empty<string>();
+        internal int[] EntryRendererIds = Array.Empty<int>();
+        internal string[] EntryRendererPaths = Array.Empty<string>();
         internal readonly Dictionary<int, MeasuredMeshResponse> Meshes = new();
+        internal readonly Dictionary<int, (MeasuredMeshResponse Response, string EntrySettings)> ByRendererId = new();
+
+        internal void InvalidateIndexMap()
+        {
+            foreach (var mesh in Meshes.Values)
+            {
+                if (mesh.RendererInstanceId == 0 || !ByRendererId.TryGetValue(mesh.RendererInstanceId, out var kept) || kept.Response != mesh)
+                    mesh.Dispose();
+            }
+            Meshes.Clear();
+            EntrySettings = Array.Empty<string>();
+            EntryRendererIds = Array.Empty<int>();
+            EntryRendererPaths = Array.Empty<string>();
+        }
+
         public void Dispose()
         {
             foreach (var mesh in Meshes.Values) mesh.Dispose();
+            foreach (var item in ByRendererId.Values) item.Response.Dispose();
             Meshes.Clear();
+            ByRendererId.Clear();
         }
     }
 

@@ -32,9 +32,34 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
 
         internal static bool TryGetSliderMeasurement(MeshiaCascadingAvatarMeshSimplifier component, int index,
             out MeasuredMeshResponse response)
+            => TryGetSliderMeasurement(component, index, out response, verifyContentFingerprint: false, precomputedFingerprint: null);
+
+        internal static bool TryGetSliderMeasurement(
+            MeshiaCascadingAvatarMeshSimplifier component,
+            int index,
+            out MeasuredMeshResponse response,
+            bool verifyContentFingerprint,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
         {
             response = null!;
-            if (!IsEnabled() || !SliderMeasurements.TryGetValue((component, index), out var measurement) || !measurement.IsCurrent()) return false;
+            if (!IsEnabled() || component == null || index < 0 || index >= component.Entries.Count ||
+                !SliderMeasurements.TryGetValue((component, index), out var measurement))
+                return false;
+            var entry = component.Entries[index];
+            var renderer = entry.GetTargetRenderer(component);
+            var uncutSource = renderer != null ? RendererUtility.GetMesh(renderer) : null;
+            var refPath = entry.RendererObjectReference.referencePath ?? string.Empty;
+            var identityMatches = measurement.Response.MatchesIdentity(
+                renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint);
+            if (!identityMatches)
+            {
+                InvalidateTriangleCount(renderer);
+                return false;
+            }
+            if (!measurement.IsCurrent())
+            {
+                return false;
+            }
             response = measurement.Response;
             return true;
         }
@@ -54,26 +79,47 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             if (component == null || index < 0 || index >= component.Entries.Count ||
                 component.Entries[index].Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem) return null;
             var entry = component.Entries[index];
+            var originalMesh = RendererUtility.GetMesh(original);
+            var originalRevision = SourceMeshRevision.Capture(originalMesh);
+            if (originalMesh == null || !originalRevision.IsValid) return null;
+            var originalFingerprint = SourceMeshRevision.ComputeContentFingerprint(originalMesh);
+            var originalRefPath = entry.RendererObjectReference.referencePath ?? string.Empty;
             var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! };
             var snapshotMasks = DecimationMasks.ContentSignature(entry.ProtectedAreas);
             bool Current()
             {
-                if (component == null || original == null || context.IsInvalidated ||
+                if (component == null || original == null || originalMesh == null || context.IsInvalidated ||
                     !component.gameObject.activeInHierarchy || index >= component.Entries.Count)
                     return false;
                 var current = component.Entries[index];
-                return current.GetTargetRenderer(component) == original &&
-                    SameEntry(snapshot, snapshotMasks,
-                        current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false },
-                        DecimationMasks.ContentSignature(current.ProtectedAreas));
+                if (current.GetTargetRenderer(component) != original) return false;
+                var liveMesh = RendererUtility.GetMesh(original);
+                if (liveMesh != originalMesh || SourceMeshRevision.Capture(liveMesh) != originalRevision)
+                    return false;
+                return SameEntry(snapshot, snapshotMasks,
+                    current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false },
+                    DecimationMasks.ContentSignature(current.ProtectedAreas));
             }
             return (profile, measureAsync, source, requested, produced) =>
             {
-                if (!Current()) return null;
+                if (!Current())
+                {
+                    var liveMesh = original != null ? RendererUtility.GetMesh(original) : null;
+                    if (liveMesh != originalMesh || SourceMeshRevision.Capture(liveMesh) != originalRevision)
+                        InvalidateTriangleCount(original);
+                    return null;
+                }
                 int Evaluate(int count) => profile != null && profile.TryGetOutput(count, out var output) ? output
                     : throw new InvalidOperationException("Preview counts must be measured asynchronously.");
-                var response = new MeasuredMeshResponse(index, source, requested, produced, Evaluate,
-                    countProfile: profile, measureProfileAsync: measureAsync);
+                var response = new MeasuredMeshResponse(
+                    index, source, requested, produced, Evaluate,
+                    countProfile: profile,
+                    measureProfileAsync: measureAsync,
+                    rendererInstanceId: original.GetInstanceID(),
+                    sourceMeshInstanceId: originalMesh.GetInstanceID(),
+                    rendererReferencePath: originalRefPath,
+                    sourceMeshRevision: originalRevision,
+                    sourceMeshFingerprint: originalFingerprint);
                 var measurement = new SliderMeasurement((component, index), response, Current);
                 SliderMeasurements[(component, index)] = measurement;
                 return measurement;

@@ -158,9 +158,7 @@ namespace Meshia.MeshSimplification
                         FollowerA = -1, FollowerB = -1,
                         Cost = candidate.Cost,
                     };
-                    var followerEnvelope = ((seamFlags[candidate.FollowerA] | seamFlags[candidate.FollowerB]) & FaQemCutOverlapVertex) != 0
-                        ? envelope : default;
-                    if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, followerEnvelope, seamFlags)) continue;
+                    if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, envelope, seamFlags)) continue;
                 }
 
                 RecordFaQemCollapse(candidate);
@@ -465,7 +463,7 @@ namespace Meshia.MeshSimplification
 
         readonly bool TryEvaluateFaQemFollowerPlacement(int followerA, int followerB, float3 followerWorld,
             FaQemQuadric followerQ, NativeArray<FaQemUvQuadric> uvQuadrics, NativeArray<byte> seamFlags,
-            double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope, bool hasEnvelopeCheck,
+            double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope,
             out double followerCost)
         {
             followerCost = 0d;
@@ -490,13 +488,10 @@ namespace Meshia.MeshSimplification
                 A = followerA, B = followerB, Position = followerWorld,
                 FollowerA = -1, FollowerB = -1, Cost = math.max(0d, cost),
             };
-            // Master already satisfies the surface envelope and Follower stays rigidly
-            // coupled to Master by the local shell thickness vector; enforce Follower's
-            // normal-flip and degenerate-face checks (plus cut-overlap envelope if active)
-            // so slight offset curvature does not reject valid synchronized collapses.
-            var followerEnvelope = ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0
-                ? envelope : default;
-            if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, followerEnvelope, seamFlags)) return false;
+            // Enforce the active surface envelope (including tighter cut-overlap tolerance
+            // when active) as well as normal-flip and degenerate-face checks on the follower
+            // wall so varying wall thickness cannot drift past MaxSurfaceDeviation.
+            if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, envelope, seamFlags)) return false;
             followerCost = math.max(0d, cost);
             return true;
         }
@@ -590,7 +585,7 @@ namespace Meshia.MeshSimplification
                     var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                     var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                     if (!TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
-                        seamFlags, center, scale, settings, envelope, hasEnvelopeCheck, out var followerCost)) continue;
+                        seamFlags, center, scale, settings, envelope, out var followerCost)) continue;
                     candidate.FollowerA = followerA;
                     candidate.FollowerB = followerB;
                     candidate.FollowerRevisionA = revisions[followerA];
@@ -637,7 +632,7 @@ namespace Meshia.MeshSimplification
                             var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                             var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                             valid = TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, uvQuadrics,
-                                seamFlags, center, scale, settings, envelope, true, out var followerCost);
+                                seamFlags, center, scale, settings, envelope, out var followerCost);
                             if (valid)
                             {
                                 candidate.FollowerA = followerA;

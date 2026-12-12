@@ -260,9 +260,7 @@ namespace Meshia.MeshSimplification
             if (shapeCount > 0)
             {
                 var vertexCount = source.vertexCount;
-                var dv = new Vector3[vertexCount];
-                var dn = new Vector3[vertexCount];
-                var dt = new Vector3[vertexCount];
+                GetBlendShapeScratchBuffers(vertexCount, out var dv, out var dn, out var dt);
                 for (var s = 0; s < shapeCount; s++)
                 {
                     var name = source.GetBlendShapeName(s);
@@ -284,6 +282,26 @@ namespace Meshia.MeshSimplification
                 }
             }
             return new MeshContentFingerprint(h1, h2);
+        }
+
+        [ThreadStatic] private static Vector3[]? scratchDeltaVertices;
+        [ThreadStatic] private static Vector3[]? scratchDeltaNormals;
+        [ThreadStatic] private static Vector3[]? scratchDeltaTangents;
+
+        private static void GetBlendShapeScratchBuffers(int vertexCount, out Vector3[] dv, out Vector3[] dn, out Vector3[] dt)
+        {
+            if (scratchDeltaVertices != null && scratchDeltaVertices.Length == vertexCount &&
+                scratchDeltaNormals != null && scratchDeltaNormals.Length == vertexCount &&
+                scratchDeltaTangents != null && scratchDeltaTangents.Length == vertexCount)
+            {
+                dv = scratchDeltaVertices;
+                dn = scratchDeltaNormals;
+                dt = scratchDeltaTangents;
+                return;
+            }
+            dv = scratchDeltaVertices = new Vector3[vertexCount];
+            dn = scratchDeltaNormals = new Vector3[vertexCount];
+            dt = scratchDeltaTangents = new Vector3[vertexCount];
         }
     }
 

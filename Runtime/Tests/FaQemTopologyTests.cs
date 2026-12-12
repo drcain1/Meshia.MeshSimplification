@@ -657,5 +657,204 @@ namespace Meshia.MeshSimplification.Tests
             mesh.RecalculateBounds();
             return mesh;
         }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PairedThinShellFollowerWallRespectsSurfaceDeviationInBothVertexOrderings(bool unevenWallFirst)
+        {
+            const int grid = 8;
+            const int side = grid + 1;
+            const int sideVerts = side * side;
+            var verts = new Vector3[sideVerts * 2];
+            var norms = new Vector3[sideVerts * 2];
+            var uvs = new Vector2[sideVerts * 2];
+
+            var flatOffset = unevenWallFirst ? sideVerts : 0;
+            var unevenOffset = unevenWallFirst ? 0 : sideVerts;
+
+            for (var y = 0; y < side; y++)
+            for (var x = 0; x < side; x++)
+            {
+                var i = y * side + x;
+                var fx = x / (float)grid;
+                var fy = y / (float)grid;
+                var unevenZ = -0.003f - 0.004f * ((13 * x + 11 * y + 9 * x * y) % 19) / 18f;
+
+                verts[flatOffset + i] = new Vector3(fx, fy, 0f);
+                norms[flatOffset + i] = new Vector3(0f, 0f, 1f);
+                uvs[flatOffset + i] = new Vector2(fx, fy);
+
+                verts[unevenOffset + i] = new Vector3(fx, fy, unevenZ);
+                norms[unevenOffset + i] = new Vector3(0f, 0f, -1f);
+                uvs[unevenOffset + i] = new Vector2(fx, fy);
+            }
+
+            var tris = new List<int>(grid * grid * 12);
+            var flatSourceTris = new List<(float3 a, float3 b, float3 c)>(grid * grid * 2);
+            var unevenSourceTris = new List<(float3 a, float3 b, float3 c)>(grid * grid * 2);
+
+            for (var y = 0; y < grid; y++)
+            for (var x = 0; x < grid; x++)
+            {
+                var i00 = y * side + x;
+                var i10 = i00 + 1;
+                var i01 = i00 + side;
+                var i11 = i01 + 1;
+
+                // Split each cell along lower-right (i10) to upper-left (i01) with opposite winding.
+                // Flat wall: +Z normal.
+                var fa0 = flatOffset + i00;
+                var fa1 = flatOffset + i10;
+                var fa2 = flatOffset + i01;
+                var fb0 = flatOffset + i10;
+                var fb1 = flatOffset + i11;
+                var fb2 = flatOffset + i01;
+                tris.Add(fa0); tris.Add(fa1); tris.Add(fa2);
+                tris.Add(fb0); tris.Add(fb1); tris.Add(fb2);
+                flatSourceTris.Add((verts[fa0], verts[fa1], verts[fa2]));
+                flatSourceTris.Add((verts[fb0], verts[fb1], verts[fb2]));
+
+                // Uneven wall: -Z normal.
+                var ua0 = unevenOffset + i00;
+                var ua1 = unevenOffset + i01;
+                var ua2 = unevenOffset + i10;
+                var ub0 = unevenOffset + i10;
+                var ub1 = unevenOffset + i01;
+                var ub2 = unevenOffset + i11;
+                tris.Add(ua0); tris.Add(ua1); tris.Add(ua2);
+                tris.Add(ub0); tris.Add(ub1); tris.Add(ub2);
+                unevenSourceTris.Add((verts[ua0], verts[ua1], verts[ua2]));
+                unevenSourceTris.Add((verts[ub0], verts[ub1], verts[ub2]));
+            }
+
+            var source = new Mesh { name = unevenWallFirst ? "AsymmetricThinShell_UnevenFirst" : "AsymmetricThinShell_FlatFirst" };
+            source.vertices = verts;
+            source.normals = norms;
+            source.uv = uvs;
+            source.triangles = tris.ToArray();
+            source.RecalculateBounds();
+
+            var output = new Mesh { name = "SimplifiedAsymmetricThinShell" };
+            try
+            {
+                var options = MeshSimplifierOptions.ConservativeAvatar;
+                options.FaQem.ExperimentalUvEnabled = false;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = 130,
+                };
+
+                MeshSimplifier.Simplify(source, target, options, output);
+
+                var outVerts = output.vertices;
+                var outTris = output.triangles;
+                var outTriCount = outTris.Length / 3;
+                Assert.That(outTriCount, Is.GreaterThan(0));
+                Assert.That(outTriCount, Is.LessThan(256), "Simplification should still make progress on valid pairs.");
+
+                var limit = options.FaQem.MaxSurfaceDeviation * source.bounds.size.magnitude;
+                var flatOutCount = 0;
+                var unevenOutCount = 0;
+                var maxFlatDist = 0f;
+                var maxUnevenDist = 0f;
+
+                for (var t = 0; t < outTris.Length; t += 3)
+                {
+                    float3 p0 = outVerts[outTris[t]];
+                    float3 p1 = outVerts[outTris[t + 1]];
+                    float3 p2 = outVerts[outTris[t + 2]];
+                    var normal = math.cross(p1 - p0, p2 - p0);
+                    var isFlat = normal.z >= 0f;
+                    var refTris = isFlat ? flatSourceTris : unevenSourceTris;
+                    if (isFlat) flatOutCount++; else unevenOutCount++;
+
+                    var samples = new[]
+                    {
+                        (p0 + p1 + p2) / 3f,
+                        (p0 + p1) * 0.5f,
+                        (p1 + p2) * 0.5f,
+                        (p2 + p0) * 0.5f,
+                    };
+                    for (var s = 0; s < samples.Length; s++)
+                    {
+                        var dist = DistanceToTriangleList(samples[s], refTris);
+                        if (isFlat) maxFlatDist = math.max(maxFlatDist, dist);
+                        else maxUnevenDist = math.max(maxUnevenDist, dist);
+                    }
+                }
+
+                Assert.That(flatOutCount, Is.GreaterThan(0));
+                Assert.That(unevenOutCount, Is.GreaterThan(0));
+                Assert.That(maxFlatDist, Is.LessThanOrEqualTo(limit + 1e-5f),
+                    $"Flat wall exceeded deviation limit ({maxFlatDist * 1000f:0.000} mm > {limit * 1000f:0.000} mm) when unevenWallFirst={unevenWallFirst}.");
+                Assert.That(maxUnevenDist, Is.LessThanOrEqualTo(limit + 1e-5f),
+                    $"Uneven wall exceeded deviation limit ({maxUnevenDist * 1000f:0.000} mm > {limit * 1000f:0.000} mm) when unevenWallFirst={unevenWallFirst}.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        private static float DistanceToTriangleList(float3 p, List<(float3 a, float3 b, float3 c)> triangles)
+        {
+            var bestSq = float.PositiveInfinity;
+            for (var i = 0; i < triangles.Count; i++)
+            {
+                var (a, b, c) = triangles[i];
+                var q = ClosestPointOnTriangle(p, a, b, c);
+                var dSq = math.lengthsq(p - q);
+                if (dSq < bestSq) bestSq = dSq;
+            }
+            return math.sqrt(bestSq);
+        }
+
+        private static float3 ClosestPointOnTriangle(float3 p, float3 a, float3 b, float3 c)
+        {
+            var ab = b - a;
+            var ac = c - a;
+            var ap = p - a;
+            var d1 = math.dot(ab, ap);
+            var d2 = math.dot(ac, ap);
+            if (d1 <= 0f && d2 <= 0f) return a;
+
+            var bp = p - b;
+            var d3 = math.dot(ab, bp);
+            var d4 = math.dot(ac, bp);
+            if (d3 >= 0f && d4 <= d3) return b;
+
+            var vc = d1 * d4 - d3 * d2;
+            if (vc <= 0f && d1 >= 0f && d3 <= 0f)
+            {
+                var v = d1 / (d1 - d3);
+                return a + v * ab;
+            }
+
+            var cp = p - c;
+            var d5 = math.dot(ab, cp);
+            var d6 = math.dot(ac, cp);
+            if (d6 >= 0f && d5 <= d6) return c;
+
+            var vb = d5 * d2 - d1 * d6;
+            if (vb <= 0f && d2 >= 0f && d6 <= 0f)
+            {
+                var w = d2 / (d2 - d6);
+                return a + w * ac;
+            }
+
+            var va = d3 * d6 - d5 * d4;
+            if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
+            {
+                var w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                return b + w * (c - b);
+            }
+
+            var denom = 1f / (va + vb + vc);
+            var vCoord = vb * denom;
+            var wCoord = vc * denom;
+            return a + ab * vCoord + ac * wCoord;
+        }
     }
 }

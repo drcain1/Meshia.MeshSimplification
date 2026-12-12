@@ -37,6 +37,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             public UnmappedBuildRenderer[] UnmappedRenderers = Array.Empty<UnmappedBuildRenderer>();
             public bool HasPreDownstreamTriangleCount;
             public int PreDownstreamTriangleCount;
+            [NonSerialized] private Dictionary<string, int>? firstValidIndexByPath;
+
+            internal bool TryGetFirstValidBaselineIndex(string referencePath, out int index)
+            {
+                if (string.IsNullOrEmpty(referencePath))
+                {
+                    index = -1;
+                    return false;
+                }
+                if (firstValidIndexByPath == null)
+                {
+                    var limit = Math.Min(EntrySettings.Length, Math.Min(Outputs.Length, Counts.Length));
+                    var map = new Dictionary<string, int>(limit, StringComparer.Ordinal);
+                    for (var i = 0; i < limit; i++)
+                    {
+                        if (Outputs[i] < 0) continue;
+                        var path = ExtractReferencePathFromEntrySettings(EntrySettings[i]);
+                        if (!string.IsNullOrEmpty(path) && !map.ContainsKey(path))
+                            map[path] = i;
+                    }
+                    firstValidIndexByPath = map;
+                }
+                return firstValidIndexByPath.TryGetValue(referencePath, out index);
+            }
         }
 
         private readonly struct BuildAnalysisResult
@@ -86,12 +110,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static readonly Dictionary<(int instanceId, int sceneHandle), string> BuildAnalysisKeyCache = new();
         private MeasuredMeshSet? measuredMeshes;
         private MeasuredMeshSet? retainedStartingMeshes;
-        private readonly Dictionary<int, (string entrySettings, int externalRevision, MeasuredMeshResponse response)> onDemandMeshes = new();
+        private readonly Dictionary<int, (SourceMeshRevision sourceRevision, (ulong H1, ulong H2)? sourceFingerprint, string entrySettings, int externalRevision, MeasuredMeshResponse response)> onDemandMeshes = new();
+        private string lastEntryOrderSignature = string.Empty;
         private int[]? fitStartingTargets;
         private int[]? fitStartingOutputs;
         private readonly Dictionary<int, int> fitCutBudgetReferences = new();
         private static int meshInputRevision;
         private static int externalInputRevision;
+        private static int inspectorStateVersion;
+        private (ulong h1, ulong h2) lastIdlePollHash;
+        private bool hasLastIdlePollHash;
+        private int cachedAvatarHierarchyVersion = -1;
+        private int cachedAvatarRootInstanceId;
+        private readonly List<Transform> cachedAvatarTransforms = new();
+        private readonly List<int> cachedAvatarChildCounts = new();
+        private readonly List<Renderer> cachedAvatarRenderers = new();
+        internal int CaptureAllocationsCallCount { get; private set; }
         // Only our isolated allocation operations may retain measured inputs on
         // Undo. Component-only settings/protection edits and reversible
         // GameObject/Renderer visibility toggles keep external geometry
@@ -113,6 +147,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private bool outputEditScheduled;
         private int pendingOutputIndex = -1;
         private int pendingOutputCount;
+        private Renderer? pendingOutputRenderer;
+        private Mesh? pendingOutputSource;
+        private SourceMeshRevision pendingOutputSourceRevision;
+        private (ulong H1, ulong H2)? pendingOutputSourceFingerprint;
         private int outputFeedbackIndex = -1;
         private int outputFeedbackValue;
         private double outputFeedbackUntil;
@@ -153,14 +191,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Undo.undoRedoEvent += OnUndoRedo;
             EditorApplication.projectChanged -= OnProjectChanged;
             EditorApplication.projectChanged += OnProjectChanged;
+            EditorApplication.hierarchyChanged -= OnHierarchyChanged;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
             UnityEditor.SceneManagement.EditorSceneManager.sceneSaved -= OnSceneSaved;
             UnityEditor.SceneManagement.EditorSceneManager.sceneSaved += OnSceneSaved;
         }
 
         private static void OnProjectChanged()
         {
+            inspectorStateVersion++;
             BuildAnalysisKeyCache.Clear();
             InvalidateMeshInputs();
+        }
+
+        private static void OnHierarchyChanged()
+        {
+            inspectorStateVersion++;
         }
 
         private static void OnSceneSaved(UnityEngine.SceneManagement.Scene _)
@@ -190,6 +236,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var hasVisibilityChange = false;
             if (!s_analysisInProgress)
             {
+                inspectorStateVersion++;
                 for (var i = 0; i < modifications.Length; i++)
                 {
                     var current = modifications[i].currentValue;
@@ -251,6 +298,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private static void OnUndoRedo(in UndoRedoInfo undo)
         {
+            inspectorStateVersion++;
             var isAllocationOnly = allocationUndoGroups.TryGetValue(undo.undoGroup, out var name) && name == undo.undoName;
             var isReversibleOnly = !isAllocationOnly &&
                 reversibleEditUndoGroups.Contains(undo.undoGroup) &&
@@ -268,32 +316,116 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private void RefreshAfterExternalVisibilityChange()
         {
             if (this == null || target == null || inspectorRoot?.panel == null || s_analysisInProgress) return;
-            if (pendingOutputIndex >= 0 && !CanRequestPreviewOutput(pendingOutputIndex) &&
-                !TryGetExistingEditableMesh(pendingOutputIndex, CaptureAllocations(), out _) &&
-                !CanCreateOnDemandMesh(pendingOutputIndex))
+            var snapshot = CaptureAllocations();
+            if (pendingOutputIndex >= 0 &&
+                (!MatchesPendingOutputIdentity(pendingOutputIndex, pendingOutputRenderer, pendingOutputSource, pendingOutputSourceRevision, pendingOutputSourceFingerprint) ||
+                 (!CanRequestPreviewOutput(pendingOutputIndex) &&
+                  !TryGetExistingEditableMesh(pendingOutputIndex, snapshot, out _) &&
+                  !CanCreateOnDemandMesh(pendingOutputIndex))))
             {
                 outputEditSerial++;
-                pendingOutputIndex = -1;
+                ClearPendingOutputState();
             }
-            RefreshPreviewShortfalls(inspectorRoot);
-            RefreshBudgetGuidance(inspectorRoot);
+            RefreshPanelsWithSharedSnapshot(inspectorRoot, snapshot);
         }
 
         private void RefreshAfterUndoRedo()
         {
             // An async drag request must never reapply itself after Undo, even if
             // a later Redo happens to restore the same starting allocation.
-            outputEditSerial++;
-            pendingOutputIndex = -1;
-            outputFeedbackIndex = -1;
-            failedEstimate = string.Empty;
+            CancelPendingOutputEdit();
             if (this == null || target == null) return;
             serializedObject.Update();
+            ReconcileEntryStructureIfChanged();
             observedBudget = Target.TargetTriangleCount;
             observedAutoAdjust = Target.AutoAdjustEnabled;
             if (inspectorRoot?.panel == null) return;
             RefreshEntryRows(inspectorRoot);
             RefreshBudgetGuidance(inspectorRoot);
+        }
+
+        private void ClearPendingOutputState()
+        {
+            pendingOutputIndex = -1;
+            pendingOutputRenderer = null;
+            pendingOutputSource = null;
+            pendingOutputSourceRevision = default;
+            pendingOutputSourceFingerprint = null;
+        }
+
+        private bool IsPendingOutputFor(int index, Renderer? renderer)
+            => pendingOutputIndex == index && (pendingOutputRenderer == null || pendingOutputRenderer == renderer);
+
+        private bool MatchesPendingOutputIdentity(
+            int index,
+            Renderer? expectedRenderer,
+            Mesh? expectedSource,
+            SourceMeshRevision expectedSourceRevision = default,
+            (ulong H1, ulong H2)? expectedSourceFingerprint = null,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+        {
+            if (index < 0 || index >= Target.Entries.Count) return false;
+            var currentRenderer = Target.Entries[index].GetTargetRenderer(Target);
+            if (expectedRenderer != null)
+            {
+                if (currentRenderer != expectedRenderer) return false;
+                var currentSource = RendererUtility.GetMesh(currentRenderer);
+                if (expectedSource != null && currentSource != expectedSource) return false;
+                if (expectedSourceRevision.IsValid && (currentSource == null || SourceMeshRevision.Capture(currentSource) != expectedSourceRevision))
+                    return false;
+                if (verifyContentFingerprint && expectedSourceFingerprint.HasValue)
+                {
+                    var currentFingerprint = precomputedFingerprint ?? SourceMeshRevision.ComputeContentFingerprint(currentSource);
+                    if (currentFingerprint != expectedSourceFingerprint) return false;
+                }
+            }
+            else if (expectedSource != null || expectedSourceRevision.IsValid || expectedSourceFingerprint.HasValue)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        private void CancelPendingOutputEdit()
+        {
+            outputEditSerial++;
+            ClearPendingOutputState();
+            outputFeedbackIndex = -1;
+            failedEstimate = string.Empty;
+        }
+
+        private string CaptureEntryOrderSignature()
+        {
+            if (target == null) return string.Empty;
+            var entries = Target.Entries;
+            if (entries.Count == 0) return string.Empty;
+            var parts = new string[entries.Count];
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var r = entries[i].GetTargetRenderer(Target);
+                parts[i] = r != null
+                    ? $"{r.GetInstanceID()}:{entries[i].RendererObjectReference.referencePath}"
+                    : $"0:{entries[i].RendererObjectReference.referencePath}";
+            }
+            return string.Join("|", parts);
+        }
+
+        private void InvalidateStructuralEditorState(bool clearExpanded = true)
+        {
+            CancelPendingOutputEdit();
+            if (clearExpanded) expandedEntries.Clear();
+            finalResponseScales.Clear();
+            DisposeOnDemandMeshes();
+            measuredMeshes?.InvalidateIndexMap();
+            lastEntryOrderSignature = CaptureEntryOrderSignature();
+        }
+
+        private void ReconcileEntryStructureIfChanged()
+        {
+            var sig = CaptureEntryOrderSignature();
+            if (sig == lastEntryOrderSignature) return;
+            InvalidateStructuralEditorState(clearExpanded: false);
         }
 
         private void OnDisable()
@@ -302,8 +434,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             externalVisibilityChanged -= RefreshAfterExternalVisibilityChange;
             inspectorRoot = null;
             outputEditSerial++;
-            pendingOutputIndex = -1;
+            ClearPendingOutputState();
             DisposeOnDemandMeshes();
+            cachedAvatarHierarchyVersion = -1;
+            cachedAvatarRootInstanceId = 0;
+            cachedAvatarTransforms.Clear();
+            cachedAvatarChildCounts.Clear();
+            cachedAvatarRenderers.Clear();
             measuredMeshes?.Dispose();
             if (retainedStartingMeshes != measuredMeshes) retainedStartingMeshes?.Dispose();
             measuredMeshes = retainedStartingMeshes = null;
@@ -330,30 +467,136 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return analysis.Revision == CurrentAnalysisRevision || HasMeasuredInputs(current.Settings);
         }
 
-        private bool HasCurrentBuildMesh(int index, out MeasuredMeshResponse mesh)
+        private static string ExtractReferencePathFromEntrySettings(string entrySettings)
         {
-            mesh = null!;
-            return measuredMeshes != null &&
-                measuredMeshes.ExternalInputRevision == externalInputRevision &&
-                measuredMeshes.Meshes.TryGetValue(index, out mesh);
+            if (string.IsNullOrEmpty(entrySettings)) return string.Empty;
+            const string marker = "\"referencePath\":\"";
+            var start = entrySettings.IndexOf(marker, StringComparison.Ordinal);
+            if (start < 0) return string.Empty;
+            start += marker.Length;
+            var end = start;
+            while (end < entrySettings.Length)
+            {
+                if (entrySettings[end] == '\\') { end += 2; continue; }
+                if (entrySettings[end] == '"') break;
+                end++;
+            }
+            return end > start ? entrySettings.Substring(start, end - start) : string.Empty;
         }
 
-        private bool IsBuildEntryUnchanged(int index, AllocationSnapshot current)
-            => measuredMeshes != null &&
-               index >= 0 &&
-               index < measuredMeshes.EntrySettings.Length &&
-               index < current.EntrySettings.Length &&
-               measuredMeshes.EntrySettings[index] == current.EntrySettings[index];
+        private static bool HasSameRendererReference(string lhsEntrySettings, string rhsEntrySettings)
+        {
+            var lhs = ExtractReferencePathFromEntrySettings(lhsEntrySettings);
+            var rhs = ExtractReferencePathFromEntrySettings(rhsEntrySettings);
+            return !string.IsNullOrEmpty(lhs) && string.Equals(lhs, rhs, StringComparison.Ordinal);
+        }
 
-        private bool TryGetCachedOnDemandMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)
+        private bool TryGetBuildMesh(
+            int index,
+            out MeasuredMeshResponse mesh,
+            out string? capturedEntrySettings,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
         {
             mesh = null!;
-            if (index < 0 || index >= current.EntrySettings.Length) return false;
-            if (!onDemandMeshes.TryGetValue(index, out var cached)) return false;
-            if (cached.externalRevision != externalInputRevision || cached.entrySettings != current.EntrySettings[index])
+            capturedEntrySettings = null;
+            if (measuredMeshes == null || measuredMeshes.ExternalInputRevision != externalInputRevision ||
+                index < 0 || index >= Target.Entries.Count)
+                return false;
+
+            var entry = Target.Entries[index];
+            var renderer = entry.GetTargetRenderer(Target);
+            var uncutSource = renderer != null ? RendererUtility.GetMesh(renderer) : null;
+            var refPath = entry.RendererObjectReference.referencePath ?? string.Empty;
+
+            if (renderer != null && measuredMeshes.ByRendererId.TryGetValue(renderer.GetInstanceID(), out var byId))
+            {
+                if (!byId.Response.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint)) return false;
+                mesh = byId.Response;
+                capturedEntrySettings = byId.EntrySettings;
+                return true;
+            }
+
+            if (!measuredMeshes.Meshes.TryGetValue(index, out var byIndex)) return false;
+            if (!byIndex.MatchesIdentity(renderer, uncutSource, refPath, verifyContentFingerprint, precomputedFingerprint)) return false;
+            if (index < measuredMeshes.EntryRendererIds.Length && measuredMeshes.EntryRendererIds[index] != 0 &&
+                (renderer == null || renderer.GetInstanceID() != measuredMeshes.EntryRendererIds[index]))
+                return false;
+            if (index < measuredMeshes.EntryRendererPaths.Length && !string.IsNullOrEmpty(measuredMeshes.EntryRendererPaths[index]) &&
+                !string.Equals(measuredMeshes.EntryRendererPaths[index], refPath, StringComparison.Ordinal))
+                return false;
+            if (index < measuredMeshes.EntrySettings.Length)
+            {
+                var recordedSettings = measuredMeshes.EntrySettings[index];
+                if (byIndex.RendererInstanceId == 0 && !string.IsNullOrEmpty(recordedSettings))
+                {
+                    var recordedPath = ExtractReferencePathFromEntrySettings(recordedSettings);
+                    var currentPath = ExtractReferencePathFromEntrySettings(CaptureEntrySettings(entry));
+                    if (!string.Equals(recordedPath, currentPath, StringComparison.Ordinal))
+                        return false;
+                }
+                capturedEntrySettings = recordedSettings;
+            }
+            mesh = byIndex;
+            return true;
+        }
+
+        private bool HasCurrentBuildMesh(
+            int index,
+            out MeasuredMeshResponse mesh,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+            => TryGetBuildMesh(index, out mesh, out _, verifyContentFingerprint, precomputedFingerprint);
+
+        private bool TryGetOriginalIndexBuildMesh(
+            int index,
+            out MeasuredMeshResponse mesh,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+        {
+            if (TryGetBuildMesh(index, out mesh, out _, verifyContentFingerprint, precomputedFingerprint) && mesh.Index == index)
+                return true;
+            mesh = null!;
+            return false;
+        }
+
+        private bool IsBuildEntryUnchanged(
+            int index,
+            AllocationSnapshot current,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+            => index >= 0 &&
+               index < current.EntrySettings.Length &&
+               TryGetBuildMesh(index, out _, out var capturedSettings, verifyContentFingerprint, precomputedFingerprint) &&
+               capturedSettings != null &&
+               capturedSettings == current.EntrySettings[index];
+
+        private bool TryGetCachedOnDemandMesh(
+            int index,
+            AllocationSnapshot current,
+            out MeasuredMeshResponse mesh,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
+        {
+            mesh = null!;
+            if (index < 0 || index >= current.EntrySettings.Length || index >= Target.Entries.Count) return false;
+            var entry = Target.Entries[index];
+            var renderer = entry.GetTargetRenderer(Target);
+            var uncutSource = renderer != null ? RendererUtility.GetMesh(renderer) : null;
+            if (renderer == null || uncutSource == null) return false;
+            var rendererId = renderer.GetInstanceID();
+            if (!onDemandMeshes.TryGetValue(rendererId, out var cached)) return false;
+            var currentFingerprint = verifyContentFingerprint
+                ? precomputedFingerprint ?? SourceMeshRevision.ComputeContentFingerprint(uncutSource)
+                : ((ulong H1, ulong H2)?)null;
+            if (cached.externalRevision != externalInputRevision ||
+                cached.sourceRevision != SourceMeshRevision.Capture(uncutSource) ||
+                cached.entrySettings != current.EntrySettings[index] ||
+                !cached.response.MatchesIdentity(renderer, uncutSource, entry.RendererObjectReference.referencePath, verifyContentFingerprint, currentFingerprint) ||
+                (verifyContentFingerprint && cached.sourceFingerprint.HasValue && currentFingerprint != cached.sourceFingerprint))
             {
                 cached.response.Dispose();
-                onDemandMeshes.Remove(index);
+                onDemandMeshes.Remove(rendererId);
                 return false;
             }
             mesh = cached.response;
@@ -369,22 +612,42 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject) &&
             RendererUtility.GetMesh(renderer) is { } mesh && mesh.GetTriangleCount() > 0;
 
-        private bool CanCreateOnDemandMesh(int index) => !CanRequestPreviewOutput(index) &&
-            index >= 0 && index < Target.Entries.Count && Target.Entries[index].Enabled &&
-            HasCurrentBuildMesh(index, out _) &&
-            Target.Entries[index].GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+        private bool CanCreateOnDemandMesh(int index)
+            => CanCreateOnDemandMeshCore(index, verifyContentFingerprint: false, precomputedFingerprint: null);
 
-        private bool TryGetExistingEditableMesh(int index, AllocationSnapshot current, out MeasuredMeshResponse mesh)
+        private bool CanCreateOnDemandMeshCore(
+            int index,
+            bool verifyContentFingerprint,
+            (ulong H1, ulong H2)? precomputedFingerprint)
+            => !CanRequestPreviewOutput(index) &&
+               index >= 0 && index < Target.Entries.Count && Target.Entries[index].Enabled &&
+               HasCurrentBuildMesh(index, out _, verifyContentFingerprint, precomputedFingerprint) &&
+               Target.Entries[index].GetTargetRenderer(Target) is { } renderer && RendererUtility.GetMesh(renderer) != null;
+
+        private bool TryGetExistingEditableMesh(
+            int index,
+            AllocationSnapshot current,
+            out MeasuredMeshResponse mesh,
+            bool verifyContentFingerprint = false,
+            (ulong H1, ulong H2)? precomputedFingerprint = null)
         {
-            if (HasMeasuredInputs(current.Settings) && measuredMeshes!.Meshes.TryGetValue(index, out mesh)) return true;
-            if (MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(Target, index, out mesh)) return true;
-            if (HasCurrentBuildMesh(index, out var buildMesh) && IsBuildEntryUnchanged(index, current))
+            if (verifyContentFingerprint && !precomputedFingerprint.HasValue &&
+                index >= 0 && index < Target.Entries.Count &&
+                Target.Entries[index].GetTargetRenderer(Target) is { } renderer &&
+                RendererUtility.GetMesh(renderer) is { } uncutSource)
+            {
+                precomputedFingerprint = SourceMeshRevision.ComputeContentFingerprint(uncutSource);
+            }
+            if (HasMeasuredInputs(current.Settings) && TryGetOriginalIndexBuildMesh(index, out mesh, verifyContentFingerprint, precomputedFingerprint)) return true;
+            if (MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(Target, index, out mesh, verifyContentFingerprint, precomputedFingerprint)) return true;
+            if (HasCurrentBuildMesh(index, out var buildMesh, verifyContentFingerprint, precomputedFingerprint) &&
+                IsBuildEntryUnchanged(index, current, verifyContentFingerprint, precomputedFingerprint))
             {
                 mesh = buildMesh;
                 return true;
             }
-            if (!CanRequestPreviewOutput(index) && HasCurrentBuildMesh(index, out _) &&
-                TryGetCachedOnDemandMesh(index, current, out mesh))
+            if (!CanRequestPreviewOutput(index) && HasCurrentBuildMesh(index, out _, verifyContentFingerprint, precomputedFingerprint) &&
+                TryGetCachedOnDemandMesh(index, current, out mesh, verifyContentFingerprint, precomputedFingerprint))
                 return true;
             mesh = null!;
             return false;
@@ -442,10 +705,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 observedBudget = Target.TargetTriangleCount;
                 observedAutoAdjust = Target.AutoAdjustEnabled;
                 RefreshEntries();
+                lastEntryOrderSignature = CaptureEntryOrderSignature();
             }
         }
 
-        private void RefreshEntries()
+        internal void RefreshEntries()
         {
             if (Target.transform.parent == null)
             {
@@ -454,15 +718,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             try
             {
                 var beforeCount = Target.Entries.Count;
-                var activePreset = beforeCount > 0 ? AvatarProtectionPreset.DetectActiveLevel(Target, lastAppliedPreset) : null;
+                AvatarProtectionPreset.PresetContext? context = null;
+                AvatarProtectionLevel? activePreset = null;
                 if (Target.RefreshEntriesIfNeeded(() =>
                     {
+                        context = AvatarProtectionPreset.CreateContext(Target);
+                        activePreset = beforeCount > 0
+                            ? AvatarProtectionPreset.DetectActiveLevel(Target, context, lastAppliedPreset)
+                            : null;
                         Undo.IncrementCurrentGroup();
                         Undo.RecordObject(Target, Tr("Get entries"));
                     }))
                 {
                     var presetToApply = activePreset ?? AvatarProtectionLevel.Aggressive;
-                    var context = AvatarProtectionPreset.CreateContext(Target);
+                    context ??= AvatarProtectionPreset.CreateContext(Target);
                     for (var i = beforeCount; i < Target.Entries.Count; i++)
                     {
                         AvatarProtectionPreset.ApplyToEntry(context, Target, Target.Entries[i], presetToApply);
@@ -515,7 +784,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 estimateScheduled = false;
                 outputEditScheduled = false;
                 outputEditSerial++;
-                pendingOutputIndex = -1;
+                ClearPendingOutputState();
             });
 
             serializedObject.Update();
@@ -575,8 +844,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 // Nested foldout/toggle changes bubble to the budget foldout too.
                 if (evt.target != evt.currentTarget) return;
-                RefreshPreviewShortfalls(root);
-                RefreshBudgetGuidance(root);
+                RefreshPanelsWithSharedSnapshot(root);
             }
             root.Q<Foldout>("CalculationDetails").RegisterValueChangedCallback(RefreshBudgetPanels);
             root.Q<Foldout>("EstimatesAndBuildDetails").RegisterValueChangedCallback(RefreshBudgetPanels);
@@ -584,12 +852,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 "https://vpm.anatawa12.com/avatar-optimizer/" + (CurrentLocale == "ja" ? "ja" : "en") + "/docs/reference/remove-mesh-by-blendshape/");
             root.Q<Button>("ShapeChangerGuideButton").clicked += () => Application.OpenURL(
                 "https://modular-avatar.nadena.dev/" + (CurrentLocale == "ja" ? "ja/" : "") + "docs/reference/reaction/shape-changer");
-            root.schedule.Execute(() =>
-            {
-                if (this == null || target == null || root.panel == null) return;
-                RefreshPreviewShortfalls(root);
-                RefreshBudgetGuidance(root);
-            }).Every(500);
+            root.schedule.Execute(() => RefreshInspectorOnPollTick(root)).Every(500);
 
             void ApplyProtectionPreset(AvatarProtectionLevel level)
             {
@@ -753,8 +1016,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             analyzeNdmfBuildButton.clicked += () =>
             {
                 AnalyzeNdmfBuild(analyzeNdmfBuildButton);
-                RefreshPreviewShortfalls(root);
-                RefreshBudgetGuidance(root);
+                RefreshPanelsWithSharedSnapshot(root);
             };
             void RemoveInvalidEntries()
             {
@@ -789,7 +1051,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Undo.CollapseUndoOperations(undoGroup);
                 reversibleEditUndoGroups.Add(undoGroup);
                 Undo.IncrementCurrentGroup();
-                expandedEntries.Clear();
+                InvalidateStructuralEditorState(clearExpanded: true);
                 serializedObject.Update();
                 entriesListView.Rebuild();
                 RefreshBudgetGuidance(root);
@@ -896,6 +1158,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             root.TrackSerializedObjectValue(serializedObject, _ =>
             {
                 if (this == null || target == null) return;
+                ReconcileEntryStructureIfChanged();
                 RefreshEntryRows(root);
                 RefreshBudgetGuidance(root);
                 if (MeshUvPreviewWindow.HasOpenWindow())
@@ -908,8 +1171,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             LocalizationProvider.Bind(root, () =>
             {
                 if (this == null || target == null) return;
-                RefreshPreviewShortfalls(root);
-                RefreshBudgetGuidance(root);
+                hasLastIdlePollHash = false;
+                RefreshPanelsWithSharedSnapshot(root);
                 RefreshAllMeshesAlgorithm();
                 targetTriangleCountPresetDropdownField.SetValueWithoutNotify(
                     TargetTriangleCountPresetValueToName.TryGetValue(TargetTriangleCountProperty.intValue, out var preset)

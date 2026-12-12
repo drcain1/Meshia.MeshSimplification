@@ -19,6 +19,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     {
         private void ConfigureEntriesListView(VisualElement root, ListView entriesListView)
         {
+            entriesListView.itemIndexChanged += (_, _) =>
+            {
+                if (this == null || target == null) return;
+                serializedObject.Update();
+                InvalidateStructuralEditorState(clearExpanded: true);
+                RefreshEntryRows(root);
+                RefreshBudgetGuidance(root);
+            };
+
             entriesListView.bindItem = (itemElement, index) =>
             {
                 if (target == null || index < 0 || index >= Target.Entries.Count) return;
@@ -302,7 +311,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var skin = entry.Options.SkinningProtection;
             var weights = skin.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming or SkinningProtectionPolicy.On ||
                 (skin.Policy == SkinningProtectionPolicy.Legacy && skin.Enabled);
-            return weights && (entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem || skin.PreserveJointTransitions);
+            var faQem = entry.Options.FaQem.Effective;
+            var geometry = entry.Options.PreserveBorderEdges &&
+                (entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem ||
+                 (faQem.PreserveAttributeSeams &&
+                  faQem.MinNormalDot >= MeshSimplifierOptions.ConservativeAvatar.FaQem.MinNormalDot - 1e-6f));
+            return weights && geometry && (entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem || skin.PreserveJointTransitions);
         }
 
         private void CycleMeshProtection(int index)
@@ -329,27 +343,62 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             else if (!HasFullProtection(entry))
             {
                 // Yellow -> green (1 click): promote to at least Conservative geometry + deformation protection,
-                // preserving any tighter user-customized limits.
+                // preserving any tighter user-customized limits (including explicit zero skinning tolerances).
                 var conservative = MeshSimplifierOptions.ConservativeAvatar;
                 var skinDefault = conservative.SkinningProtection;
+                var policyProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy));
+                var strengthProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength));
+                var maxDistProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance));
+                var maxDiscProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight));
+                var isLegacyUninitializedSkin = policyProp.intValue == (int)SkinningProtectionPolicy.Legacy &&
+                    strengthProp.floatValue <= 0f && maxDistProp.floatValue == 0f && maxDiscProp.floatValue == 0f;
+
                 disabled.boolValue = false;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue = (int)SkinningProtectionPolicy.AutoDeforming;
+                optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.PreserveBorderEdges)).boolValue = true;
+                policyProp.intValue = (int)SkinningProtectionPolicy.AutoDeforming;
                 skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = false;
                 skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = true;
 
-                var strengthProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength));
-                if (strengthProp.floatValue < skinDefault.Strength)
+                if (isLegacyUninitializedSkin)
+                {
                     strengthProp.floatValue = skinDefault.Strength;
-
-                var maxDistProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance));
-                if (maxDistProp.floatValue <= 0f || maxDistProp.floatValue > skinDefault.MaxWeightDistance)
                     maxDistProp.floatValue = skinDefault.MaxWeightDistance;
-
-                var maxDiscProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight));
-                if (maxDiscProp.floatValue <= 0f || maxDiscProp.floatValue > skinDefault.MaxDiscardedWeight)
                     maxDiscProp.floatValue = skinDefault.MaxDiscardedWeight;
+                }
+                else
+                {
+                    if (strengthProp.floatValue < skinDefault.Strength)
+                        strengthProp.floatValue = skinDefault.Strength;
+                    if (maxDistProp.floatValue < 0f || maxDistProp.floatValue > skinDefault.MaxWeightDistance)
+                        maxDistProp.floatValue = skinDefault.MaxWeightDistance;
+                    if (maxDiscProp.floatValue < 0f || maxDiscProp.floatValue > skinDefault.MaxDiscardedWeight)
+                        maxDiscProp.floatValue = skinDefault.MaxDiscardedWeight;
+                }
 
                 var faQem = optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
+                var versionProp = faQem.FindPropertyRelative("version");
+                if (versionProp != null && versionProp.intValue == 0)
+                {
+                    var faDefault = FaQemOptions.Default;
+                    versionProp.intValue = 1;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.PlaneAreaWeight)).floatValue = faDefault.PlaneAreaWeight;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.BoundaryWeight)).floatValue = faDefault.BoundaryWeight;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.NormalWeight)).floatValue = faDefault.NormalWeight;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.AreaWeight)).floatValue = faDefault.AreaWeight;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.UseInverseAreaWeighting)).boolValue = faDefault.UseInverseAreaWeighting;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.PreserveAttributeSeams)).boolValue = faDefault.PreserveAttributeSeams;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot)).floatValue = faDefault.MinNormalDot;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation)).floatValue = faDefault.MaxSurfaceDeviation;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvEnabled)).boolValue = faDefault.ExperimentalUvEnabled;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalJointUv)).boolValue = faDefault.ExperimentalJointUv;
+                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvWeight)).floatValue = faDefault.ExperimentalUvWeight;
+                }
+
+                faQem.FindPropertyRelative(nameof(FaQemOptions.PreserveAttributeSeams)).boolValue = true;
+                var minNormalDotProp = faQem.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot));
+                if (minNormalDotProp.floatValue < conservative.FaQem.MinNormalDot)
+                    minNormalDotProp.floatValue = conservative.FaQem.MinNormalDot;
+
                 var devProp = faQem.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation));
                 if (devProp.floatValue <= 0f || devProp.floatValue > conservative.FaQem.MaxSurfaceDeviation)
                     devProp.floatValue = conservative.FaQem.MaxSurfaceDeviation;
@@ -611,20 +660,45 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var output = -1;
             var measured = false;
             var canEdit = false;
-            var pending = pendingOutputIndex == index;
+            var pending = IsPendingOutputFor(index, targetRenderer);
             var tooltip = Tr("Analyze Build to measure this mesh before editing its output.");
             var markerColor = EditorGUIUtility.isProSkin ? new Color(.35f, .68f, 1f) : new Color(.08f, .35f, .65f);
             var hasBuildMesh = HasCurrentBuildMesh(index, out var buildMesh);
             var entryUnchanged = hasBuildMesh && IsBuildEntryUnchanged(index, current);
             var usePreview = CanRequestPreviewOutput(index);
-            if (entry.Enabled && TryGetBuildAnalysisResult(Target, out var result) &&
-                string.IsNullOrEmpty(result.Error) && result.Allocations is { } baseline &&
-                index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0)
+            BuildAnalysisResult result = default;
+            AllocationSnapshot? baseline = null;
+            var hasAnalysisBaseline = entry.Enabled && TryGetBuildAnalysisResult(Target, out result) &&
+                string.IsNullOrEmpty(result.Error) && result.Allocations != null;
+            if (hasAnalysisBaseline) baseline = result.Allocations;
+            var baselineIndex = -1;
+            if (baseline != null)
             {
-                // Never replace stale output with a raw simplifier request.
-                output = baseline.Outputs[index];
-                var compatible = baseline.Settings == current.Settings;
+                if (index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0 &&
+                    (baseline.Settings == current.Settings ||
+                     (index < baseline.EntrySettings.Length && index < current.EntrySettings.Length &&
+                      HasSameRendererReference(baseline.EntrySettings[index], current.EntrySettings[index]))))
+                {
+                    baselineIndex = index;
+                }
+                else if (index < current.EntrySettings.Length)
+                {
+                    var currentRefPath = ExtractReferencePathFromEntrySettings(current.EntrySettings[index]);
+                    if (baseline.TryGetFirstValidBaselineIndex(currentRefPath, out var matchedIndex))
+                    {
+                        baselineIndex = matchedIndex;
+                    }
+                }
+            }
+            if (entry.Enabled && (baselineIndex >= 0 || hasBuildMesh))
+            {
+                var compatible = baseline != null && baselineIndex == index && baseline.Settings == current.Settings;
                 var hasInputs = compatible && HasMeasuredInputs(current.Settings);
+                if (baseline != null && baselineIndex >= 0)
+                {
+                    // Never replace stale output with a raw simplifier request.
+                    output = baseline.Outputs[baselineIndex];
+                }
                 if ((hasInputs || entryUnchanged) && hasBuildMesh)
                 {
                     canEdit = true;
@@ -640,15 +714,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         measured = true;
                     }
                 }
-                if (!measured && compatible && IsAnalysisCurrent(result, current) && baseline.Counts[index] == count)
+                if (!measured && compatible && baseline != null && IsAnalysisCurrent(result, current) && baseline.Counts[index] == count)
                     measured = true;
-                pending |= hasInputs && count != baseline.Counts[index] && !measured &&
+                pending |= hasInputs && baseline != null && baselineIndex == index && count != baseline.Counts[index] && !measured &&
                     failedEstimate != string.Join(",", current.Counts);
                 tooltip = measured
                     ? Format("Output: {0:N0}\nBefore other build tools run.", output)
-                    : Tr("This measurement is out of date. Analyze Build to update it.");
-                if (measured && output != baseline.Outputs[index])
-                    tooltip += "\n" + Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[index], output);
+                    : output >= 0
+                        ? Tr("This measurement is out of date. Analyze Build to update it.")
+                        : tooltip;
+                if (measured && baseline != null && baselineIndex >= 0 && output != baseline.Outputs[baselineIndex])
+                    tooltip += "\n" + Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[baselineIndex], output);
                 if (measured && !canEdit)
                     tooltip += "\n" + Tr("Analyze Build to refresh measurements before editing output.");
             }
@@ -659,7 +735,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     output = liveOutput;
                     measured = true;
-                    pending = pendingOutputIndex == index;
+                    pending = IsPendingOutputFor(index, targetRenderer);
                     tooltip = Format("Output: {0:N0}\nBefore other build tools run.", output);
                 }
                 else if (!measured)
@@ -667,7 +743,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     pending = true;
                     if (output < 0 && entry.GetTargetRenderer(Target) is { } renderer &&
                         !PreviewActivity.IsPending(renderer) &&
-                        MeshiaCascadingAvatarMeshSimplifierPreview.TriangleCountCache.TryGetValue(renderer, out var preview))
+                        MeshiaCascadingAvatarMeshSimplifierPreview.TryGetCurrentTriangleCount(renderer, out var preview))
                         output = preview.simplified;
                 }
             }
@@ -690,7 +766,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 else markerColor = EditorGUIUtility.isProSkin ? new Color(.7f, .7f, .7f) : new Color(.4f, .4f, .4f);
             }
             if (hint != null) SetMarkerColor(hint, markerColor);
-            var displayed = pendingOutputIndex == index ? pendingOutputCount : output;
+            var displayed = IsPendingOutputFor(index, targetRenderer) ? pendingOutputCount : output;
             if (displayed >= 0)
             {
                 slider?.SetValueWithoutNotify(displayed);

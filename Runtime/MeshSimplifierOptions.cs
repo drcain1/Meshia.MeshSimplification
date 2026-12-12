@@ -162,7 +162,22 @@ namespace Meshia.MeshSimplification
 
         public readonly override int GetHashCode()
         {
-            return HashCode.Combine(AllowUnsafeGeometry, PreserveBorderEdges, PreserveSurfaceCurvature, MinNormalDot, SkinningProtection, FaQem, CutOverlapVertexRanges);
+            var baseHash = HashCode.Combine(
+                AllowUnsafeGeometry,
+                PreserveBorderEdges,
+                PreserveSurfaceCurvature,
+                UseBarycentricCoordinateInterpolation,
+                EnableSmartLink,
+                MinNormalDot,
+                SkinningProtection,
+                FaQem);
+            return HashCode.Combine(
+                baseHash,
+                VertexLinkDistance,
+                VertexLinkMinNormalDot,
+                VertexLinkColorDistance,
+                VertexLinkUvDistance,
+                CutOverlapVertexRanges);
         }
 
         public static bool operator ==(MeshSimplifierOptions left, MeshSimplifierOptions right)

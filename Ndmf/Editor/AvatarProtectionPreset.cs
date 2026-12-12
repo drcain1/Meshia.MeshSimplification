@@ -57,9 +57,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         // Minimum dominant-vertex ratio for clothing/accessories actively driven by VRChat PhysBones
         // (skirts, swaying coats, ribbons, tails) without catching slight hip/butt weight bleed on tights.
         private const double DominantPhysBoneThreshold = 0.10d;
-        // Minimum ratio of multi-bone blended vertices (secondary weight >= 0.05) required for
-        // PhysBoneClothing so rigid dangling props (e.g. halos, rigid earrings) fall through to
-        // standard Clothing/Rigid rather than burning triangles under AutoDeforming.
+        // Minimum ratio of multi-bone blended vertices with meaningful PhysBone influence (>= 0.05)
+        // required for PhysBoneClothing so rigid dangling props (e.g. halos, rigid earrings) — even
+        // when combined with unrelated blended cloth — fall through to standard Clothing/Rigid rather
+        // than burning triangles under AutoDeforming.
         private const float BlendedSecondaryWeightThreshold = 0.05f;
         private const double MinBlendedPhysBoneRatio = 0.01d;
         // Minimum blended vertices spanning a humanoid knee (UpperLeg <-> LowerLeg) or elbow
@@ -236,12 +237,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return role;
         }
 
+        internal static int DetectActiveLevelCallCount;
+        internal static int ClassifyRendererCallCount;
+
         internal static AvatarProtectionLevel? DetectActiveLevel(
             MeshiaCascadingAvatarMeshSimplifier component,
             AvatarProtectionLevel? preferredOnTie = null)
         {
             if (component == null || component.Entries == null || component.Entries.Count == 0) return null;
-            var context = CreateContext(component);
+            return DetectActiveLevel(component, CreateContext(component), preferredOnTie);
+        }
+
+        internal static AvatarProtectionLevel? DetectActiveLevel(
+            MeshiaCascadingAvatarMeshSimplifier component,
+            PresetContext context,
+            AvatarProtectionLevel? preferredOnTie = null)
+        {
+            if (component == null || component.Entries == null || component.Entries.Count == 0) return null;
+            DetectActiveLevelCallCount++;
             var validEntries = new List<(MeshiaCascadingAvatarMeshSimplifierRendererEntry Entry, Renderer? Renderer, AvatarMeshRole Role)>();
             foreach (var entry in component.Entries)
             {
@@ -424,6 +437,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         internal static AvatarMeshRole ClassifyRenderer(PresetContext context, Renderer? renderer)
         {
+            ClassifyRendererCallCount++;
             if (renderer == null) return AvatarMeshRole.FallbackProtected;
             var mesh = RendererUtility.GetMesh(renderer);
             if (mesh == null || !mesh.isReadable) return AvatarMeshRole.FallbackProtected;
@@ -447,7 +461,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             var boneCount = bones != null ? bones.Length : 0;
-            var mappedBones = boneCount > 0 ? new Transform?[boneCount] : Array.Empty<Transform?>();
             var humanMapping = boneCount > 0 ? new int[boneCount] : Array.Empty<int>();
             var isHandBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
             var isFingerBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
@@ -459,7 +472,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 var raw = bones![i];
                 var mapped = AutomaticJointProtection.ResolveMappedBone(raw, context.ClothingBoneMap);
-                mappedBones[i] = mapped;
                 if (mapped != null && context.HumanoidByTransform.TryGetValue(mapped, out var hb))
                 {
                     humanMapping[i] = (int)hb;
@@ -504,7 +516,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var anyHandVertices = 0;
             var headVertices = 0;
             var domPhysBoneVertices = 0;
-            var blendedVertices = 0;
+            var blendedPhysBoneVertices = 0;
             var limbJointBlendedVertices = 0;
             var offset = 0;
 
@@ -517,6 +529,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var secondWeight = 0f;
                 var vertexHasHand = false;
                 var headWeight = 0f;
+                var physBoneWeight = 0f;
                 byte vertexLimbMask = 0;
                 for (var k = 0; k < count; k++)
                 {
@@ -538,11 +551,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     }
                     if (isHandBone[bw.boneIndex]) vertexHasHand = true;
                     if (isUnderHead[bw.boneIndex]) headWeight += bw.weight;
+                    if (isPhysBone[bw.boneIndex]) physBoneWeight += bw.weight;
                     if (bw.weight >= BlendedSecondaryWeightThreshold) vertexLimbMask |= limbMask[bw.boneIndex];
                 }
                 if (vertexHasHand) anyHandVertices++;
                 if (headWeight >= 0.5f) headVertices++;
-                if (secondWeight >= BlendedSecondaryWeightThreshold) blendedVertices++;
+                if (physBoneWeight >= BlendedSecondaryWeightThreshold && secondWeight >= BlendedSecondaryWeightThreshold)
+                    blendedPhysBoneVertices++;
                 if ((vertexLimbMask & 0x03) == 0x03 || (vertexLimbMask & 0x0C) == 0x0C ||
                     (vertexLimbMask & 0x30) == 0x30 || (vertexLimbMask & 0xC0) == 0xC0)
                     limbJointBlendedVertices++;
@@ -586,7 +601,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             if (usedBones.Count >= 2 && vertexCount > 0 &&
                 (double)domPhysBoneVertices / vertexCount >= DominantPhysBoneThreshold &&
-                (double)blendedVertices / vertexCount >= MinBlendedPhysBoneRatio)
+                (double)blendedPhysBoneVertices / vertexCount >= MinBlendedPhysBoneRatio)
                 return AvatarMeshRole.PhysBoneClothing;
 
             if (usedBones.Count >= 2 && vertexCount > 0 &&

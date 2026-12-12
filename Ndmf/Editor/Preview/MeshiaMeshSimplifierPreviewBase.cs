@@ -16,6 +16,32 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
     {
         public static readonly Dictionary<Renderer, (int proxy, int simplified)> TriangleCountCache = new();
         private static readonly Dictionary<Renderer, Node> TriangleCountOwners = new();
+        private static readonly Dictionary<Renderer, SourceMeshRevision> TriangleCountRevisions = new();
+
+        internal static bool TryGetCurrentTriangleCount(Renderer renderer, out (int proxy, int simplified) count)
+        {
+            count = default;
+            if (renderer == null || !TriangleCountCache.TryGetValue(renderer, out count)) return false;
+            if (TriangleCountRevisions.TryGetValue(renderer, out var recordedRevision) && recordedRevision.IsValid)
+            {
+                var liveRevision = SourceMeshRevision.Capture(RendererUtility.GetMesh(renderer));
+                if (liveRevision != recordedRevision)
+                {
+                    InvalidateTriangleCount(renderer);
+                    count = default;
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static void InvalidateTriangleCount(Renderer? renderer)
+        {
+            if (renderer == null) return;
+            TriangleCountCache.Remove(renderer);
+            TriangleCountOwners.Remove(renderer);
+            TriangleCountRevisions.Remove(renderer);
+        }
         public static TogglablePreviewNode PreviewControlNode { get; } = TogglablePreviewNode.Create(
             () => typeof(TDerived).Name, qualifiedName: typeof(TDerived).FullName);
         private static readonly TogglablePreviewNode[] PreviewControlNodes = { PreviewControlNode };
@@ -71,9 +97,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 // Targets only change the stopping count. Cuts and overlap regions
                 // remain valid until their observations, upstream geometry or pose change.
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
-                if (previous != null && changes == 0 && previous.Inputs.CanReuse(renderers, originals, supportsCuts, poses))
+                var originalRevisions = pairs.Select(p => SourceMeshRevision.Capture(RendererUtility.GetMesh(p.Item1))).ToArray();
+                var proxyRevisions = originals.Select(SourceMeshRevision.Capture).ToArray();
+                if (previous != null && changes == 0 &&
+                    previous.Inputs.CanReuse(renderers, originals, originalRevisions, proxyRevisions, supportsCuts, poses))
                     prepared = previous.Inputs.Retain();
-                else prepared = new Prepared(pairs, originals, supportsCuts, settings, poses);
+                else prepared = new Prepared(pairs, originals, originalRevisions, proxyRevisions, supportsCuts, settings, poses);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
@@ -181,6 +210,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             {
                 TriangleCountCache.Remove(key);
                 TriangleCountOwners.Remove(key);
+                TriangleCountRevisions.Remove(key);
             }
         }
 
@@ -249,16 +279,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             internal readonly List<CutMeshPreparation> Inputs = new();
             internal readonly CutOverlapProtection.Protection[] Protections;
             internal readonly Mesh[] Originals;
+            internal readonly SourceMeshRevision[] OriginalRevisions;
+            private readonly SourceMeshRevision[] proxyRevisions;
             private readonly Renderer[] renderers;
             private readonly bool[] supportsCuts;
             private readonly Pose[] poses;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
-            internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, bool[] supports,
-                Settings[] settings, Pose[] poses)
+            internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
+                SourceMeshRevision[] proxyRevisions, bool[] supports, Settings[] settings, Pose[] poses)
             {
-                Originals = originals; supportsCuts = supports; this.poses = poses;
+                Originals = originals; OriginalRevisions = originalRevisions; this.proxyRevisions = proxyRevisions;
+                supportsCuts = supports; this.poses = poses;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
                 {
@@ -281,9 +314,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                 }
                 catch { Dispose(); throw; }
             }
-            internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals, bool[] supports, Pose[] currentPoses) =>
+            internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals, SourceMeshRevision[] currentOriginalRevisions,
+                SourceMeshRevision[] currentProxyRevisions, bool[] supports, Pose[] currentPoses) =>
                 !Context.IsInvalidated && renderers.SequenceEqual(currentRenderers) &&
-                Originals.SequenceEqual(originals) && supportsCuts.SequenceEqual(supports) &&
+                Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&
+                proxyRevisions.SequenceEqual(currentProxyRevisions) && supportsCuts.SequenceEqual(supports) &&
                 poses.Length == currentPoses.Length && poses.Select((p, i) => p.Same(currentPoses[i])).All(same => same);
             internal Task<MeshSimplifier.FaQemReplay> GetReplay(int index, Settings settings)
             {
@@ -362,9 +397,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     var originalMesh = Inputs.Originals[i];
                     var inputMesh = Inputs.Inputs[i].Mesh;
                     if (originalMesh == null || inputMesh == null) continue;
+                    var recordedOriginalRevision = Inputs.OriginalRevisions[i];
+                    if (recordedOriginalRevision.IsValid &&
+                        SourceMeshRevision.Capture(RendererUtility.GetMesh(renderer)) != recordedOriginalRevision)
+                    {
+                        InvalidateTriangleCount(renderer);
+                        continue;
+                    }
                     var simplifiedCount = output.Mesh.GetTriangleCount();
                     TriangleCountCache[renderer] = (originalMesh.GetTriangleCount(), simplifiedCount);
                     TriangleCountOwners[renderer] = this;
+                    TriangleCountRevisions[renderer] = recordedOriginalRevision;
                     var index = i;
                     if (publishers[i]?.Invoke(Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
                         inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount) is { } measurement)
@@ -392,6 +435,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
                     {
                         TriangleCountOwners.Remove(renderer);
                         TriangleCountCache.Remove(renderer);
+                        TriangleCountRevisions.Remove(renderer);
                     }
                 }
                 foreach (var measurement in measurements) measurement.Dispose();

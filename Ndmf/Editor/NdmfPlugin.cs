@@ -27,7 +27,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         // simplified meshes directly (~1 ms) while keeping fresh assets isolated.
         internal sealed class AnalysisBuildSession : IDisposable
         {
-            private readonly struct OutputKey : IEquatable<OutputKey>
+            internal readonly struct OutputKey : IEquatable<OutputKey>
             {
                 private readonly MeshContentFingerprint fullHash;
                 private readonly MeshSimplificationTarget target;
@@ -60,7 +60,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             private readonly Dictionary<OutputKey, (Mesh Mesh, FaQemCountProfile? Profile)> outputs = new();
             internal readonly bool RecordFullProfilesForFullDetail;
             internal readonly bool CacheOutputs;
+            internal int FullOutputFingerprintCallCount { get; private set; }
+            internal int OutputKeyArrayAllocations { get; private set; }
             private bool disposed;
+
+            internal void RecordOutputKeyArrayAllocation() => OutputKeyArrayAllocations++;
 
             internal AnalysisBuildSession(bool recordFullProfilesForFullDetail, bool cacheOutputs)
             {
@@ -68,7 +72,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 CacheOutputs = cacheOutputs;
             }
 
-            private static MeshContentFingerprint ResolveFullHash(Mesh source, MeshContentFingerprint geometryHash)
+            private MeshContentFingerprint ResolveFullHash(Mesh source, MeshContentFingerprint geometryHash)
             {
                 if (EditorUtility.IsPersistent(source))
                 {
@@ -80,6 +84,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                             geometryHash.H2 ^ ((id + 1UL) * 0xBF58476D1CE4E5B9UL));
                     }
                 }
+                FullOutputFingerprintCallCount++;
                 return MeshContentFingerprint.ComputeFullOutputFingerprint(source, geometryHash);
             }
 
@@ -92,11 +97,26 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 ProtectedVertexSelection? protection,
                 out Mesh clonedOutput,
                 out FaQemCountProfile? profile)
+                => TryReuseOutput(source, geometryHash, target, options, preserveBones, protection,
+                    out _, out clonedOutput, out profile);
+
+            internal bool TryReuseOutput(
+                Mesh source,
+                MeshContentFingerprint geometryHash,
+                MeshSimplificationTarget target,
+                MeshSimplifierOptions options,
+                BitArray? preserveBones,
+                ProtectedVertexSelection? protection,
+                out OutputKey? computedKey,
+                out Mesh clonedOutput,
+                out FaQemCountProfile? profile)
             {
+                computedKey = null;
                 clonedOutput = null!;
                 profile = null;
                 if (disposed || !CacheOutputs || outputs.Count == 0) return false;
                 var key = new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                computedKey = key;
                 if (!outputs.TryGetValue(key, out var cached) || cached.Mesh == null) return false;
                 clonedOutput = UnityEngine.Object.Instantiate(cached.Mesh);
                 clonedOutput.name = cached.Mesh.name;
@@ -104,6 +124,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 profile = cached.Profile;
                 return true;
             }
+
+            internal bool TryReuseOutput(
+                Mesh source,
+                MeshSimplificationTarget target,
+                MeshSimplifierOptions options,
+                BitArray? preserveBones,
+                ProtectedVertexSelection? protection,
+                out OutputKey? computedKey,
+                out Mesh clonedOutput,
+                out FaQemCountProfile? profile)
+                => TryReuseOutput(source, MeshContentFingerprint.Compute(source), target, options, preserveBones, protection,
+                    out computedKey, out clonedOutput, out profile);
+
+            internal void StoreOutput(
+                Mesh source,
+                MeshSimplificationTarget target,
+                MeshSimplifierOptions options,
+                BitArray? preserveBones,
+                ProtectedVertexSelection? protection,
+                Mesh simplified,
+                FaQemCountProfile? profile,
+                OutputKey? precomputedKey = null)
+                => StoreOutput(source, MeshContentFingerprint.Compute(source), target, options, preserveBones, protection,
+                    simplified, profile, precomputedKey);
 
             internal void StoreOutput(
                 Mesh source,
@@ -113,10 +157,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 Mesh simplified,
-                FaQemCountProfile? profile)
+                FaQemCountProfile? profile,
+                OutputKey? precomputedKey = null)
             {
                 if (disposed || !CacheOutputs || simplified == null) return;
-                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                var key = precomputedKey ?? new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
                 if (outputs.TryGetValue(key, out var existing) && existing.Mesh != null)
                     UnityEngine.Object.DestroyImmediate(existing.Mesh);
                 var template = UnityEngine.Object.Instantiate(simplified);
@@ -309,31 +354,39 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                             var profiles = new List<FaQemCountProfile?>(works.Count);
                             var session = ActiveAnalysisSession;
                             var recordFull = session == null || session.RecordFullProfilesForFullDetail;
+                            var cacheOutputs = session != null && session.CacheOutputs;
+                            AnalysisBuildSession.OutputKey?[]? lookupKeys = null;
+                            if (cacheOutputs)
+                            {
+                                lookupKeys = new AnalysisBuildSession.OutputKey?[works.Count];
+                                session!.RecordOutputKeyArrayAllocation();
+                            }
                             MeshSimplifier.SimplifyBatchForAnalysis(
                                 batch,
                                 profiles,
                                 protections,
                                 recordFull,
-                                session == null
+                                !cacheOutputs
                                     ? null
                                     : (idx, geoHash) =>
                                     {
                                         var w = works[idx];
-                                        if (session.TryReuseOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
-                                            out var cloned, out var cachedProfile))
+                                        if (session!.TryReuseOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
+                                            out var computedKey, out var cloned, out var cachedProfile))
                                         {
                                             w.ReplaceSimplified(cloned);
                                             return (true, cachedProfile);
                                         }
+                                        lookupKeys![idx] = computedKey;
                                         return (false, null);
                                     },
-                                session == null
+                                !cacheOutputs
                                     ? null
                                     : (idx, geoHash, profile) =>
                                     {
                                         var w = works[idx];
-                                        session.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
-                                            w.Simplified, profile);
+                                        session!.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
+                                            w.Simplified, profile, lookupKeys![idx]);
                                     });
                             for (var i = 0; i < works.Count; i++) works[i].CountProfile = profiles[i];
                         }

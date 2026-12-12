@@ -16,13 +16,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             var current = CaptureAllocations();
             if (s_analysisInProgress || index < 0 || index >= Target.Entries.Count || !Target.Entries[index].Enabled) return;
-            var hasMeasurement = TryGetExistingEditableMesh(index, current, out var mesh);
-            if (!hasMeasurement && !CanRequestPreviewOutput(index) && !CanCreateOnDemandMesh(index)) return;
+            var targetRenderer = Target.Entries[index].GetTargetRenderer(Target);
+            var targetSource = targetRenderer != null ? RendererUtility.GetMesh(targetRenderer) : null;
+            if (targetRenderer == null || targetSource == null) return;
+            var targetSourceFingerprint = SourceMeshRevision.ComputeContentFingerprint(targetSource);
+            var hasMeasurement = TryGetExistingEditableMesh(index, current, out var mesh,
+                verifyContentFingerprint: true, precomputedFingerprint: targetSourceFingerprint);
+            if (!hasMeasurement && !CanRequestPreviewOutput(index) &&
+                !CanCreateOnDemandMeshCore(index, verifyContentFingerprint: true, precomputedFingerprint: targetSourceFingerprint))
+                return;
             var sourceCount = hasMeasurement ? mesh.SourceCount
                 : TryGetAvailableTriangleCount(Target.Entries[index], out var available) ? available : 0;
             ++outputEditSerial;
             pendingOutputIndex = index;
             pendingOutputCount = Math.Max(0, Math.Min(sourceCount, desired));
+            pendingOutputRenderer = targetRenderer;
+            pendingOutputSource = targetSource;
+            pendingOutputSourceRevision = SourceMeshRevision.Capture(targetSource);
+            pendingOutputSourceFingerprint = targetSourceFingerprint;
             RefreshBackgroundCalculationIndicator(root);
             outputFeedbackIndex = -1;
             RefreshAllocationRows(root, current);
@@ -39,48 +50,146 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 outputEditScheduled = false;
                 if (this == null || target == null || root.panel == null || pendingOutputIndex < 0) return;
+                if (!MatchesPendingOutputIdentity(
+                    pendingOutputIndex,
+                    pendingOutputRenderer,
+                    pendingOutputSource,
+                    pendingOutputSourceRevision,
+                    verifyContentFingerprint: false))
+                {
+                    outputEditSerial++;
+                    ClearPendingOutputState();
+                    RefreshBackgroundCalculationIndicator(root);
+                    if (!s_analysisInProgress) RefreshPanelsWithSharedSnapshot(root);
+                    return;
+                }
                 if (estimateRunning)
                 {
                     ScheduleOutputEdit(root);
                     return;
                 }
-                _ = ApplyOutputEditAsync(root, pendingOutputIndex, pendingOutputCount, outputEditSerial);
+                var index = pendingOutputIndex;
+                var desired = pendingOutputCount;
+                var serial = outputEditSerial;
+                var expectedRenderer = pendingOutputRenderer;
+                var expectedSource = pendingOutputSource;
+                var expectedSourceRevision = pendingOutputSourceRevision;
+                var expectedSourceFingerprint = pendingOutputSourceFingerprint;
+                _ = ApplyOutputEditAsyncCore(
+                    root,
+                    index,
+                    desired,
+                    serial,
+                    expectedRenderer,
+                    expectedSource,
+                    expectedSourceRevision,
+                    expectedSourceFingerprint);
             }).StartingIn(33);
         }
 
-        private async System.Threading.Tasks.Task ApplyOutputEditAsync(VisualElement root, int index, int desired, int serial)
+        private System.Threading.Tasks.Task ApplyOutputEditAsync(VisualElement root, int index, int desired, int serial)
         {
+            var usePendingIdentity = pendingOutputIndex == index && pendingOutputRenderer != null;
+            return ApplyOutputEditAsyncCore(
+                root,
+                index,
+                desired,
+                serial,
+                usePendingIdentity ? pendingOutputRenderer : null,
+                usePendingIdentity ? pendingOutputSource : null,
+                usePendingIdentity ? pendingOutputSourceRevision : default,
+                usePendingIdentity ? pendingOutputSourceFingerprint : null);
+        }
+
+        private async System.Threading.Tasks.Task ApplyOutputEditAsyncCore(
+            VisualElement root,
+            int index,
+            int desired,
+            int serial,
+            Renderer? expectedRenderer,
+            Mesh? expectedSource,
+            SourceMeshRevision expectedSourceRevision,
+            (ulong H1, ulong H2)? expectedSourceFingerprint)
+        {
+            if (this == null || target == null) return;
+            var currentRenderer = index >= 0 && index < Target.Entries.Count ? Target.Entries[index].GetTargetRenderer(Target) : null;
+            var currentSource = currentRenderer != null ? RendererUtility.GetMesh(currentRenderer) : null;
+            var hasExpectedIdentity = expectedRenderer != null || expectedSource != null || expectedSourceRevision.IsValid || expectedSourceFingerprint.HasValue;
+            if (hasExpectedIdentity &&
+                !MatchesPendingOutputIdentity(index, expectedRenderer, expectedSource, expectedSourceRevision, verifyContentFingerprint: false))
+            {
+                if (serial == outputEditSerial)
+                {
+                    outputEditSerial++;
+                    ClearPendingOutputState();
+                    if (root.panel != null && !s_analysisInProgress)
+                        RefreshPanelsWithSharedSnapshot(root);
+                }
+                return;
+            }
+            var entryFingerprint = SourceMeshRevision.ComputeContentFingerprint(currentSource);
+            if (hasExpectedIdentity &&
+                !MatchesPendingOutputIdentity(index, expectedRenderer, expectedSource, expectedSourceRevision, expectedSourceFingerprint,
+                    verifyContentFingerprint: true, precomputedFingerprint: entryFingerprint))
+            {
+                Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(currentRenderer);
+                if (serial == outputEditSerial)
+                {
+                    outputEditSerial++;
+                    ClearPendingOutputState();
+                    if (root.panel != null && !s_analysisInProgress)
+                        RefreshPanelsWithSharedSnapshot(root);
+                }
+                return;
+            }
             var starting = CaptureAllocations();
-            if (!TryGetOrCreateEditableMesh(index, starting, out var mesh))
+            if (!TryGetOrCreateEditableMeshCore(index, starting, out var mesh, precomputedFingerprint: entryFingerprint))
             {
                 // Keep the user's latest request while protection changes rebuild
                 // the preview. Never invert the old protection's count curve.
-                if (serial == outputEditSerial && CanRequestPreviewOutput(index)) ScheduleOutputEdit(root);
+                if (serial == outputEditSerial &&
+                    MatchesPendingOutputIdentity(index, expectedRenderer, expectedSource, expectedSourceRevision, expectedSourceFingerprint,
+                        verifyContentFingerprint: true, precomputedFingerprint: entryFingerprint) &&
+                    CanRequestPreviewOutput(index))
+                {
+                    ScheduleOutputEdit(root);
+                }
                 else if (serial == outputEditSerial)
                 {
-                    pendingOutputIndex = -1;
+                    ClearPendingOutputState();
                     if (this != null && target != null && root.panel != null && !s_analysisInProgress)
                         RefreshBudgetGuidance(root);
                 }
                 return;
             }
+            var targetRenderer = expectedRenderer ?? currentRenderer;
+            var targetSource = expectedSource ?? currentSource;
+            var targetSourceRevision = expectedSourceRevision.IsValid ? expectedSourceRevision : SourceMeshRevision.Capture(targetSource);
+            var targetSourceFingerprint = expectedSourceFingerprint ?? entryFingerprint;
             var budget = Target.TargetTriangleCount;
             var reserve = Target.BuildTriangleReserve;
             var autoAdjust = Target.AutoAdjustEnabled;
-            bool Current()
+            bool CurrentFast()
             {
                 if (this == null || target == null || serial != outputEditSerial || s_analysisInProgress ||
-                    !TryGetExistingEditableMesh(index, starting, out var currentMesh) || currentMesh != mesh ||
+                    index < 0 || index >= Target.Entries.Count ||
+                    Target.Entries[index].GetTargetRenderer(Target) != targetRenderer ||
+                    (targetRenderer != null && RendererUtility.GetMesh(targetRenderer) != targetSource) ||
+                    (targetSourceRevision.IsValid && (targetSource == null || SourceMeshRevision.Capture(targetSource) != targetSourceRevision)) ||
+                    !TryGetExistingEditableMesh(index, starting, out var currentMesh, verifyContentFingerprint: false) || currentMesh != mesh ||
                     Target.TargetTriangleCount != budget || Target.BuildTriangleReserve != reserve ||
                     Target.AutoAdjustEnabled != autoAdjust) return false;
                 var snap = CaptureAllocations();
                 return snap.Settings == starting.Settings && snap.Counts.SequenceEqual(starting.Counts);
             }
-            if (!Current())
+            if (!CurrentFast() ||
+                (targetSourceFingerprint.HasValue && entryFingerprint != targetSourceFingerprint) ||
+                !TryGetExistingEditableMesh(index, starting, out var initialMesh, verifyContentFingerprint: true, precomputedFingerprint: entryFingerprint) ||
+                initialMesh != mesh)
             {
                 if (serial == outputEditSerial)
                 {
-                    pendingOutputIndex = -1;
+                    ClearPendingOutputState();
                     if (this != null && target != null && root.panel != null && !s_analysisInProgress)
                         RefreshBudgetGuidance(root);
                 }
@@ -90,8 +199,26 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             try
             {
                 var previous = Target.Entries[index].TargetTriangleCount;
-                var candidate = await MeasuredMeshBudget.FindOutputTargetAsync(mesh, previous, desired, Current);
-                if (!Current()) return;
+                var searchTask = MeasuredMeshBudget.FindOutputTargetAsync(mesh, previous, desired, CurrentFast);
+                var yielded = !searchTask.IsCompleted;
+                var candidate = await searchTask;
+                if (!CurrentFast()) return;
+                if (yielded)
+                {
+                    var commitFingerprint = SourceMeshRevision.ComputeContentFingerprint(targetSource);
+                    if ((targetSourceFingerprint.HasValue && commitFingerprint != targetSourceFingerprint) ||
+                        !TryGetExistingEditableMesh(index, starting, out var finalMesh, verifyContentFingerprint: true, precomputedFingerprint: commitFingerprint) ||
+                        finalMesh != mesh)
+                    {
+                        Preview.MeshiaCascadingAvatarMeshSimplifierPreview.InvalidateTriangleCount(targetRenderer);
+                        if (serial == outputEditSerial)
+                        {
+                            outputEditSerial++;
+                            ClearPendingOutputState();
+                        }
+                        return;
+                    }
+                }
                 var produced = mesh.Outputs[candidate];
                 if (candidate != previous) SetManualAllocation(index, candidate);
                 if (produced != desired)
@@ -112,7 +239,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             finally
             {
                 estimateRunning = false;
-                if (serial == outputEditSerial) pendingOutputIndex = -1;
+                if (serial == outputEditSerial) ClearPendingOutputState();
                 if (this != null && target != null && root.panel != null && !s_analysisInProgress)
                 {
                     RefreshBudgetGuidance(root);
@@ -154,7 +281,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     for (var i = 0; i < starting.Counts.Length; i++)
                     {
                         if (starting.Counts[i] == baseline.Counts[i]) continue;
-                        if (baseline.Outputs[i] < 0 || !inputs.Meshes.TryGetValue(i, out var mesh) ||
+                        if (baseline.Outputs[i] < 0 || !owner.TryGetOriginalIndexBuildMesh(i, out var mesh) ||
                             !mesh.TryGetOutput(starting.Counts[i], out var output)) { known = false; break; }
                         projected += (long)output - baseline.Outputs[i];
                     }
@@ -172,6 +299,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return snap.Settings == starting.Settings && snap.Counts.SequenceEqual(starting.Counts);
             }
 
+            private bool TryGetMesh(out MeasuredMeshResponse mesh)
+            {
+                if (Current() && owner.TryGetOriginalIndexBuildMesh(index, out mesh))
+                    return true;
+                mesh = null!;
+                return false;
+            }
+
             public override Vector2 GetWindowSize() => new(370, 310);
             public override void OnClose() => closed = true;
 
@@ -180,7 +315,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (owner == null || owner.target == null || index < 0 || index >= owner.Target.Entries.Count) return;
                 var entry = owner.Target.Entries[index];
                 GUILayout.Label(entry.GetTargetRenderer(owner.Target)?.name ?? Tr("Mesh output"), EditorStyles.boldLabel);
-                if (!Current() || !inputs!.Meshes.TryGetValue(index, out var mesh))
+                if (!TryGetMesh(out var mesh))
                 {
                     EditorGUILayout.HelpBox(Tr("Analyze Build to refresh this mesh's measurements, then reopen this panel."), MessageType.Info);
                     return;

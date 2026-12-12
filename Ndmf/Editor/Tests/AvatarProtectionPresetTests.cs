@@ -1205,6 +1205,186 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(shortsMesh);
             }
         }
+
+        [Test]
+        public void CombinedRigidPhysBoneAccessoryAndUnrelatedBlendedClothDoesNotQualifyAsPhysBoneClothing()
+        {
+            var root = new GameObject("Combined rigid PhysBone test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var hips = new GameObject("Hips"); hips.transform.SetParent(root.transform);
+            var spine = new GameObject("Spine"); spine.transform.SetParent(hips.transform);
+            var upperLeg = new GameObject("UpperLeg.L"); upperLeg.transform.SetParent(hips.transform);
+            var lowerLeg = new GameObject("LowerLeg.L"); lowerLeg.transform.SetParent(upperLeg.transform);
+            var hand = new GameObject("Hand.L"); hand.transform.SetParent(spine.transform);
+            var hairBone = new GameObject("Hair_Back"); hairBone.transform.SetParent(spine.transform);
+            var charmBone = new GameObject("Charm_PB"); charmBone.transform.SetParent(hips.transform);
+            var pb = charmBone.AddComponent<VRCPhysBone>();
+            pb.rootTransform = charmBone.transform;
+
+            Mesh MakeMesh(string name, int vertCount, System.Func<int, BoneWeight> weightForVertex, int boneCount)
+            {
+                var verts = new Vector3[vertCount];
+                var bws = new BoneWeight[vertCount];
+                for (var i = 0; i < vertCount; i++)
+                {
+                    verts[i] = new Vector3((i % 5) * 0.05f, (i / 5) * 0.05f, (i % 2) * 0.02f);
+                    bws[i] = weightForVertex(i);
+                }
+                var bindposes = new Matrix4x4[boneCount];
+                for (var b = 0; b < boneCount; b++) bindposes[b] = Matrix4x4.identity;
+                return new Mesh
+                {
+                    name = name,
+                    vertices = verts,
+                    triangles = new[] { 0, 1, 2 },
+                    bindposes = bindposes,
+                    boneWeights = bws,
+                };
+            }
+
+            // 1. Combined mesh: 30% rigid PhysBone charm (0% blended on PhysBone verts) + 70% unrelated Hips/Spine blended cloth.
+            var combinedGo = new GameObject("TopWithRigidCharm"); combinedGo.transform.SetParent(root.transform);
+            var combinedSmr = combinedGo.AddComponent<SkinnedMeshRenderer>();
+            var combinedMesh = MakeMesh("TopWithRigidCharm", 40, i => i < 12
+                ? new BoneWeight { boneIndex0 = 2, weight0 = 1f } // 100% rigid PhysBone charm
+                : new BoneWeight { boneIndex0 = 0, weight0 = 0.6f, boneIndex1 = 1, weight1 = 0.4f }, 3); // unrelated Hips/Spine cloth
+            combinedSmr.sharedMesh = combinedMesh;
+            combinedSmr.bones = new[] { hips.transform, spine.transform, charmBone.transform };
+
+            // 2. Genuinely flexing PhysBone garment: 30% vertices blend between Hips and Charm_PB.
+            var flexingGo = new GameObject("FlexingRibbon"); flexingGo.transform.SetParent(root.transform);
+            var flexingSmr = flexingGo.AddComponent<SkinnedMeshRenderer>();
+            var flexingMesh = MakeMesh("FlexingRibbon", 40, i => i < 12
+                ? new BoneWeight { boneIndex0 = 2, weight0 = 0.8f, boneIndex1 = 0, weight1 = 0.2f }
+                : new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 3);
+            flexingSmr.sharedMesh = flexingMesh;
+            flexingSmr.bones = new[] { hips.transform, spine.transform, charmBone.transform };
+
+            // 3. Independent protections must remain intact: LimbClothing, Hands, and Hair.
+            var limbWithCharmGo = new GameObject("TightsWithCharm"); limbWithCharmGo.transform.SetParent(root.transform);
+            var limbWithCharmSmr = limbWithCharmGo.AddComponent<SkinnedMeshRenderer>();
+            var limbWithCharmMesh = MakeMesh("TightsWithCharm", 40, i => i < 10
+                ? new BoneWeight { boneIndex0 = 2, weight0 = 1f } // rigid charm
+                : new BoneWeight { boneIndex0 = 0, weight0 = 0.5f, boneIndex1 = 1, weight1 = 0.5f }, 3); // knee bend
+            limbWithCharmSmr.sharedMesh = limbWithCharmMesh;
+            limbWithCharmSmr.bones = new[] { upperLeg.transform, lowerLeg.transform, charmBone.transform };
+
+            var gloveGo = new GameObject("Glove"); gloveGo.transform.SetParent(root.transform);
+            var gloveSmr = gloveGo.AddComponent<SkinnedMeshRenderer>();
+            var gloveMesh = MakeMesh("Glove", 20, _ => new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 1);
+            gloveSmr.sharedMesh = gloveMesh;
+            gloveSmr.bones = new[] { hand.transform };
+
+            var hairGo = new GameObject("BackLocks"); hairGo.transform.SetParent(root.transform);
+            var hairSmr = hairGo.AddComponent<SkinnedMeshRenderer>();
+            var hairMesh = MakeMesh("BackLocks", 20, _ => new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 1);
+            hairSmr.sharedMesh = hairMesh;
+            hairSmr.bones = new[] { hairBone.transform };
+
+            try
+            {
+                var context = new AvatarProtectionPreset.PresetContext(root);
+                context.HumanoidByTransform[hips.transform] = HumanBodyBones.Hips;
+                context.HumanoidByTransform[spine.transform] = HumanBodyBones.Spine;
+                context.HumanoidByTransform[upperLeg.transform] = HumanBodyBones.LeftUpperLeg;
+                context.HumanoidByTransform[lowerLeg.transform] = HumanBodyBones.LeftLowerLeg;
+                context.HumanoidByTransform[hand.transform] = HumanBodyBones.LeftHand;
+
+                Assert.AreEqual(AvatarMeshRole.Clothing, AvatarProtectionPreset.ClassifyRenderer(context, combinedSmr),
+                    "Rigid PhysBone accessory combined with unrelated blended cloth must not qualify as PhysBoneClothing.");
+                Assert.AreEqual(AvatarMeshRole.PhysBoneClothing, AvatarProtectionPreset.ClassifyRenderer(context, flexingSmr),
+                    "Genuinely blended PhysBone garment must still qualify as PhysBoneClothing.");
+                Assert.AreEqual(AvatarMeshRole.LimbClothing, AvatarProtectionPreset.ClassifyRenderer(context, limbWithCharmSmr),
+                    "Knee-spanning clothing must still receive LimbClothing protection.");
+                Assert.AreEqual(AvatarMeshRole.Hands, AvatarProtectionPreset.ClassifyRenderer(context, gloveSmr),
+                    "Hand meshes must retain Hands protection.");
+                Assert.AreEqual(AvatarMeshRole.Hair, AvatarProtectionPreset.ClassifyRenderer(context, hairSmr),
+                    "Hair-boned meshes must retain Hair protection.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(combinedMesh);
+                Object.DestroyImmediate(flexingMesh);
+                Object.DestroyImmediate(limbWithCharmMesh);
+                Object.DestroyImmediate(gloveMesh);
+                Object.DestroyImmediate(hairMesh);
+            }
+        }
+
+        [TestCase("Conservative", false)]
+        [TestCase("Aggressive", false)]
+        [TestCase("Extreme", false)]
+        [TestCase("Aggressive", true)]
+        public void RefreshEntriesSkipsPresetDetectionWhenUnchangedAndAppliesActivePresetToAddedRenderers(
+            string startingPresetName, bool customizeExisting)
+        {
+            var startingPreset = (AvatarProtectionLevel)System.Enum.Parse(typeof(AvatarProtectionLevel), startingPresetName);
+            var root = new GameObject("Skip preset detect test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var hair = GameObject.CreatePrimitive(PrimitiveType.Cube); hair.name = "Hair_front"; hair.transform.SetParent(root.transform);
+            var outfit = GameObject.CreatePrimitive(PrimitiveType.Cube); outfit.name = "Outfit"; outfit.transform.SetParent(root.transform);
+            var holder = new GameObject("Settings"); holder.transform.SetParent(root.transform);
+            var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            AvatarProtectionPreset.Apply(component, startingPreset);
+            if (customizeExisting)
+            {
+                var custom = component.Entries[1].Options;
+                custom.FaQem.MaxSurfaceDeviation = 0.0003f;
+                component.Entries[1].Options = custom;
+            }
+
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                // 1. Opening the inspector / refreshing an unchanged entry list must skip preset detection entirely.
+                AvatarProtectionPreset.DetectActiveLevelCallCount = 0;
+                AvatarProtectionPreset.ClassifyRendererCallCount = 0;
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                Assert.AreEqual(0, AvatarProtectionPreset.DetectActiveLevelCallCount,
+                    "Opening the inspector with no new renderers must not run DetectActiveLevel.");
+                Assert.AreEqual(0, AvatarProtectionPreset.ClassifyRendererCallCount,
+                    "Opening the inspector with no new renderers must not classify existing renderers.");
+
+                ((MeshiaCascadingAvatarMeshSimplifierEditor)inspector).RefreshEntries();
+                Assert.AreEqual(0, AvatarProtectionPreset.DetectActiveLevelCallCount);
+                Assert.AreEqual(0, AvatarProtectionPreset.ClassifyRendererCallCount);
+
+                // 2. Adding a new renderer runs detection once, preserves existing entries, and applies expected defaults to the new entry.
+                var existing0 = EditorJsonUtility.ToJson(component.Entries[0]);
+                var existing1 = EditorJsonUtility.ToJson(component.Entries[1]);
+
+                var addedOutfit = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                addedOutfit.name = "Jacket";
+                addedOutfit.transform.SetParent(root.transform);
+
+                ((MeshiaCascadingAvatarMeshSimplifierEditor)inspector).RefreshEntries();
+
+                Assert.AreEqual(3, component.Entries.Count);
+                Assert.AreEqual(1, AvatarProtectionPreset.DetectActiveLevelCallCount,
+                    "Adding new entries should run DetectActiveLevel exactly once inside the pre-modification callback.");
+                Assert.AreEqual(existing0, EditorJsonUtility.ToJson(component.Entries[0]),
+                    "Existing entry 0 must remain unchanged.");
+                Assert.AreEqual(existing1, EditorJsonUtility.ToJson(component.Entries[1]),
+                    "Existing entry 1 must remain unchanged.");
+
+                var expectedLevel = customizeExisting ? AvatarProtectionLevel.Aggressive : startingPreset;
+                var expectedContext = AvatarProtectionPreset.CreateContext(component);
+                var addedRenderer = component.Entries[2].RendererObjectReference.Get(component)?.GetComponent<Renderer>();
+                var addedRole = AvatarProtectionPreset.ClassifyRenderer(expectedContext, addedRenderer);
+                AvatarProtectionPreset.ComputeEntryPreset(component.Entries[2], addedRenderer, addedRole, expectedLevel,
+                    out var expectedOptions, out var expectedJoints);
+                Assert.AreEqual(expectedOptions, component.Entries[2].Options,
+                    $"Newly added renderer under {(customizeExisting ? "Custom" : startingPreset.ToString())} must receive {expectedLevel} defaults.");
+                Assert.AreEqual(expectedJoints, component.Entries[2].PreserveJointTransitionsBones);
+            }
+            finally
+            {
+                Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(root);
+            }
+        }
     }
 }
 #endif
