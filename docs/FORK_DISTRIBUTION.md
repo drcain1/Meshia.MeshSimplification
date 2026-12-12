@@ -119,6 +119,56 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.5` hardens FA-QEM simplification/replay caching, closes stale
+in-place mesh edit gaps across build caches and live NDMF previews, deduplicates
+geometry hashing during slider edits so large meshes stay responsive, and fixes
+inspector polling, entry-reordering, and preset-classification edge cases.
+
+- **Runtime FA-QEM & replay cache hardening (`SimplifyJob.FaQem.cs`,
+  `FaQemReplayCache.cs`, `MeshSimplifierOptions.cs`)**: fixes FA-QEM
+  vertex-link hashing and collapse triangle tracking, and hardens replay cache
+  invalidation when geometry or options change.
+- **In-place source mesh validation across build, cut, on-demand, and live
+  preview caches (`MeasuredMeshBudget.cs`, `CutMeshPreparation.cs`,
+  `MeshiaMeshSimplifierPreviewBase.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierPreview.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierEditor*.cs`)**: captures uncut scene mesh
+  revisions (`SourceMeshRevision`) and content fingerprints across build
+  measurements, on-demand responses, `CutMeshPreparation`, live preview nodes,
+  and `TriangleCountCache`; rejects and clears stale measurements immediately on
+  in-place topology or silent vertex edits (even without Undo or `SetDirty`)
+  while preserving legitimate upstream cut counts and slider editability during
+  protection-only cycles.
+- **Deduplicated geometry fingerprinting & faster inspector responsiveness
+  (`MeasuredMeshBudget.cs`, `MeshiaCascadingAvatarMeshSimplifierEditor*.cs`,
+  `NdmfPlugin.cs`)**: reuses one content fingerprint per slider queue and per
+  synchronous multi-trial search, uses O(1) revision checks during
+  `estimateRunning` retries and `FindOutputTargetAsync` trials, and revalidates
+  the fingerprint once before commit after genuine async suspensions (reducing
+  multi-trial slider edits on large meshes from dozens of full-mesh hashes to
+  1-2); caches avatar hierarchy and preset detection to cut idle inspector
+  polling overhead and avoids allocating unused output-key arrays in
+  `AnalysisBuildSession`.
+- **Entry binding, queued edits & preset edge cases
+  (`MeshiaCascadingAvatarMeshSimplifierEditor*.cs`, `AvatarProtectionPreset.cs`)**:
+  keeps cached measurements and queued edits bound to the intended renderer
+  across entry removal, reordering, script reorders during debounce/delayed
+  dispatch, and Undo/Redo, and fixes edge cases in automatic limb-joint clothing
+  detection and role classification.
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and
+passed the full Meshia EditMode test suite (**525 / 525** tests across
+`Meshia.MeshSimplification.Runtime.Tests` [205] and
+`Meshia.MeshSimplification.Ndmf.Editor.Tests` [320], 0 failures, 0 skips, 0
+leaked temporary fixture meshes), including new regression tests for FA-QEM
+topology/replay caching, in-place build and live-preview invalidation,
+fingerprint deduplication across sync/async searches, entry reordering, idle
+polling, and preset classification edge cases. Verified across representative
+multi-outfit NDMF builds and live in-game VRChat dogfooding. `vpm.py
+release-check` and all **14 / 14** distribution tests passed. Hosted Unity CI
+skips Unity tests when license credentials are absent; published archive and
+VPM feed verification remain separate release gates.
+
 Version `1.3.4` refines role-aware protection presets, updates the cascading
 component defaults and protection icon cycle, and adds automatic knee/elbow
 joint protection for limb-spanning clothing so tight garments and gloves deform
