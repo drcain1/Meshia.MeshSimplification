@@ -312,34 +312,56 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var entry = Target.Entries[index];
             var property = EntriesProperty.GetArrayElementAtIndex(index);
             var disabled = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DisableProtections));
-            var skin = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Options))
-                .FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+            var optionsProp = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Options));
+            var skin = optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
             Undo.IncrementCurrentGroup();
             var undoGroup = Undo.GetCurrentGroup();
             var undoName = Tr("Change mesh protection");
             Undo.SetCurrentGroupName(undoName);
-            if (entry.DisableProtections || HasFullProtection(entry))
+            if (entry.DisableProtections)
             {
-                // Gray -> green restores saved geometry settings and enables deformation
-                // protection. Green -> yellow keeps geometry guards but disables deformation.
-                var enable = entry.DisableProtections;
+                // Gray -> yellow: restore saved geometry protection only.
                 disabled.boolValue = false;
-                if (enable &&
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue == 0f &&
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue == 0f &&
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue == 0f)
-                {
-                    var defaults = SkinningProtectionOptions.Default;
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue = defaults.Strength;
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue = defaults.MaxWeightDistance;
-                    skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue = defaults.MaxDiscardedWeight;
-                }
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue =
-                    (int)(enable ? SkinningProtectionPolicy.On : SkinningProtectionPolicy.Off);
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = enable;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = enable;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue = (int)SkinningProtectionPolicy.Off;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = false;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = false;
             }
-            else disabled.boolValue = true;
+            else if (!HasFullProtection(entry))
+            {
+                // Yellow -> green (1 click): promote to at least Conservative geometry + deformation protection,
+                // preserving any tighter user-customized limits.
+                var conservative = MeshSimplifierOptions.ConservativeAvatar;
+                var skinDefault = conservative.SkinningProtection;
+                disabled.boolValue = false;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue = (int)SkinningProtectionPolicy.AutoDeforming;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = false;
+                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = true;
+
+                var strengthProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength));
+                if (strengthProp.floatValue < skinDefault.Strength)
+                    strengthProp.floatValue = skinDefault.Strength;
+
+                var maxDistProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance));
+                if (maxDistProp.floatValue <= 0f || maxDistProp.floatValue > skinDefault.MaxWeightDistance)
+                    maxDistProp.floatValue = skinDefault.MaxWeightDistance;
+
+                var maxDiscProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight));
+                if (maxDiscProp.floatValue <= 0f || maxDiscProp.floatValue > skinDefault.MaxDiscardedWeight)
+                    maxDiscProp.floatValue = skinDefault.MaxDiscardedWeight;
+
+                var faQem = optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
+                var devProp = faQem.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation));
+                if (devProp.floatValue <= 0f || devProp.floatValue > conservative.FaQem.MaxSurfaceDeviation)
+                    devProp.floatValue = conservative.FaQem.MaxSurfaceDeviation;
+
+                var jointBonesProp = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveJointTransitionsBones));
+                jointBonesProp.ulongValue |= MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
+            }
+            else
+            {
+                // Green -> gray: disable all protections while preserving saved geometry settings.
+                disabled.boolValue = true;
+            }
             serializedObject.ApplyModifiedProperties();
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
@@ -367,8 +389,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 full ? Tr("Protection: geometry and deformation") : Tr("Protection: geometry only or partial");
             if (applicable && entry.Enabled)
             {
-                toggle.tooltip += "\n" + (entry.DisableProtections ? Tr("Click to restore geometry and deformation protection.") :
-                    full ? Tr("Click to keep geometry protection only.") : Tr("Click to turn off all protections for this mesh."));
+                toggle.tooltip += "\n" + (entry.DisableProtections ? Tr("Click to enable geometry protection only.") :
+                    full ? Tr("Click to turn off all protections for this mesh.") : Tr("Click to enable conservative geometry and deformation protection."));
                 if (!entry.DisableProtections && entry.Options.SkinningProtection.Policy is SkinningProtectionPolicy.Auto or SkinningProtectionPolicy.AutoDeforming)
                     toggle.tooltip += "\n" + Tr("Automatic bone-weight selection is enabled.");
                 if (!entry.DisableProtections && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)

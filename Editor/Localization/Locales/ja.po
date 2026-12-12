@@ -915,6 +915,12 @@ msgstr "保護：形状と変形"
 msgid "Protection: geometry only or partial"
 msgstr "保護：形状のみ、または一部のみ"
 
+msgid "Click to enable geometry protection only."
+msgstr "クリックすると、形状の保護のみ有効にします。"
+
+msgid "Click to enable conservative geometry and deformation protection."
+msgstr "クリックすると、保守的な形状と変形の保護を有効にします。"
+
 msgid "Click to restore geometry and deformation protection."
 msgstr "クリックすると、保存済みの形状設定と変形の保護を有効にします。"
 
@@ -1232,6 +1238,9 @@ msgstr "髪 {0}"
 
 msgid "{0} PhysBone"
 msgstr "PhysBone {0}"
+
+msgid "{0} joint clothing"
+msgstr "関節衣装 {0}"
 
 msgid "{0} other protected"
 msgstr "その他保護 {0}"

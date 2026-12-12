@@ -18,6 +18,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         Hands,
         Hair,
         PhysBoneClothing,
+        LimbClothing,
         Clothing,
         Rigid,
     }
@@ -28,17 +29,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal readonly int BodyAndHandsCount;
         internal readonly int HairCount;
         internal readonly int PhysBoneCount;
+        internal readonly int LimbClothingCount;
         internal readonly int FallbackCount;
         internal readonly int StandardCount;
 
-        internal int ProtectedCount => FaceCount + BodyAndHandsCount + HairCount + PhysBoneCount + FallbackCount;
+        internal int ProtectedCount => FaceCount + BodyAndHandsCount + HairCount + PhysBoneCount + LimbClothingCount + FallbackCount;
 
-        internal AvatarPresetRoleSummary(int face, int bodyAndHands, int hair, int fallback, int standard, int physBone = 0)
+        internal AvatarPresetRoleSummary(int face, int bodyAndHands, int hair, int fallback, int standard, int physBone = 0, int limbClothing = 0)
         {
             FaceCount = face;
             BodyAndHandsCount = bodyAndHands;
             HairCount = hair;
             PhysBoneCount = physBone;
+            LimbClothingCount = limbClothing;
             FallbackCount = fallback;
             StandardCount = standard;
         }
@@ -54,12 +57,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         // Minimum dominant-vertex ratio for clothing/accessories actively driven by VRChat PhysBones
         // (skirts, swaying coats, ribbons, tails) without catching slight hip/butt weight bleed on tights.
         private const double DominantPhysBoneThreshold = 0.10d;
+        // Minimum ratio of multi-bone blended vertices (secondary weight >= 0.05) required for
+        // PhysBoneClothing so rigid dangling props (e.g. halos, rigid earrings) fall through to
+        // standard Clothing/Rigid rather than burning triangles under AutoDeforming.
+        private const float BlendedSecondaryWeightThreshold = 0.05f;
+        private const double MinBlendedPhysBoneRatio = 0.01d;
+        // Minimum blended vertices spanning a humanoid knee (UpperLeg <-> LowerLeg) or elbow
+        // (UpperArm <-> LowerArm) required to classify tight limb garments (tights, stockings,
+        // pants, long sleeves) as LimbClothing so AutomaticJointProtection preserves bend loops.
+        private const int MinLimbJointBlendedVertices = 20;
+        private const int MinSmallMeshLimbJointVertices = 4;
+        private const double MinSmallMeshLimbJointRatio = 0.05d;
 
         // World-space surface deviation targets (meters) and safe relative fraction clamps.
         private const float AggressiveOpenTargetMeters = 0.0010f;
         private const float AggressiveOpenMinFrac = 0.0010f;
         private const float AggressiveOpenMaxFrac = 0.0025f;
         private const float AggressivePhysBoneMaxFrac = 0.0015f;
+
+        // Tighter bone-weight bounds for Aggressive Body and Aggressive/Extreme Hands so torso/limb
+        // bends and curled gloves/paws keep smooth weight transitions without collapsing.
+        private const float TightDeformationStrength = 1.0f;
+        private const float TightDeformationMaxWeightDistance = 0.15f;
+        private const float TightDeformationMaxDiscardedWeight = 0.05f;
+        private const float AggressiveHandsMaxSurfaceDeviation = 0.0006f;
+        private const float ExtremeHandsMaxSurfaceDeviation = 0.0008f;
 
         private const float ExtremeOpenTargetMeters = 0.0030f;
         private const float ExtremeOpenMinFrac = 0.0020f;
@@ -69,6 +91,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private const float ExtremeHairMinFrac = 0.0012f;
         private const float ExtremeHairMaxFrac = 0.0020f;
 
+        private const float ExtremeMaskedBodyCap = 0.0015f;
         private const float ExtremeMaskedProtectedCap = 0.0020f;
 
         private static readonly string[] HairTokens =
@@ -81,6 +104,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static readonly string[] HeadHairSubpartTokens =
         {
             "bun", "twin", "sideburn",
+        };
+
+        // Explicit non-hair accessories that often live inside hair prefabs and should not inherit
+        // AvatarMeshRole.Hair solely from an ancestor container name.
+        private static readonly string[] NonHairAccessorySubstrings =
+        {
+            "earring", "pierce", "ribbon", "halo", "crown", "glasses", "choker", "necklace",
+            "イヤリング", "ピアス", "ピン", "リボン", "ヘイロー",
+        };
+
+        private static readonly HashSet<string> NonHairAccessoryWordTokens = new(StringComparer.Ordinal)
+        {
+            "pin", "pins", "clip", "clips", "bow", "bows", "hat", "hats",
         };
 
         private static readonly string[] HandwearNameTokens =
@@ -165,7 +201,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         internal static AvatarPresetRoleSummary Apply(MeshiaCascadingAvatarMeshSimplifier component, AvatarProtectionLevel level)
         {
             var context = CreateContext(component);
-            int face = 0, bodyHands = 0, hair = 0, physBone = 0, fallback = 0, standard = 0;
+            int face = 0, bodyHands = 0, hair = 0, physBone = 0, limbClothing = 0, fallback = 0, standard = 0;
             foreach (var entry in component.Entries)
             {
                 var role = ApplyToEntry(context, component, entry, level);
@@ -177,11 +213,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     case AvatarMeshRole.Hands: bodyHands++; break;
                     case AvatarMeshRole.Hair: hair++; break;
                     case AvatarMeshRole.PhysBoneClothing: physBone++; break;
+                    case AvatarMeshRole.LimbClothing: limbClothing++; break;
                     case AvatarMeshRole.FallbackProtected: fallback++; break;
                     default: standard++; break;
                 }
             }
-            return new AvatarPresetRoleSummary(face, bodyHands, hair, fallback, standard, physBone);
+            return new AvatarPresetRoleSummary(face, bodyHands, hair, fallback, standard, physBone, limbClothing);
         }
 
         internal static AvatarMeshRole ApplyToEntry(
@@ -236,7 +273,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         internal static bool IsProtectedRole(AvatarMeshRole role)
-            => role is AvatarMeshRole.FallbackProtected or AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands or AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing;
+            => role is AvatarMeshRole.FallbackProtected or AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands or AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing;
 
         internal static void ComputeEntryPreset(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
@@ -280,11 +317,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 ? MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones
                 : MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
 
-            if (role == AvatarMeshRole.PhysBoneClothing && level == AvatarProtectionLevel.Aggressive)
+            if (role == AvatarMeshRole.Body && level == AvatarProtectionLevel.Aggressive)
             {
-                // Keep world-scaled ~1 mm surface deviation on PhysBone clothing under Aggressive
-                // (capped below Extreme's ceiling so Aggressive is never looser than Extreme on small meshes)
-                // while retaining AutoDeforming bone-weight protection across swaying chains.
+                options.SkinningProtection.Strength = TightDeformationStrength;
+                options.SkinningProtection.MaxWeightDistance = TightDeformationMaxWeightDistance;
+                options.SkinningProtection.MaxDiscardedWeight = TightDeformationMaxDiscardedWeight;
+                return;
+            }
+
+            if (role == AvatarMeshRole.Hands)
+            {
+                options.SkinningProtection.Strength = TightDeformationStrength;
+                options.SkinningProtection.MaxWeightDistance = TightDeformationMaxWeightDistance;
+                options.SkinningProtection.MaxDiscardedWeight = TightDeformationMaxDiscardedWeight;
+                options.FaQem.MaxSurfaceDeviation = level == AvatarProtectionLevel.Aggressive
+                    ? AggressiveHandsMaxSurfaceDeviation
+                    : ExtremeHandsMaxSurfaceDeviation;
+                if (level == AvatarProtectionLevel.Aggressive) return;
+            }
+
+            if (role is AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing && level == AvatarProtectionLevel.Aggressive)
+            {
+                // Keep world-scaled ~1 mm surface deviation on swaying PhysBone and limb-bending
+                // (knee/elbow) clothing under Aggressive (capped below Extreme's ceiling so Aggressive
+                // is never looser than Extreme on small meshes) while retaining AutoDeforming weight
+                // and automatic knee/elbow/wrist/ankle joint-transition protection.
                 options.FaQem.MaxSurfaceDeviation = ComputeWorldScaledDeviation(
                     renderer, AggressiveOpenTargetMeters, AggressiveOpenMinFrac, AggressivePhysBoneMaxFrac);
                 return;
@@ -295,16 +352,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (HasConfiguredProtectedArea(entry))
             {
                 // When the user explicitly enabled a protected mesh and locked its sensitive area with
-                // a configured mask, allow Extreme's looser deviation on the unlocked portion.
-                // Cap Face/Hair/Hands/PhysBone/Fallback at 0.002 so smaller head/hand/cloth meshes stay visually safe.
+                // a configured mask, allow Extreme's looser deviation on the unlocked portion while
+                // capping Body at 0.0015 (keeping torso/thigh contours intact under blendshape masks)
+                // and Face/Hair/Hands/PhysBone/LimbClothing/Fallback at 0.0020.
                 options.FaQem.MaxSurfaceDeviation = role == AvatarMeshRole.Body
-                    ? ComputeWorldScaledDeviation(renderer, ExtremeOpenTargetMeters, ExtremeOpenMinFrac, ExtremeOpenMaxFrac)
+                    ? ExtremeMaskedBodyCap
                     : ExtremeMaskedProtectedCap;
             }
-            else if (role is AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing)
+            else if (role is AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing)
             {
-                // Modestly relax unmasked Hair and PhysBone clothing under Extreme while keeping
-                // AutoDeforming weight & border guards and staying below typical double-wall cloth thickness.
+                // Modestly relax unmasked Hair, PhysBone, and limb-bending clothing under Extreme while
+                // keeping AutoDeforming weight, border, and knee/elbow joint guards active.
                 options.FaQem.MaxSurfaceDeviation = ComputeWorldScaledDeviation(
                     renderer, ExtremeHairTargetMeters, ExtremeHairMinFrac, ExtremeHairMaxFrac);
             }
@@ -395,6 +453,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var isFingerBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
             var isUnderHead = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
             var isPhysBone = boneCount > 0 ? new bool[boneCount] : Array.Empty<bool>();
+            var limbMask = boneCount > 0 ? new byte[boneCount] : Array.Empty<byte>();
 
             for (var i = 0; i < boneCount; i++)
             {
@@ -410,6 +469,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         if (hb != HumanBodyBones.LeftHand && hb != HumanBodyBones.RightHand)
                             isFingerBone[i] = true;
                     }
+                    limbMask[i] = hb switch
+                    {
+                        HumanBodyBones.LeftUpperLeg => 0x01,
+                        HumanBodyBones.LeftLowerLeg => 0x02,
+                        HumanBodyBones.RightUpperLeg => 0x04,
+                        HumanBodyBones.RightLowerLeg => 0x08,
+                        HumanBodyBones.LeftUpperArm => 0x10,
+                        HumanBodyBones.LeftLowerArm => 0x20,
+                        HumanBodyBones.RightUpperArm => 0x40,
+                        HumanBodyBones.RightLowerArm => 0x80,
+                        _ => 0,
+                    };
                 }
                 else
                 {
@@ -433,6 +504,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var anyHandVertices = 0;
             var headVertices = 0;
             var domPhysBoneVertices = 0;
+            var blendedVertices = 0;
+            var limbJointBlendedVertices = 0;
             var offset = 0;
 
             for (var v = 0; v < vertexCount; v++)
@@ -441,8 +514,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (offset + count > weights.Length) return AvatarMeshRole.FallbackProtected;
                 var dominantIndex = -1;
                 var dominantWeight = -1f;
+                var secondWeight = 0f;
                 var vertexHasHand = false;
                 var headWeight = 0f;
+                byte vertexLimbMask = 0;
                 for (var k = 0; k < count; k++)
                 {
                     var bw = weights[offset++];
@@ -453,14 +528,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     usedBones.Add(bw.boneIndex);
                     if (bw.weight > dominantWeight)
                     {
+                        if (dominantWeight > secondWeight) secondWeight = dominantWeight;
                         dominantWeight = bw.weight;
                         dominantIndex = bw.boneIndex;
                     }
+                    else if (bw.weight > secondWeight)
+                    {
+                        secondWeight = bw.weight;
+                    }
                     if (isHandBone[bw.boneIndex]) vertexHasHand = true;
                     if (isUnderHead[bw.boneIndex]) headWeight += bw.weight;
+                    if (bw.weight >= BlendedSecondaryWeightThreshold) vertexLimbMask |= limbMask[bw.boneIndex];
                 }
                 if (vertexHasHand) anyHandVertices++;
                 if (headWeight >= 0.5f) headVertices++;
+                if (secondWeight >= BlendedSecondaryWeightThreshold) blendedVertices++;
+                if ((vertexLimbMask & 0x03) == 0x03 || (vertexLimbMask & 0x0C) == 0x0C ||
+                    (vertexLimbMask & 0x30) == 0x30 || (vertexLimbMask & 0xC0) == 0xC0)
+                    limbJointBlendedVertices++;
                 if (dominantIndex >= 0)
                 {
                     if (isHandBone[dominantIndex]) domHandVertices++;
@@ -500,8 +585,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 return AvatarMeshRole.Hair;
 
             if (usedBones.Count >= 2 && vertexCount > 0 &&
-                (double)domPhysBoneVertices / vertexCount >= DominantPhysBoneThreshold)
+                (double)domPhysBoneVertices / vertexCount >= DominantPhysBoneThreshold &&
+                (double)blendedVertices / vertexCount >= MinBlendedPhysBoneRatio)
                 return AvatarMeshRole.PhysBoneClothing;
+
+            if (usedBones.Count >= 2 && vertexCount > 0 &&
+                (limbJointBlendedVertices >= MinLimbJointBlendedVertices ||
+                 (limbJointBlendedVertices >= MinSmallMeshLimbJointVertices &&
+                  (double)limbJointBlendedVertices / vertexCount >= MinSmallMeshLimbJointRatio)))
+                return AvatarMeshRole.LimbClothing;
 
             return usedBones.Count >= 2 ? AvatarMeshRole.Clothing : AvatarMeshRole.Rigid;
         }
@@ -531,12 +623,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (IsHair(renderer.name) || IsHair(mesh.name)) return true;
 
-            // Inspect ancestor prefab/container names strictly below the avatar root.
-            var parent = renderer.transform.parent;
-            while (parent != null && parent != context.Root.transform)
+            // Inspect ancestor prefab/container names strictly below the avatar root, except when
+            // the renderer or mesh explicitly names a non-hair accessory (e.g. earrings, pins,
+            // halos, ribbons packaged inside a hair prefab).
+            if (!HasNonHairAccessoryName(renderer.name) && !HasNonHairAccessoryName(mesh.name))
             {
-                if (IsHair(parent.name)) return true;
-                parent = parent.parent;
+                var parent = renderer.transform.parent;
+                while (parent != null && parent != context.Root.transform)
+                {
+                    if (IsHair(parent.name)) return true;
+                    parent = parent.parent;
+                }
             }
 
             var materials = renderer.sharedMaterials;
@@ -695,6 +792,53 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             for (var i = 0; i < HeadHairSubpartTokens.Length; i++)
                 if (norm.Contains(HeadHairSubpartTokens[i])) return true;
             return false;
+        }
+
+        private static bool HasNonHairAccessoryName(string name)
+        {
+            var norm = Normalize(name);
+            if (norm.Length == 0) return false;
+            for (var i = 0; i < NonHairAccessorySubstrings.Length; i++)
+                if (norm.Contains(NonHairAccessorySubstrings[i])) return true;
+
+            // Match short English accessory tokens on identifier/camelCase boundaries so words like
+            // "pink", "rainbow", "shatter", or "eclipse" never block legitimate hair inheritance.
+            var start = -1;
+            for (var i = 0; i <= name.Length; i++)
+            {
+                var isLetter = i < name.Length && char.IsLetter(name[i]);
+                if (!isLetter)
+                {
+                    if (start >= 0 && IsNonHairAccessoryWord(name, start, i - start))
+                        return true;
+                    start = -1;
+                    continue;
+                }
+
+                if (start < 0)
+                {
+                    start = i;
+                    continue;
+                }
+
+                var prev = name[i - 1];
+                var curr = name[i];
+                var camelBoundary = (char.IsLower(prev) && char.IsUpper(curr)) ||
+                    (char.IsUpper(prev) && char.IsUpper(curr) && i + 1 < name.Length && char.IsLower(name[i + 1]));
+                if (camelBoundary)
+                {
+                    if (IsNonHairAccessoryWord(name, start, i - start))
+                        return true;
+                    start = i;
+                }
+            }
+            return false;
+        }
+
+        private static bool IsNonHairAccessoryWord(string source, int start, int length)
+        {
+            if (length < 3 || length > 5) return false;
+            return NonHairAccessoryWordTokens.Contains(source.Substring(start, length).ToLowerInvariant());
         }
 
         private static bool HasHandwearName(string name)

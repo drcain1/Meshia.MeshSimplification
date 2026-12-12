@@ -49,7 +49,7 @@ For Git/UPM installs, install the VPM dependencies separately: Unity Package Man
 
 1. Create a child GameObject directly under the avatar root and add **Meshia Cascading Avatar Mesh Simplifier**.
 2. Review the mesh list. Uncheck anything you want to leave untouched, especially a face with important expressions or face tracking. A mesh named `Body` (case-insensitive) starts excluded; other face meshes need to be excluded manually.
-3. Set **Requested Triangle Budget** and choose a **Preset**. Start with **Conservative**, then try **Aggressive** or **Extreme** if you need more reduction.
+3. Set **Requested Triangle Budget**. New components start with role-aware **Aggressive** defaults; switch to **Conservative** for stricter protection across all meshes, or **Extreme** if you need more reduction.
 4. Leave **Auto Adjust** on to distribute the budget across eligible meshes. With it off, **Adjust** distributes the budget when clicked.
 5. Click **Analyze Build**. With Auto Adjust on, Meshia measures the complete NDMF result and tries to fit the budget. With it off, analysis only measures the result.
 6. Keep **Enable NDMF Preview** on while tuning the mesh sliders. Check expressions, bent joints, and outfit toggles, then run **Analyze Build** again before uploading.
@@ -86,18 +86,18 @@ Presets set how much change simplification can make. They leave algorithms, tria
 | Preset | Behavior |
 | --- | --- |
 | **Conservative** | Tight shape limits (`0.0005`), strong automatic bone-weight protection, and full joint-transition protection across all meshes. Retains the most geometry. |
-| **Aggressive** | World-scaled shape limits on clothing (`~1 mm`, clamped `0.001–0.0025`). Keeps deformation protection on detected face, anatomical body, hand/glove, and hair meshes—with finger transitions plus exact elbow, knee, wrist, and ankle pairs—while avoiding false positives from long sleeves touching wrists. |
-| **Extreme** | Looser world-scaled shape limits on clothing (`~3.0 mm`, clamped `0.002–0.005`), modest relaxation on hair (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight and border protection kept active, and looser limits on unlocked regions of any explicitly masked protected mesh. |
+| **Aggressive** | Default for new components and **Reset**. World-scaled shape limits on clothing (`~1 mm`, clamped `0.001–0.0025`). Keeps deformation protection on detected face, anatomical body (with tighter bone-weight limits), flexing PhysBone-driven clothing, knee/elbow-spanning clothing (such as tights, stockings, pants, and long sleeves), hand/glove (with tighter `0.0006` surface and bone-weight limits so gloves curl cleanly), and hair meshes—with finger transitions plus exact elbow, knee, wrist, and ankle pairs—while avoiding false positives from long sleeves touching wrists, rigid PhysBone accessories, or non-hair accessories inside hair prefabs. |
+| **Extreme** | Looser world-scaled shape limits on clothing (`~3.0 mm`, clamped `0.002–0.005`), modest relaxation on hair, flexing PhysBone, and knee/elbow-spanning clothing (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight, border, and knee/elbow joint protection kept active, curl-safe hand/glove bounds (`0.0008` surface with tight weights), and looser limits on unlocked regions of explicitly masked protected meshes (capped at `0.0015` on anatomical bodies and `0.002` on other protected meshes). |
 
 Detection combines VRChat face/eyelid descriptor links, facial blendshapes, humanoid coverage, Modular Avatar bone merges, dominant hand/finger weight ratios, and hair prefab/material/bone names. The active matching preset button is highlighted, a role summary appears beneath the preset row, and **Add to Meshia** inherits the active preset. Applying a preset does not enable an excluded face.
 
-The protection icon cycles **green → yellow → gray**:
+The protection icon cycles **gray → yellow → green**:
 
-- **Green:** geometry and deformation protection enabled with the mesh's settings.
-- **Yellow:** geometry protection only, or a partial custom selection.
-- **Gray — No protection:** bypasses shape, texture, and deformation guards. This can create holes or damage the mesh. Returning to green restores the saved geometry settings and enables deformation protection.
+- **Gray — No protection:** bypasses shape, texture, and deformation guards. This can create holes or damage the mesh. Clicking once restores geometry protection only (yellow).
+- **Yellow:** geometry protection only, or a partial custom selection. Clicking once promotes the mesh straight to **green** with at least **Conservative** geometry and deformation limits (preserving any tighter custom limits)—useful when a close-fitting stocking, shoe, or sleeve clips under **Aggressive**.
+- **Green:** geometry and deformation protection enabled with the mesh's settings. Clicking once turns off protections (gray) while keeping your saved geometry settings.
 
-Green does not mean every setting is equally strict. A loose surface limit still allows more shape change. New entries start with geometry protection on and deformation protection off; choose a preset or enable it per mesh. Package updates keep existing saved settings.
+Green does not mean every setting is equally strict (for example, **Aggressive** uses looser limits on the body than **Conservative**). New cascading avatar components start with role-aware **Aggressive** defaults; existing saved components and package updates keep their saved settings.
 
 ### Keeping texture details and shape
 
@@ -149,7 +149,7 @@ With border protection on, Meshia also protects nearby clothing openings and ben
 | --- | --- |
 | **Still over budget** | Open **Find ways to reduce**. Review large meshes, fixed allocations, and geometry that is always hidden. Try a stronger preset or adjust individual meshes, then analyze again. Hair with many borders and seams may need a larger allocation. |
 | **Holes, dents, or cracks** | Check that protection is not gray. Lower **Maximum Surface Deviation** to a smaller positive value and keep border/seam protection on. Compare with the original; these settings do not repair existing holes. |
-| **Looks fine until it bends** | Enable deformation and joint-vertex protection on the affected mesh. Give it more triangles if needed. For clothing clipping, inspect both the body and clothing in the same pose. |
+| **Looks fine until it bends** | Click the affected mesh's yellow protection icon once to promote it to green (**Conservative** geometry and deformation protection), and give it more triangles if needed. For clothing clipping, inspect both the body and clothing in the same pose. |
 | **Texture detail looks worse only after building** | Check later texture-processing tools as well as Meshia. Meshia does not resize or compress textures; compare the built result with those tools disabled or configured to preserve the affected texture. |
 
 For permanently hidden body geometry, [AAO Remove Mesh By BlendShape](https://vpm.anatawa12.com/avatar-optimizer/en/docs/reference/remove-mesh-by-blendshape/) or [MA Shape Changer in Delete mode](https://modular-avatar.nadena.dev/docs/reference/reaction/shape-changer) can help. Shrinking a body part or hiding it with a shader does not remove its triangles. Keep any regions needed by outfit toggles; animated MA deletion can hide geometry without lowering the reported count.
@@ -202,7 +202,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 1. アバターのルート直下に子 GameObject を作成し、**Meshia Cascading Avatar Mesh Simplifier** を追加します。
 2. メッシュ一覧を確認し、変更したくないもののチェックを外します。特に、表情やフェイストラッキングを使う顔を確認してください。名前が `Body` のメッシュは大文字・小文字を区別せず初期状態で対象外になりますが、別名の顔メッシュは手動で除外する必要があります。
-3. **目標三角形数** と **プリセット** を選びます。まずは **弱** から始め、さらに減らしたい場合は **中**、**強** を試します。
+3. **目標三角形数** を設定します。新規コンポーネントはロール自動判定付きの **中（Aggressive）** 相当の保護で始まります。全メッシュをより厳しく守りたい場合は **弱**、さらに減らしたい場合は **強** を選んでください。
 4. **自動調整** をオンにすると、対象メッシュに予算を配分します。オフの場合は **調整** を押したときに配分します。
 5. **ビルド解析** を押します。自動調整がオンなら、NDMF ビルドの結果を実測し、予算に収まるよう調整します。オフなら計測のみ行います。
 6. **NDMFプレビューを有効化** をオンにして、メッシュごとのスライダーを調整します。表情、曲げた関節、衣装の切り替えを確認し、アップロード前にもう一度 **ビルド解析** を実行してください。
@@ -239,18 +239,18 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 | プリセット | 動作 |
 | --- | --- |
 | **弱（Conservative）** | 厳しい形状上限（`0.0005`）、強い自動ボーンウェイト保護、および全メッシュへの関節保護を適用します。残る三角形数は最も多くなります。 |
-| **中（Aggressive）** | 衣装にはメッシュサイズに応じた表面ずれ上限（約 `1 mm`、`0.001–0.0025` の範囲）を適用します。検出した顔・素体・手/手袋・髪では変形保護を維持し、指の関節に加えて肘・膝・手首・足首をペア単位で保護しつつ、長袖の袖口による誤判定を抑えます。 |
-| **強（Extreme）** | 衣装（約 `3.0 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分で表面の移動をさらに許容し、髪もボーンウェイトと境界の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
+| **中（Aggressive）** | 新規コンポーネントおよび **リセット** の既定です。衣装にはメッシュサイズに応じた表面ずれ上限（約 `1 mm`、`0.001–0.0025` の範囲）を適用します。検出した顔・素体（厳しめのウェイト保護）・変形する PhysBone 衣装・膝や肘をまたぐ衣装（タイツ・ストッキング・パンツ・長袖など）・手/手袋（指を曲げた際の崩れを抑える `0.0006` の表面上限と厳しめのウェイト保護）・髪では変形保護を維持し、指の関節に加えて肘・膝・手首・足首をペア単位で保護しつつ、長袖の袖口・剛体の PhysBone 小物・髪プレハブ内の非髪アクセサリの誤判定を抑えます。 |
+| **強（Extreme）** | 衣装（約 `3.0 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分（素体は `0.0015`、その他の保護メッシュは `0.002` 上限）で表面の移動をさらに許容しつつ、手/手袋は指曲げに耐える保護（`0.0008` と厳しめのウェイト保護）を維持し、髪・変形する PhysBone 衣装・膝や肘をまたぐ衣装もボーンウェイト・境界・関節の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
 
 検出には VRChat のリップシンク／まぶた設定、表情ブレンドシェイプ、ヒューマノイド対応情報、Modular Avatar のボーン結合、手・指のウェイト比率、および髪プレハブ・マテリアル・ボーン名を使用します。一致するプリセットボタンが強調表示され、内訳サマリーが表示されるほか、**Meshiaに追加** でも現在のプリセット設定を引き継ぎます。プリセットを適用しても、対象外にした顔が有効になることはありません。
 
-保護アイコンはクリックするたびに **緑 → 黄 → 灰** と切り替わります。
+保護アイコンはクリックするたびに **灰 → 黄 → 緑** と切り替わります。
 
-- **緑**：そのメッシュの設定で、形状と変形の保護が有効です。
-- **黄**：形状のみの保護、または一部だけ有効にした設定です。
-- **灰・保護なし**：形状、テクスチャ、変形の保護を無効にします。穴や形状の崩れが生じる場合があります。緑に戻すと保存済みの形状設定を復元し、変形の保護を有効にします。
+- **灰・保護なし**：形状、テクスチャ、変形の保護を無効にします。穴や形状の崩れが生じる場合があります。1回クリックすると形状のみの保護（黄）に戻ります。
+- **黄**：形状のみの保護、または一部だけ有効にした設定です。1回クリックすると **緑** になり、少なくとも **弱（Conservative）** 相当の形状・変形保護へ引き上げます（より厳しいカスタム値は維持します）。「中」でストッキング・靴・袖などが貫通する場合の1クリック対策に便利です。
+- **緑**：そのメッシュの設定で、形状と変形の保護が有効です。1回クリックすると保存済みの形状設定を保ったまま保護なし（灰）になります。
 
-緑でも、すべての設定が厳しいとは限りません。表面のずれの上限が大きければ、その分だけ形状の変化を許容します。新規項目は形状保護がオン、変形保護がオフで始まります。プリセットを選ぶか、メッシュごとに有効にしてください。パッケージ更新では保存済みの設定を維持します。
+緑でも、すべての設定が同じ厳しさとは限りません（例えば「中」の素体は「弱」より緩い上限を使います）。新規のアバター軽量化コンポーネントはロール自動判定付きの「中」相当で始まりますが、既存コンポーネントやパッケージ更新では保存済みの設定を維持します。
 
 ### テクスチャの細部と形状を保つ
 
@@ -302,7 +302,7 @@ FA-QEM は、対応する **AAO Remove Mesh By BlendShape** のカットを軽�
 | --- | --- |
 | **予算を超えている** | **削減方法を確認** を開き、大きいメッシュ、固定配分、常に隠れている形状を見直します。強めのプリセットや個別調整を試し、再解析してください。境界やシームの多い髪は、多めの配分が必要な場合があります。 |
 | **穴・へこみ・亀裂ができる** | 保護が灰色でないことを確認します。**元の表面からのずれの上限** をより小さい正の値にし、境界とシームの保護をオンにしてください。元のメッシュとも比較します。これらの設定は元からある穴を修復するものではありません。 |
-| **曲げたときだけ崩れる** | 対象メッシュの変形保護と関節付近の頂点保持を有効にし、必要なら配分を増やします。服が貫通する場合は、同じポーズで素体と服の両方を確認します。 |
+| **曲げたときだけ崩れる** | 対象メッシュの黄色の保護アイコンを1回クリックして緑（**弱（Conservative）** 相当の形状・変形保護）にし、必要なら配分を増やします。服が貫通する場合は、同じポーズで素体と服の両方を確認します。 |
 | **ビルド後だけテクスチャの細部が崩れる** | 後続のテクスチャ処理も確認します。Meshia は画像を縮小・圧縮しません。その処理を無効にするか、該当テクスチャを保持する設定で比較してください。 |
 
 常に服で隠れている素体には、[AAO Remove Mesh By BlendShape](https://vpm.anatawa12.com/avatar-optimizer/ja/docs/reference/remove-mesh-by-blendshape/) や [MA Shape Changer の Delete モード](https://modular-avatar.nadena.dev/ja/docs/reference/reaction/shape-changer)が使えます。縮小やシェーダーで隠すだけでは三角形は削除されません。衣装切り替えで必要な部分は残してください。MA の削除をアニメーションで切り替える場合、非表示になっても報告される数は減らないことがあります。

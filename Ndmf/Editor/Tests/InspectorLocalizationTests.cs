@@ -867,17 +867,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 StringAssert.Contains("形状と変形", toggle.tooltip);
                 Assert.AreEqual(before, EditorJsonUtility.ToJson(component));
                 Undo.IncrementCurrentGroup();
-                toggle.value = false; // Green -> yellow.
-                Assert.IsTrue(toggle.ClassListContains("partial-protection"));
-                Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[0].Options.SkinningProtection.Policy);
-                Assert.IsFalse(component.Entries[0].DisableProtections);
-                Assert.AreEqual(savedGeometry, component.Entries[0].Options.FaQem);
-                Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
-                for (var i = 0; i < 10; i++) yield return null;
-                Assert.AreEqual(before, EditorJsonUtility.ToJson(component));
-                toggle = root.Q<Toggle>("DeformationProtectionToggle");
-                toggle.value = false; // Green -> yellow again.
-                toggle.value = false; // Yellow remains checked; next click -> gray.
+                toggle.value = false; // Green -> gray.
                 Assert.IsTrue(component.Entries[0].DisableProtections);
                 Assert.IsTrue(toggle.ClassListContains("no-protection"));
                 Assert.IsFalse(toggle.value);
@@ -892,22 +882,74 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(0, unprotected.FaQem.MaxSurfaceDeviation);
                 Assert.IsFalse(unprotected.SkinningProtection.Enabled);
                 Assert.IsNull(MeshiaCascadingAvatarMeshSimplifier.GetPreserveBorderEdgesBoneIndices(avatar, component, component.Entries[0]));
+                Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
+                for (var i = 0; i < 10; i++) yield return null;
+                Assert.AreEqual(before, EditorJsonUtility.ToJson(component));
+                toggle = root.Q<Toggle>("DeformationProtectionToggle");
                 LocalizationProvider.CurrentLocale = "en";
+                toggle.value = false; // Green -> gray again.
                 StringAssert.Contains("No protection", toggle.tooltip);
-                toggle.value = true; // Gray -> green, saved geometry settings return.
+                toggle.value = true; // Gray -> yellow (restores saved geometry protection only).
                 Assert.IsFalse(component.Entries[0].DisableProtections);
-                Assert.AreEqual(SkinningProtectionPolicy.On, component.Entries[0].Options.SkinningProtection.Policy);
-                Assert.IsTrue(component.Entries[0].Options.SkinningProtection.PreserveJointTransitions);
+                Assert.IsTrue(toggle.value);
+                Assert.IsTrue(toggle.ClassListContains("partial-protection"));
+                Assert.IsFalse(toggle.ClassListContains("no-protection"));
+                Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[0].Options.SkinningProtection.Policy);
+                Assert.IsFalse(component.Entries[0].Options.SkinningProtection.PreserveJointTransitions);
                 Assert.AreEqual(savedGeometry, component.Entries[0].Options.FaQem);
+                Assert.IsTrue(root.Q<UnityEditor.UIElements.PropertyField>("OptionsField").enabledSelf);
+
+                // Looser preset limits on a yellow mesh must tighten to ConservativeAvatar on 1-click yellow -> green.
+                var loose = component.Entries[0].Options;
+                loose.SkinningProtection.Strength = 0.25f;
+                loose.SkinningProtection.MaxWeightDistance = 0.25f;
+                loose.SkinningProtection.MaxDiscardedWeight = 0.1f;
+                loose.FaQem.MaxSurfaceDeviation = 0.0025f;
+                component.Entries[0].Options = loose;
+                component.Entries[0].PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
+                EditorUtility.SetDirty(component);
+                for (var i = 0; i < 5; i++) yield return null;
+                toggle = root.Q<Toggle>("DeformationProtectionToggle");
+                toggle.value = false; // Yellow -> green (1-click promotion to Conservative protection).
+                Assert.IsFalse(component.Entries[0].DisableProtections);
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, component.Entries[0].Options.SkinningProtection.Policy);
+                Assert.IsTrue(component.Entries[0].Options.SkinningProtection.PreserveJointTransitions);
+                Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar.SkinningProtection.Strength, component.Entries[0].Options.SkinningProtection.Strength, 1e-6f);
+                Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar.SkinningProtection.MaxWeightDistance, component.Entries[0].Options.SkinningProtection.MaxWeightDistance, 1e-6f);
+                Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar.SkinningProtection.MaxDiscardedWeight, component.Entries[0].Options.SkinningProtection.MaxDiscardedWeight, 1e-6f);
+                Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar.FaQem.MaxSurfaceDeviation, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f);
+                Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones, component.Entries[0].PreserveJointTransitionsBones);
                 Assert.IsTrue(root.Q<UnityEditor.UIElements.PropertyField>("OptionsField").enabledSelf);
                 Assert.IsFalse(toggle.ClassListContains("partial-protection"));
                 Assert.IsFalse(toggle.ClassListContains("no-protection"));
+
+                // Tighter user-customized limits must be preserved when promoting yellow -> green.
+                var tighter = component.Entries[0].Options;
+                tighter.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                tighter.SkinningProtection.PreserveJointTransitions = false;
+                tighter.SkinningProtection.Strength = 3.0f;
+                tighter.FaQem.MaxSurfaceDeviation = 0.0003f;
+                component.Entries[0].Options = tighter;
+                EditorUtility.SetDirty(component);
+                for (var i = 0; i < 5; i++) yield return null;
+                toggle = root.Q<Toggle>("DeformationProtectionToggle");
+                toggle.value = false; // Yellow -> green preserves tighter custom limits.
+                Assert.IsFalse(component.Entries[0].DisableProtections);
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, component.Entries[0].Options.SkinningProtection.Policy);
+                Assert.IsTrue(component.Entries[0].Options.SkinningProtection.PreserveJointTransitions);
+                Assert.AreEqual(3.0f, component.Entries[0].Options.SkinningProtection.Strength, 1e-6f);
+                Assert.AreEqual(0.0003f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f);
+
                 // A partial custom selection is yellow, not falsely reported as unprotected.
                 var options = component.Entries[0].Options;
                 options.SkinningProtection.PreserveJointTransitions = false;
                 component.Entries[0].Options = options; EditorUtility.SetDirty(component);
-                for (var i = 0; i < 10; i++) yield return null;
-                Assert.IsTrue(root.Q<Toggle>("DeformationProtectionToggle").ClassListContains("partial-protection"));
+                var deadline = EditorApplication.timeSinceStartup + 1.0;
+                while (!root.Q<Toggle>("DeformationProtectionToggle").ClassListContains("partial-protection") &&
+                       EditorApplication.timeSinceStartup < deadline)
+                    yield return null;
+                Assert.IsTrue(root.Q<Toggle>("DeformationProtectionToggle").ClassListContains("partial-protection"),
+                    $"Expected partial-protection class (DisableProtections={component.Entries[0].DisableProtections}, Policy={component.Entries[0].Options.SkinningProtection.Policy}, JT={component.Entries[0].Options.SkinningProtection.PreserveJointTransitions}).");
             }
             finally
             {

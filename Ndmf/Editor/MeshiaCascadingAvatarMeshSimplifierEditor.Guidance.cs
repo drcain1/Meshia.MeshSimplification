@@ -424,6 +424,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (summary.BodyAndHandsCount > 0) protectedParts.Add(Format("{0} body/hands", summary.BodyAndHandsCount));
             if (summary.HairCount > 0) protectedParts.Add(Format("{0} hair", summary.HairCount));
             if (summary.PhysBoneCount > 0) protectedParts.Add(Format("{0} PhysBone", summary.PhysBoneCount));
+            if (summary.LimbClothingCount > 0) protectedParts.Add(Format("{0} joint clothing", summary.LimbClothingCount));
             if (summary.FallbackCount > 0) protectedParts.Add(Format("{0} other protected", summary.FallbackCount));
 
             if (protectedParts.Count > 0 && summary.StandardCount > 0)
@@ -485,11 +486,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var activePreset = AvatarProtectionPreset.DetectActiveLevel(Target, lastAppliedPreset);
             Undo.RecordObject(Target, Tr("Add mesh to Meshia"));
             var added = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(sceneRenderer);
-            if (activePreset.HasValue)
-            {
-                var context = AvatarProtectionPreset.CreateContext(Target);
-                AvatarProtectionPreset.ApplyToEntry(context, Target, added, activePreset.Value);
-            }
+            var context = AvatarProtectionPreset.CreateContext(Target);
+            AvatarProtectionPreset.ApplyToEntry(context, Target, added, activePreset ?? AvatarProtectionLevel.Aggressive);
             Target.Entries.Add(added);
             EditorUtility.SetDirty(Target);
             serializedObject.Update();

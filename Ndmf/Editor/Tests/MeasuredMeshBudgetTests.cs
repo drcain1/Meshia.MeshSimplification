@@ -644,7 +644,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     Refresh();
                     Assert.IsTrue(rows.All(r => r.Q<SliderInt>().enabledSelf));
 
-                    // Cycle green -> yellow -> gray with NDMF Preview disabled.
+                    // Cycle yellow -> green -> gray with NDMF Preview disabled.
                     for (var cycle = 0; cycle < 2; cycle++)
                     {
                         type.GetMethod("CycleMeshProtection", Inst).Invoke(inspector, new object[] { 0 });
@@ -655,9 +655,10 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                     }
 
                     // Drag slider on the toggled mesh and confirm on-demand measurement updates it.
-                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 80 });
+                    // Request 81 (an exact achievable count for Grid() under unprotected Gray settings).
+                    type.GetMethod("QueueOutputEdit", Inst).Invoke(inspector, new object[] { root, 0, 81 });
                     var serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
-                    await (Task)type.GetMethod("ApplyOutputEditAsync", Inst).Invoke(inspector, new object[] { root, 0, 80, serial });
+                    await (Task)type.GetMethod("ApplyOutputEditAsync", Inst).Invoke(inspector, new object[] { root, 0, 81, serial });
                     Refresh();
                     Assert.IsTrue(rows[0].Q<SliderInt>().enabledSelf);
                     Assert.Less(component.Entries[0].TargetTriangleCount, 120);

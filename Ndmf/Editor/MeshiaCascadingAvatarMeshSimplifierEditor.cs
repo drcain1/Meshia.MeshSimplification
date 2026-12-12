@@ -411,10 +411,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         static void AddCascadingAvatarMeshSimplifier()
         {
             var go = new GameObject("Meshia Cascading Avatar Mesh Simplifier");
-            go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            var component = go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
             if (Selection.activeGameObject != null)
             {
                 go.transform.SetParent(Selection.activeGameObject.transform, false);
+                try
+                {
+                    if (component.RefreshEntriesIfNeeded(null))
+                    {
+                        AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                    }
+                }
+                catch (InvalidOperationException e)
+                {
+                    Debug.LogException(e, component);
+                }
             }
             Undo.RegisterCreatedObjectUndo(go, Tr("Create Meshia Cascading Avatar Mesh Simplifier"));
             Selection.activeGameObject = go;
@@ -442,12 +453,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             try
             {
+                var beforeCount = Target.Entries.Count;
+                var activePreset = beforeCount > 0 ? AvatarProtectionPreset.DetectActiveLevel(Target, lastAppliedPreset) : null;
                 if (Target.RefreshEntriesIfNeeded(() =>
                     {
                         Undo.IncrementCurrentGroup();
                         Undo.RecordObject(Target, Tr("Get entries"));
                     }))
                 {
+                    var presetToApply = activePreset ?? AvatarProtectionLevel.Aggressive;
+                    var context = AvatarProtectionPreset.CreateContext(Target);
+                    for (var i = beforeCount; i < Target.Entries.Count; i++)
+                    {
+                        AvatarProtectionPreset.ApplyToEntry(context, Target, Target.Entries[i], presetToApply);
+                    }
+                    cachedPresetDetectSettings = string.Empty;
                     EditorUtility.SetDirty(Target);
                     Undo.FlushUndoRecordObjects();
                     Undo.IncrementCurrentGroup();
@@ -807,12 +827,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     var renderer = entry.GetTargetRenderer(Target);
                     entry.Enabled = MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsEnabledByDefault(renderer);
                     entry.Fixed = false;
-                    entry.DisableProtections = false;
-                    entry.Options = MeshSimplifierOptions.AvatarInitial;
-                    entry.PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
                     if (entry.IsValid(Target) && entry.Enabled && TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
                         entry.TargetTriangleCount = Mathf.Clamp((int)(entryOriginal * quality), 0, entryOriginal);
                 }
+                AvatarProtectionPreset.Apply(Target, AvatarProtectionLevel.Aggressive);
                 EditorUtility.SetDirty(Target);
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);
