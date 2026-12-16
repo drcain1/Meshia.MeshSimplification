@@ -2,6 +2,7 @@
 #if ENABLE_MODULAR_AVATAR
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
@@ -125,7 +126,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 });
                 var algorithmField = itemRoot.Q<DropdownField>("AlgorithmField");
                 var optionsField = itemRoot.Q<PropertyField>("OptionsField");
-                var preserveBorderEdgesBonesFoldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
                 var previewUvsButton = itemRoot.Q<Button>("PreviewUvsButton");
                 HelpBox blenderOptionsHelpBox = new(
                     "Blender Decimate supports skinning protection. Meshia-specific geometry options are not used.",
@@ -208,44 +208,82 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     itemRoot.schedule.Execute(() => UpdateAlgorithmOptionAvailability(itemRoot));
                 });
 
-                for (HumanBodyBones bone = 0; bone < HumanBodyBones.LastBone; bone++)
+                WireHumanoidBonePickerRow(
+                    itemRoot,
+                    "PreserveBorderEdgesBonesButton",
+                    "PreserveBorderEdgesBonesClearButton",
+                    nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveBorderEdgesBones),
+                    "Preserve Border Edges Bones",
+                    () => RefreshBorderEdgeBoneSelection(itemRoot));
+                WireHumanoidBonePickerRow(
+                    itemRoot,
+                    "PreserveJointTransitionsBonesButton",
+                    "PreserveJointTransitionsBonesClearButton",
+                    nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveJointTransitionsBones),
+                    "Joint Protection Bones",
+                    () => RefreshJointBoneSelection(itemRoot));
+                LocalizationProvider.Bind(itemRoot, () =>
                 {
-                    var bit = 1ul << (int)bone;
-                    Toggle preserveBorderEdgesBoneToggle = new(bone.ToString());
-                    preserveBorderEdgesBoneToggle.RegisterValueChangedCallback(changeEvent =>
-                    {
-                        if (changeEvent.target != preserveBorderEdgesBoneToggle || target == null ||
-                            itemRoot.userData is not int itemIndex) return;
-                        serializedObject.Update();
-                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
-                        var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex)
-                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveBorderEdgesBones));
-                        prop.ulongValue = changeEvent.newValue ? prop.ulongValue | bit : prop.ulongValue & ~bit;
-                        serializedObject.ApplyModifiedProperties();
-                    });
-                    preserveBorderEdgesBonesFoldout.Add(preserveBorderEdgesBoneToggle);
-                }
-
-                var jointFoldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
-                for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
-                {
-                    var bit = 1ul << i;
-                    var toggle = new Toggle(((HumanBodyBones)i).ToString());
-                    toggle.RegisterValueChangedCallback(evt =>
-                    {
-                        if (evt.target != toggle || target == null || itemRoot.userData is not int itemIndex) return;
-                        serializedObject.Update();
-                        if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
-                        var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex)
-                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveJointTransitionsBones));
-                        prop.ulongValue = evt.newValue ? prop.ulongValue | bit : prop.ulongValue & ~bit;
-                        serializedObject.ApplyModifiedProperties();
-                    });
-                    jointFoldout.Add(toggle);
-                }
-                LocalizationProvider.Bind(itemRoot, () => UpdateAlgorithmOptionAvailability(itemRoot));
+                    RefreshBorderEdgeBoneSelection(itemRoot);
+                    RefreshJointBoneSelection(itemRoot);
+                    UpdateAlgorithmOptionAvailability(itemRoot);
+                });
                 return itemRoot;
             };
+        }
+
+        private void WireHumanoidBonePickerRow(
+            VisualElement itemRoot,
+            string buttonName,
+            string clearButtonName,
+            string propertyName,
+            string titleKey,
+            Action refresh)
+        {
+            var pickButton = itemRoot.Q<Button>(buttonName);
+            var clearButton = itemRoot.Q<Button>(clearButtonName);
+            if (pickButton != null)
+            {
+                pickButton.clicked += () =>
+                {
+                    if (target == null || itemRoot.userData is not int itemIndex) return;
+                    serializedObject.Update();
+                    if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
+                    var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex).FindPropertyRelative(propertyName);
+                    var bound = pickButton.worldBound;
+                    var screenPos = Event.current != null
+                        ? GUIUtility.GUIToScreenPoint(bound.position)
+                        : (EditorWindow.focusedWindow != null
+                            ? EditorWindow.focusedWindow.position.position + bound.position
+                            : bound.position);
+                    var screenRect = new Rect(screenPos, bound.size);
+                    HumanoidBoneMaskPickerWindow.Open(
+                        screenRect,
+                        target,
+                        prop.propertyPath,
+                        Tr(titleKey),
+                        () =>
+                        {
+                            if (this == null || target == null) return;
+                            serializedObject.Update();
+                            refresh();
+                        });
+                };
+            }
+            if (clearButton != null)
+            {
+                clearButton.clicked += () =>
+                {
+                    if (target == null || itemRoot.userData is not int itemIndex) return;
+                    serializedObject.Update();
+                    if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
+                    var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex).FindPropertyRelative(propertyName);
+                    if (prop.ulongValue == 0ul) return;
+                    prop.ulongValue = 0ul;
+                    serializedObject.ApplyModifiedProperties();
+                    refresh();
+                };
+            }
         }
 
         private void ApplyEntryExpansionVisibility(TemplateContainer itemRoot, bool expanded)
@@ -273,8 +311,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     });
                 }
             }
-            if (itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout") is { } borderFoldout)
-                borderFoldout.style.display = display;
+            if (itemRoot.Q<VisualElement>("PreserveBorderEdgesBonesRow") is { } borderRow)
+                borderRow.style.display = display;
             UpdateAlgorithmOptionAvailability(itemRoot);
         }
 
@@ -298,26 +336,52 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             });
         }
 
-        private void RefreshJointBoneSelection(TemplateContainer itemRoot)
+        private void RefreshJointBoneSelection(VisualElement itemRoot)
         {
             if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
-            var foldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
-            if (foldout == null) return;
-            var mask = Target.Entries[index].PreserveJointTransitionsBones;
-            var bone = 0;
-            foreach (var toggle in foldout.Children().OfType<Toggle>())
-                toggle.SetValueWithoutNotify((mask & (1ul << bone++)) != 0);
+            var entry = Target.Entries[index];
+            RefreshHumanoidBoneSelection(
+                itemRoot,
+                "PreserveJointTransitionsBonesButton",
+                "PreserveJointTransitionsBonesClearButton",
+                entry.PreserveJointTransitionsBones,
+                !entry.DisableProtections,
+                "No manual joint bones selected.");
         }
 
-        private void RefreshBorderEdgeBoneSelection(TemplateContainer itemRoot)
+        private void RefreshBorderEdgeBoneSelection(VisualElement itemRoot)
         {
             if (target == null || itemRoot.userData is not int index || index < 0 || index >= Target.Entries.Count) return;
-            var foldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
-            if (foldout == null) return;
-            var mask = Target.Entries[index].PreserveBorderEdgesBones;
-            var bone = 0;
-            foreach (var toggle in foldout.Children().OfType<Toggle>())
-                toggle.SetValueWithoutNotify((mask & (1ul << bone++)) != 0);
+            var entry = Target.Entries[index];
+            var supportsSelectedBorderBones = entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.BlenderDecimate &&
+                entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.UvLoopDissolve;
+            RefreshHumanoidBoneSelection(
+                itemRoot,
+                "PreserveBorderEdgesBonesButton",
+                "PreserveBorderEdgesBonesClearButton",
+                entry.PreserveBorderEdgesBones,
+                supportsSelectedBorderBones && !entry.DisableProtections,
+                "No border-edge bones selected.");
+        }
+
+        private static void RefreshHumanoidBoneSelection(
+            VisualElement itemRoot,
+            string buttonName,
+            string clearButtonName,
+            ulong rawMask,
+            bool editable,
+            string emptyTooltipKey)
+        {
+            var mask = rawMask & HumanoidBoneMaskPickerWindow.AllValidBonesMask;
+            var pickButton = itemRoot.Q<Button>(buttonName);
+            if (pickButton != null)
+            {
+                pickButton.text = HumanoidBoneMaskPickerWindow.FormatSummary(mask);
+                pickButton.tooltip = HumanoidBoneMaskPickerWindow.FormatTooltip(mask, emptyTooltipKey);
+            }
+            var clearButton = itemRoot.Q<Button>(clearButtonName);
+            if (clearButton != null)
+                clearButton.SetEnabled(editable && mask != 0ul);
         }
 
         private static bool HasFullProtection(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
@@ -570,7 +634,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var supportsSelectedBorderBones = !usesBlenderDecimate && !usesUvLoopDissolve;
 
             var optionsField = itemRoot.Q<PropertyField>("OptionsField");
-            var preserveBorderEdgesBonesFoldout = itemRoot.Q<Foldout>("PreserveBorderEdgesBonesFoldout");
+            var preserveBorderEdgesBonesRow = itemRoot.Q<VisualElement>("PreserveBorderEdgesBonesRow");
             var blenderOptionsHelpBox = itemRoot.Q<HelpBox>("BlenderOptionsHelpBox");
             var uvLoopDissolveHelpBox = itemRoot.Q<HelpBox>("UvLoopDissolveHelpBox");
             var faQemHelpBox = itemRoot.Q<HelpBox>("FaQemHelpBox");
@@ -581,18 +645,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 usesUvLoopDissolve ? MeshSimplificationTargetKind.UvLoopDissolveTriangleCount :
                 MeshSimplificationTargetKind.AbsoluteTriangleCount);
 
-            var jointFoldout = itemRoot.Q<Foldout>("PreserveJointTransitionsBonesFoldout");
-            jointFoldout.style.display = usesFaQem && optionsToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
+            var jointRow = itemRoot.Q<VisualElement>("PreserveJointTransitionsBonesRow");
+            if (jointRow != null)
+                jointRow.style.display = usesFaQem && optionsToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
             var protectedAreasField = itemRoot.Q<PropertyField>("ProtectedAreasField");
             if (protectedAreasField != null)
                 protectedAreasField.style.display = optionsToggle.value ? DisplayStyle.Flex : DisplayStyle.None;
             var protectionsEnabled = !Target.Entries[itemIndex].DisableProtections;
             optionsField.SetEnabled(protectionsEnabled);
-            jointFoldout.SetEnabled(protectionsEnabled);
-            preserveBorderEdgesBonesFoldout.SetEnabled(supportsSelectedBorderBones && protectionsEnabled);
-            preserveBorderEdgesBonesFoldout.style.display = supportsSelectedBorderBones && optionsToggle.value
-                ? DisplayStyle.Flex
-                : DisplayStyle.None;
+            jointRow?.SetEnabled(protectionsEnabled);
+            RefreshJointBoneSelection(itemRoot);
+            if (preserveBorderEdgesBonesRow != null)
+            {
+                preserveBorderEdgesBonesRow.SetEnabled(supportsSelectedBorderBones && protectionsEnabled);
+                preserveBorderEdgesBonesRow.style.display = supportsSelectedBorderBones && optionsToggle.value
+                    ? DisplayStyle.Flex
+                    : DisplayStyle.None;
+            }
+            RefreshBorderEdgeBoneSelection(itemRoot);
             blenderOptionsHelpBox.style.display = usesBlenderDecimate && optionsToggle.value
                 ? DisplayStyle.Flex
                 : DisplayStyle.None;
@@ -818,6 +888,326 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             hint.style.color = color;
             hint.style.borderLeftColor = hint.style.borderRightColor = color;
             hint.style.borderTopColor = hint.style.borderBottomColor = color;
+        }
+    }
+
+    internal sealed class HumanoidBoneMaskPickerWindow : EditorWindow
+    {
+        internal sealed class BoneGroup
+        {
+            internal readonly string Label;
+            internal readonly HumanBodyBones[] Bones;
+            internal readonly ulong Mask;
+
+            internal BoneGroup(string label, params HumanBodyBones[] bones)
+            {
+                Label = label;
+                Bones = bones;
+                var mask = 0ul;
+                for (var i = 0; i < bones.Length; i++)
+                    mask |= 1ul << (int)bones[i];
+                Mask = mask;
+            }
+        }
+
+        internal const ulong AllValidBonesMask = (1ul << (int)HumanBodyBones.LastBone) - 1ul;
+        internal const ulong LimbBonesMask =
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones &
+            ~MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
+
+        internal static readonly BoneGroup[] Groups =
+        {
+            new("Torso & Head",
+                HumanBodyBones.Hips,
+                HumanBodyBones.Spine,
+                HumanBodyBones.Chest,
+                HumanBodyBones.UpperChest,
+                HumanBodyBones.Neck,
+                HumanBodyBones.Head,
+                HumanBodyBones.Jaw,
+                HumanBodyBones.LeftEye,
+                HumanBodyBones.RightEye),
+            new("Arms",
+                HumanBodyBones.LeftShoulder,
+                HumanBodyBones.LeftUpperArm,
+                HumanBodyBones.LeftLowerArm,
+                HumanBodyBones.LeftHand,
+                HumanBodyBones.RightShoulder,
+                HumanBodyBones.RightUpperArm,
+                HumanBodyBones.RightLowerArm,
+                HumanBodyBones.RightHand),
+            new("Legs",
+                HumanBodyBones.LeftUpperLeg,
+                HumanBodyBones.LeftLowerLeg,
+                HumanBodyBones.LeftFoot,
+                HumanBodyBones.LeftToes,
+                HumanBodyBones.RightUpperLeg,
+                HumanBodyBones.RightLowerLeg,
+                HumanBodyBones.RightFoot,
+                HumanBodyBones.RightToes),
+            new("Left Fingers",
+                HumanBodyBones.LeftThumbProximal,
+                HumanBodyBones.LeftThumbIntermediate,
+                HumanBodyBones.LeftThumbDistal,
+                HumanBodyBones.LeftIndexProximal,
+                HumanBodyBones.LeftIndexIntermediate,
+                HumanBodyBones.LeftIndexDistal,
+                HumanBodyBones.LeftMiddleProximal,
+                HumanBodyBones.LeftMiddleIntermediate,
+                HumanBodyBones.LeftMiddleDistal,
+                HumanBodyBones.LeftRingProximal,
+                HumanBodyBones.LeftRingIntermediate,
+                HumanBodyBones.LeftRingDistal,
+                HumanBodyBones.LeftLittleProximal,
+                HumanBodyBones.LeftLittleIntermediate,
+                HumanBodyBones.LeftLittleDistal),
+            new("Right Fingers",
+                HumanBodyBones.RightThumbProximal,
+                HumanBodyBones.RightThumbIntermediate,
+                HumanBodyBones.RightThumbDistal,
+                HumanBodyBones.RightIndexProximal,
+                HumanBodyBones.RightIndexIntermediate,
+                HumanBodyBones.RightIndexDistal,
+                HumanBodyBones.RightMiddleProximal,
+                HumanBodyBones.RightMiddleIntermediate,
+                HumanBodyBones.RightMiddleDistal,
+                HumanBodyBones.RightRingProximal,
+                HumanBodyBones.RightRingIntermediate,
+                HumanBodyBones.RightRingDistal,
+                HumanBodyBones.RightLittleProximal,
+                HumanBodyBones.RightLittleIntermediate,
+                HumanBodyBones.RightLittleDistal),
+        };
+
+        private UnityEngine.Object? targetObject;
+        private string propertyPath = string.Empty;
+        private Action? onChanged;
+        private string search = string.Empty;
+        private bool selectedOnly;
+        private Vector2 scrollPosition;
+        private bool focusSearch;
+
+        internal static int CountBits(ulong mask)
+        {
+            var m = mask & AllValidBonesMask;
+            var count = 0;
+            while (m != 0ul)
+            {
+                m &= m - 1ul;
+                count++;
+            }
+            return count;
+        }
+
+        internal static string FormatSummary(ulong mask)
+        {
+            var clean = mask & AllValidBonesMask;
+            var count = CountBits(clean);
+            if (count == 0)
+                return Tr("None (select bones...)");
+            if (clean == MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones)
+                return Format("Default joints ({0:N0})...", count);
+            if (clean == MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones)
+                return Format("Hands & fingers ({0:N0})...", count);
+            if (clean == LimbBonesMask)
+                return Format("Limbs ({0:N0})...", count);
+            if (clean == AllValidBonesMask)
+                return Format("All humanoid bones ({0:N0})...", count);
+            return Format("Select bones ({0:N0})...", count);
+        }
+
+        internal static string FormatTooltip(ulong mask, string emptyMessageKey = "No manual joint bones selected.")
+        {
+            var clean = mask & AllValidBonesMask;
+            if (clean == 0ul)
+                return Tr(emptyMessageKey);
+            var names = new List<string>(13);
+            var total = 0;
+            for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
+            {
+                if ((clean & (1ul << i)) == 0ul) continue;
+                total++;
+                if (names.Count < 12)
+                    names.Add(((HumanBodyBones)i).ToString());
+            }
+            var text = string.Join(", ", names);
+            if (total > names.Count)
+                text += Format(" (+{0:N0} more)", total - names.Count);
+            return text;
+        }
+
+        internal static void Open(
+            Rect activatorScreenRect,
+            UnityEngine.Object targetObject,
+            string maskPropertyPath,
+            string? title = null,
+            Action? onChanged = null)
+        {
+            var window = CreateInstance<HumanoidBoneMaskPickerWindow>();
+            window.titleContent = new GUIContent(string.IsNullOrEmpty(title) ? Tr("Joint Protection Bones") : title);
+            window.targetObject = targetObject;
+            window.propertyPath = maskPropertyPath;
+            window.onChanged = onChanged;
+            window.focusSearch = true;
+            window.ShowAsDropDown(activatorScreenRect, new Vector2(Mathf.Max(360f, activatorScreenRect.width), 440f));
+        }
+
+        internal static bool WriteMask(UnityEngine.Object targetObject, string propertyPath, ulong nextMask, Action? onChanged = null)
+        {
+            if (targetObject == null) return false;
+            using var serialized = new SerializedObject(targetObject);
+            serialized.UpdateIfRequiredOrScript();
+            var prop = serialized.FindProperty(propertyPath);
+            if (prop == null) return false;
+            var clean = nextMask & AllValidBonesMask;
+            if (prop.ulongValue == clean) return false;
+            prop.ulongValue = clean;
+            serialized.ApplyModifiedProperties();
+            onChanged?.Invoke();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            return true;
+        }
+
+        private void OnGUI()
+        {
+            if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
+            {
+                Close();
+                return;
+            }
+
+            if (targetObject == null)
+            {
+                Close();
+                return;
+            }
+
+            using var serialized = new SerializedObject(targetObject);
+            serialized.UpdateIfRequiredOrScript();
+            var prop = serialized.FindProperty(propertyPath);
+            if (prop == null)
+            {
+                Close();
+                return;
+            }
+
+            var currentMask = prop.ulongValue & AllValidBonesMask;
+
+            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            GUI.SetNextControlName("MeshiaHumanoidBoneSearch");
+            search = EditorGUILayout.TextField(search, EditorStyles.toolbarSearchField);
+            if (focusSearch)
+            {
+                EditorGUI.FocusTextInControl("MeshiaHumanoidBoneSearch");
+                focusSearch = false;
+            }
+            if (!string.IsNullOrEmpty(search) && GUILayout.Button("×", EditorStyles.toolbarButton, GUILayout.Width(20)))
+            {
+                search = string.Empty;
+                GUI.FocusControl(null);
+            }
+            EditorGUILayout.EndHorizontal();
+
+            // Quick anatomical presets
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button(Tr("Default joints"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones);
+            if (GUILayout.Button(Tr("Hands & fingers"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones);
+            if (GUILayout.Button(Tr("Limbs"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, LimbBonesMask);
+            EditorGUILayout.EndHorizontal();
+
+            // Filter & batch selection actions
+            var shownMask = 0ul;
+            var shownCount = 0;
+            for (var g = 0; g < Groups.Length; g++)
+            {
+                var bones = Groups[g].Bones;
+                for (var b = 0; b < bones.Length; b++)
+                {
+                    if (MatchesFilter(bones[b], currentMask))
+                    {
+                        shownMask |= 1ul << (int)bones[b];
+                        shownCount++;
+                    }
+                }
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button(Tr("Select shown"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, currentMask | shownMask);
+            if (GUILayout.Button(Tr("Clear shown"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, currentMask & ~shownMask);
+            if (GUILayout.Button(Tr("Clear all"), EditorStyles.miniButton))
+                ApplyMask(serialized, prop, 0ul);
+            selectedOnly = GUILayout.Toggle(selectedOnly, Tr("Selected only"), EditorStyles.miniButton);
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.LabelField(
+                Format("{0:N0} / {1:N0} selected · {2:N0} shown", CountBits(currentMask), (int)HumanBodyBones.LastBone, shownCount),
+                EditorStyles.miniLabel);
+
+            scrollPosition = EditorGUILayout.BeginScrollView(scrollPosition);
+            for (var g = 0; g < Groups.Length; g++)
+            {
+                var group = Groups[g];
+                var visibleBones = new List<HumanBodyBones>(group.Bones.Length);
+                for (var b = 0; b < group.Bones.Length; b++)
+                {
+                    if (MatchesFilter(group.Bones[b], currentMask))
+                        visibleBones.Add(group.Bones[b]);
+                }
+                if (visibleBones.Count == 0) continue;
+
+                var selectedInGroup = CountBits(currentMask & group.Mask);
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.LabelField(
+                    $"{Tr(group.Label)} ({selectedInGroup}/{group.Bones.Length})",
+                    EditorStyles.boldLabel);
+                if (GUILayout.Button(Tr("All"), EditorStyles.miniButton, GUILayout.Width(36)))
+                    ApplyMask(serialized, prop, currentMask | group.Mask);
+                if (GUILayout.Button(Tr("None"), EditorStyles.miniButton, GUILayout.Width(44)))
+                    ApplyMask(serialized, prop, currentMask & ~group.Mask);
+                EditorGUILayout.EndHorizontal();
+
+                EditorGUI.indentLevel++;
+                for (var i = 0; i < visibleBones.Count; i++)
+                {
+                    var bone = visibleBones[i];
+                    var bit = 1ul << (int)bone;
+                    var wasSelected = (currentMask & bit) != 0ul;
+                    var boneName = bone.ToString();
+                    var isSelected = EditorGUILayout.ToggleLeft(new GUIContent(boneName, boneName), wasSelected);
+                    if (isSelected != wasSelected)
+                    {
+                        currentMask = isSelected ? currentMask | bit : currentMask & ~bit;
+                        ApplyMask(serialized, prop, currentMask);
+                    }
+                }
+                EditorGUI.indentLevel--;
+                EditorGUILayout.Space(4f);
+            }
+            EditorGUILayout.EndScrollView();
+        }
+
+        private bool MatchesFilter(HumanBodyBones bone, ulong currentMask)
+        {
+            if (selectedOnly && (currentMask & (1ul << (int)bone)) == 0ul)
+                return false;
+            if (!string.IsNullOrWhiteSpace(search) && !DecimationMasks.MatchesNameFilter(bone.ToString(), search))
+                return false;
+            return true;
+        }
+
+        private void ApplyMask(SerializedObject serialized, SerializedProperty prop, ulong nextMask)
+        {
+            var clean = nextMask & AllValidBonesMask;
+            if (prop.ulongValue == clean) return;
+            prop.ulongValue = clean;
+            serialized.ApplyModifiedProperties();
+            onChanged?.Invoke();
+            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
         }
     }
 }

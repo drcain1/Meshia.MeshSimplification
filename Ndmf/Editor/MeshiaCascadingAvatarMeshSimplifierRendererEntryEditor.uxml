@@ -21,6 +21,14 @@
     <ui:Button text="Preview UVs" name="PreviewUvsButton" tooltip="Compare this renderer's original and simplified UV layout." style="display: none;" />
     <uie:PropertyField label="Protected areas" binding-path="ProtectedAreas" name="ProtectedAreasField" style="display: none;" />
     <uie:PropertyField label="Options" binding-path="Options" name="OptionsField" style="display: none;" />
-    <ui:Foldout text="Preserve Border Edges Bones" name="PreserveBorderEdgesBonesFoldout" value="false" style="display: none;" />
-    <ui:Foldout text="Joint Protection Bones" name="PreserveJointTransitionsBonesFoldout" value="false" style="display: none;" tooltip="Select bones for manual joint preservation. An empty selection adds no manual protection. Automatic limb-joint (knee, elbow, wrist, ankle) support and cut-contact protection are independent." />
+    <ui:VisualElement name="PreserveBorderEdgesBonesRow" style="display: none; flex-direction: row; align-items: center; margin-top: 2px; margin-bottom: 2px;">
+        <ui:Label text="Preserve Border Edges Bones" name="PreserveBorderEdgesBonesLabel" style="min-width: 170px; margin-left: 3px; flex-shrink: 0;" />
+        <ui:Button text="" name="PreserveBorderEdgesBonesButton" style="flex-grow: 1;" />
+        <ui:Button text="Clear" name="PreserveBorderEdgesBonesClearButton" style="width: 54px; flex-shrink: 0;" />
+    </ui:VisualElement>
+    <ui:VisualElement name="PreserveJointTransitionsBonesRow" style="display: none; flex-direction: row; align-items: center; margin-top: 2px; margin-bottom: 2px;" tooltip="Select bones for manual joint preservation. An empty selection adds no manual protection. Automatic limb-joint (knee, elbow, wrist, ankle) support and cut-contact protection are independent.">
+        <ui:Label text="Joint Protection Bones" name="PreserveJointTransitionsBonesLabel" style="min-width: 170px; margin-left: 3px; flex-shrink: 0;" />
+        <ui:Button text="" name="PreserveJointTransitionsBonesButton" style="flex-grow: 1;" />
+        <ui:Button text="Clear" name="PreserveJointTransitionsBonesClearButton" style="width: 54px; flex-shrink: 0;" />
+    </ui:VisualElement>
 </ui:UXML>

@@ -1490,26 +1490,81 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 var row = root.Q<DropdownField>("AlgorithmField");
                 Assert.IsNotNull(row);
                 Assert.AreEqual("アルゴリズム", row.label);
-                Assert.AreEqual("関節を保護するボーン", root.Q<Foldout>("PreserveJointTransitionsBonesFoldout").text);
+                Assert.AreEqual("関節を保護するボーン", root.Q<Label>("PreserveJointTransitionsBonesLabel").text);
+                var jointButton = root.Q<Button>("PreserveJointTransitionsBonesButton");
+                var jointClearButton = root.Q<Button>("PreserveJointTransitionsBonesClearButton");
+                Assert.IsNotNull(jointButton);
+                Assert.IsNotNull(jointClearButton);
+                var initialJointButtonText = jointButton.text;
+                StringAssert.Contains("既定の関節", initialJointButtonText);
                 Assert.AreEqual("FA-QEM", row.formatSelectedValueCallback(row.value));
                 Assert.AreEqual(before, EditorJsonUtility.ToJson(component));
-                var jointToggle = root.Q<Foldout>("PreserveJointTransitionsBonesFoldout").Children().OfType<Toggle>().First();
                 var jointMask = component.Entries[0].PreserveJointTransitionsBones;
                 var borderMask = component.Entries[0].PreserveBorderEdgesBones;
                 Undo.IncrementCurrentGroup();
-                jointToggle.value = true; // Hips is unselected in the default hand/finger mask.
+                Assert.IsTrue(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    component,
+                    "Entries.Array.data[0].PreserveJointTransitionsBones",
+                    jointMask | (1ul << (int)HumanBodyBones.Hips)));
                 Assert.AreEqual(jointMask | (1ul << (int)HumanBodyBones.Hips), component.Entries[0].PreserveJointTransitionsBones);
                 Assert.AreEqual(borderMask, component.Entries[0].PreserveBorderEdgesBones);
+                var editDeadline = EditorApplication.timeSinceStartup + 2;
+                while (EditorApplication.timeSinceStartup < editDeadline)
+                {
+                    jointButton = root.Q<Button>("PreserveJointTransitionsBonesButton");
+                    if (jointButton.text != initialJointButtonText) break;
+                    yield return null;
+                }
+                Assert.AreNotEqual(initialJointButtonText, jointButton.text, "Editing joint bones must refresh the picker button label.");
                 Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
                 var jointDeadline = EditorApplication.timeSinceStartup + 2;
                 while (EditorApplication.timeSinceStartup < jointDeadline)
                 {
-                    jointToggle = root.Q<Foldout>("PreserveJointTransitionsBonesFoldout").Children().OfType<Toggle>().First();
-                    if (!jointToggle.value) break;
+                    jointButton = root.Q<Button>("PreserveJointTransitionsBonesButton");
+                    if (jointButton.text == initialJointButtonText) break;
                     yield return null;
                 }
                 Assert.AreEqual(jointMask, component.Entries[0].PreserveJointTransitionsBones);
-                Assert.IsFalse(jointToggle.value, "Undo must refresh the visible joint selection.");
+                Assert.AreEqual(initialJointButtonText, jointButton.text, "Undo must refresh the visible joint selection.");
+                Undo.IncrementCurrentGroup();
+                typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(jointClearButton.clickable, new object[] { null, 0 });
+                Assert.AreEqual(0ul, component.Entries[0].PreserveJointTransitionsBones);
+                Assert.AreEqual(borderMask, component.Entries[0].PreserveBorderEdgesBones);
+                Assert.AreEqual("なし（ボーンを選択...）", jointButton.text);
+                Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
+                jointDeadline = EditorApplication.timeSinceStartup + 2;
+                while (EditorApplication.timeSinceStartup < jointDeadline)
+                {
+                    jointButton = root.Q<Button>("PreserveJointTransitionsBonesButton");
+                    if (jointButton.text == initialJointButtonText) break;
+                    yield return null;
+                }
+                Assert.AreEqual(jointMask, component.Entries[0].PreserveJointTransitionsBones);
+                Assert.AreEqual(initialJointButtonText, jointButton.text, "Undo of Clear must restore the joint selection button.");
+                Assert.AreEqual("境界エッジを保持するボーン", root.Q<Label>("PreserveBorderEdgesBonesLabel").text);
+                var borderButton = root.Q<Button>("PreserveBorderEdgesBonesButton");
+                var borderClearButton = root.Q<Button>("PreserveBorderEdgesBonesClearButton");
+                Assert.IsNotNull(borderButton);
+                Assert.IsNotNull(borderClearButton);
+                var initialBorderButtonText = borderButton.text;
+                StringAssert.Contains("手と指", initialBorderButtonText);
+                Undo.IncrementCurrentGroup();
+                typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .Invoke(borderClearButton.clickable, new object[] { null, 0 });
+                Assert.AreEqual(0ul, component.Entries[0].PreserveBorderEdgesBones);
+                Assert.AreEqual(jointMask, component.Entries[0].PreserveJointTransitionsBones);
+                Assert.AreEqual("なし（ボーンを選択...）", borderButton.text);
+                Undo.FlushUndoRecordObjects(); Undo.PerformUndo();
+                var borderDeadline = EditorApplication.timeSinceStartup + 2;
+                while (EditorApplication.timeSinceStartup < borderDeadline)
+                {
+                    borderButton = root.Q<Button>("PreserveBorderEdgesBonesButton");
+                    if (borderButton.text == initialBorderButtonText) break;
+                    yield return null;
+                }
+                Assert.AreEqual(borderMask, component.Entries[0].PreserveBorderEdgesBones);
+                Assert.AreEqual(initialBorderButtonText, borderButton.text, "Undo of Clear must restore the border-edge selection button.");
                 Undo.IncrementCurrentGroup();
                 all.value = "Meshia";
                 Assert.AreEqual(MeshiaCascadingSimplificationAlgorithm.Meshia, component.Entries[0].Algorithm);
@@ -1757,6 +1812,46 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 window.Close();
                 if (inspector != null) Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(avatar);
+                LocalizationProvider.CurrentLocale = locale;
+            }
+        }
+
+        [Test]
+        public void ShouldCoverAllHumanoidBonesInJointPickerWithoutDuplicates()
+        {
+            var locale = LocalizationProvider.CurrentLocale;
+            try
+            {
+                LocalizationProvider.CurrentLocale = "en";
+                var seen = new System.Collections.Generic.HashSet<HumanBodyBones>();
+                var combinedMask = 0ul;
+                foreach (var group in Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.Groups)
+                {
+                    Assert.IsNotEmpty(group.Label);
+                    Assert.IsNotEmpty(group.Bones);
+                    var groupMask = 0ul;
+                    foreach (var bone in group.Bones)
+                    {
+                        Assert.IsTrue(seen.Add(bone), $"Duplicate HumanBodyBones entry '{bone}' in picker groups.");
+                        groupMask |= 1ul << (int)bone;
+                    }
+                    Assert.AreEqual(groupMask, group.Mask);
+                    combinedMask |= groupMask;
+                }
+
+                Assert.AreEqual((int)HumanBodyBones.LastBone, seen.Count, "Picker groups must cover every HumanBodyBones value.");
+                Assert.AreEqual(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask, combinedMask);
+                Assert.AreEqual("None (select bones...)", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(0ul));
+                Assert.AreEqual("Default joints (42)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
+                Assert.AreEqual("Hands & fingers (32)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones));
+                Assert.AreEqual("Limbs (10)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.LimbBonesMask));
+                Assert.AreEqual("All humanoid bones (55)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask));
+                Assert.AreEqual("Select bones (1)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(1ul << (int)HumanBodyBones.Hips));
+                Assert.AreEqual("Hips", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(1ul << (int)HumanBodyBones.Hips));
+                StringAssert.Contains("more)", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
+            }
+            finally
+            {
                 LocalizationProvider.CurrentLocale = locale;
             }
         }

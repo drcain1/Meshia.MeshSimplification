@@ -1364,3 +1364,60 @@ msgstr "+ {0}（追加）"
 
 msgid "− {0} (Remove)"
 msgstr "− {0}（解除）"
+
+msgid "None (select bones...)"
+msgstr "なし（ボーンを選択...）"
+
+msgid "Default joints ({0:N0})..."
+msgstr "既定の関節（{0:N0}）..."
+
+msgid "Hands & fingers ({0:N0})..."
+msgstr "手と指（{0:N0}）..."
+
+msgid "Limbs ({0:N0})..."
+msgstr "四肢（{0:N0}）..."
+
+msgid "All humanoid bones ({0:N0})..."
+msgstr "すべての人型ボーン（{0:N0}）..."
+
+msgid "No manual joint bones selected."
+msgstr "手動の関節保護ボーンは選択されていません。"
+
+msgid "No border-edge bones selected."
+msgstr "境界エッジを保持するボーンは選択されていません。"
+
+msgid " (+{0:N0} more)"
+msgstr "（ほか {0:N0} 件）"
+
+msgid "Default joints"
+msgstr "既定の関節"
+
+msgid "Hands & fingers"
+msgstr "手と指"
+
+msgid "Limbs"
+msgstr "四肢"
+
+msgid "All"
+msgstr "すべて"
+
+msgid "None"
+msgstr "なし"
+
+msgid "Torso & Head"
+msgstr "胴体・頭"
+
+msgid "Arms"
+msgstr "腕"
+
+msgid "Legs"
+msgstr "脚"
+
+msgid "Left Fingers"
+msgstr "左手の指"
+
+msgid "Right Fingers"
+msgstr "右手の指"
+
+msgid "{0:N0} / {1:N0} selected · {2:N0} shown"
+msgstr "{0:N0} / {1:N0} 件選択 · {2:N0} 件表示"

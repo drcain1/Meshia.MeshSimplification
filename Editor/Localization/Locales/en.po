@@ -1369,3 +1369,60 @@ msgstr "+ {0} (Add)"
 
 msgid "− {0} (Remove)"
 msgstr "− {0} (Remove)"
+
+msgid "None (select bones...)"
+msgstr "None (select bones...)"
+
+msgid "Default joints ({0:N0})..."
+msgstr "Default joints ({0:N0})..."
+
+msgid "Hands & fingers ({0:N0})..."
+msgstr "Hands & fingers ({0:N0})..."
+
+msgid "Limbs ({0:N0})..."
+msgstr "Limbs ({0:N0})..."
+
+msgid "All humanoid bones ({0:N0})..."
+msgstr "All humanoid bones ({0:N0})..."
+
+msgid "No manual joint bones selected."
+msgstr "No manual joint bones selected."
+
+msgid "No border-edge bones selected."
+msgstr "No border-edge bones selected."
+
+msgid " (+{0:N0} more)"
+msgstr " (+{0:N0} more)"
+
+msgid "Default joints"
+msgstr "Default joints"
+
+msgid "Hands & fingers"
+msgstr "Hands & fingers"
+
+msgid "Limbs"
+msgstr "Limbs"
+
+msgid "All"
+msgstr "All"
+
+msgid "None"
+msgstr "None"
+
+msgid "Torso & Head"
+msgstr "Torso & Head"
+
+msgid "Arms"
+msgstr "Arms"
+
+msgid "Legs"
+msgstr "Legs"
+
+msgid "Left Fingers"
+msgstr "Left Fingers"
+
+msgid "Right Fingers"
+msgstr "Right Fingers"
+
+msgid "{0:N0} / {1:N0} selected · {2:N0} shown"
+msgstr "{0:N0} / {1:N0} selected · {2:N0} shown"
