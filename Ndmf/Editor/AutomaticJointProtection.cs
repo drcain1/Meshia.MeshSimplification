@@ -54,17 +54,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return current;
         }
 
-        internal static Transform[] MapClothingBones(GameObject? root, Transform[] bones, ComputeContext? context = null)
+        internal static Dictionary<Transform, Transform> GetClothingBoneMap(GameObject? root, ComputeContext? context = null)
         {
-            if (root == null || bones.Length == 0) return bones;
-            // A build uses its current transient hierarchy directly. Only preview/UI
-            // calls cache mappings, with dependencies on MA settings and both rigs.
+            if (root == null) return new Dictionary<Transform, Transform>();
+            if (context == null) return BuildClothingBoneMap(root);
+
             Mapping mapping;
-            if (context != null && Mappings.TryGetValue(root, out var cached) && !cached.Context.IsInvalidated)
+            if (Mappings.TryGetValue(root, out var cached) && !cached.Context.IsInvalidated)
                 mapping = cached;
             else
             {
-                if (context != null && Mappings.TryGetValue(root, out var stale))
+                if (Mappings.TryGetValue(root, out var stale))
                 {
                     stale.Context.Invalidate();
                     Mappings.Remove(root);
@@ -84,27 +84,30 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     mapping.Bones[merge.transform] = target.transform;
                     var pairs = merge.GetBonesMapping();
                     if (pairs == null) continue;
-                    foreach (var pair in pairs) mapping.Bones[pair.Item2] = pair.Item1;
+                    foreach (var pair in pairs)
+                        if (pair.Item1 != null && pair.Item2 != null) mapping.Bones[pair.Item2] = pair.Item1;
                 }
-                if (context != null) Mappings.Add(root, mapping);
+                Mappings.Add(root, mapping);
             }
-            if (context != null) mapping.Context.Invalidates(context);
-            if (mapping.Bones.Count == 0)
-            {
-                if (context == null) mapping.Context.Invalidate();
-                return bones;
-            }
+            mapping.Context.Invalidates(context);
+            return mapping.Bones;
+        }
+
+        internal static Transform[] MapClothingBones(GameObject? root, Transform[] bones, ComputeContext? context = null)
+        {
+            if (root == null || bones.Length == 0) return bones;
+            var boneMap = GetClothingBoneMap(root, context);
+            if (boneMap.Count == 0) return bones;
             var mapped = (Transform[])bones.Clone();
             for (var i = 0; i < mapped.Length; i++)
             {
-                var remaining = mapping.Bones.Count + 1;
-                while (mapped[i] != null && mapping.Bones.TryGetValue(mapped[i], out var next))
+                var remaining = boneMap.Count + 1;
+                while (mapped[i] != null && boneMap.TryGetValue(mapped[i], out var next))
                 {
                     if (--remaining == 0) { mapped[i] = null!; break; }
                     mapped[i] = next;
                 }
             }
-            if (context == null) mapping.Context.Invalidate();
             return mapped;
         }
 #endif

@@ -404,6 +404,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     case DecimationMaskKind.MaterialSlots:
                         if (mask.MaterialSlotIndices != null && mask.MaterialSlotIndices.Count > 0) return true;
                         break;
+                    case DecimationMaskKind.BoneWeights:
+                        if ((mask.BoneWeightMode == BoneWeightProtectionMode.Selected &&
+                             mask.BoneNames != null && mask.BoneNames.Any(n => !string.IsNullOrWhiteSpace(n))) ||
+                            (mask.BoneWeightMode == BoneWeightProtectionMode.NameFilter &&
+                             !string.IsNullOrWhiteSpace(mask.BoneNameFilter)))
+                            return true;
+                        break;
                 }
             }
             return false;

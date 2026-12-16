@@ -1268,3 +1268,99 @@ msgstr "無効または EditorOnly の項目が 1 件あります。"
 
 msgid "{0} invalid or EditorOnly entries in list."
 msgstr "無効または EditorOnly の項目が {0} 件あります。"
+
+msgid "Protect bone weights"
+msgstr "ボーンウェイト領域を保護"
+
+msgid "Bone weights"
+msgstr "ボーンウェイト"
+
+msgid "Selected bones"
+msgstr "選択したボーン"
+
+msgid "Select bones (or drop here)..."
+msgstr "ボーンを選択（またはドロップ）..."
+
+msgid "Select bones ({0:N0})..."
+msgstr "ボーンを選択（{0:N0}件）..."
+
+msgid "Click to pick bones, or drag bone GameObjects/Transforms here from the Hierarchy."
+msgstr "クリックしてボーンを選択するか、ヒエラルキーからボーンをドラッグ＆ドロップします。"
+
+msgid "Comma-separated bone names or wildcards (*, ?), e.g. *Finger*, Hair_*"
+msgstr "カンマ区切りのボーン名またはワイルドカード（*, ?）。例: *Finger*, Hair_*"
+
+msgid "Include child bones"
+msgstr "子ボーンを含める"
+
+msgid "Also protect vertices weighted to descendant bones under each selected or matched bone."
+msgstr "選択または一致したボーン配下の子孫ボーンにウェイトがある頂点も保護します。"
+
+msgid "Min weight"
+msgstr "最小ウェイト"
+
+msgid "Minimum combined bone weight (0 to 1) across the matched bones to protect a vertex. 0 protects any vertex with weight > 0."
+msgstr "頂点を保護するために必要な一致ボーン合計ウェイトの下限（0〜1）。0にするとウェイトが0より大きいすべての頂点を保護します。"
+
+msgid "Expands protection along the mesh surface around matched bone vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+msgstr "一致したボーンの頂点からメッシュ表面に沿って保護範囲を広げます（メッシュスケール1倍時のmm）。0で無効。"
+
+msgid "Pick in Scene"
+msgstr "シーンで選択"
+
+msgid "Stop picking"
+msgstr "選択を終了"
+
+msgid "Click on the mesh in Scene view to add or remove its dominant bone. Press Esc to finish."
+msgstr "シーンビュー上でメッシュをクリックして主要ボーンを追加・解除します。Escで終了。"
+
+msgid "{0:N0} / {1:N0} bones"
+msgstr "{0:N0} / {1:N0} ボーン"
+
+msgid "{0:N0} / {1:N0} bones matched"
+msgstr "{0:N0} / {1:N0} ボーン一致"
+
+msgid "SkinnedMeshRenderer required."
+msgstr "SkinnedMeshRenderer が必要です。"
+
+msgid "Bone weight protection requires a SkinnedMeshRenderer."
+msgstr "ボーンウェイト保護には SkinnedMeshRenderer が必要です。"
+
+msgid "This mesh has no bone weights."
+msgstr "このメッシュにはボーンウェイトがありません。"
+
+msgid "Select bones or remove this entry. This mesh is kept unchanged."
+msgstr "ボーンを選択するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "Some selected bones are missing. This mesh is kept unchanged."
+msgstr "選択したボーンの一部が見つかりません。メッシュは削減されません。"
+
+msgid "Enter a bone name filter or remove this entry. This mesh is kept unchanged."
+msgstr "ボーン名フィルターを入力するか、この項目を削除してください。メッシュは削減されません。"
+
+msgid "No bones matched the filter. This mesh is kept unchanged."
+msgstr "フィルターに一致するボーンがありません。メッシュは削減されません。"
+
+msgid "Protects vertices weighted to the selected bones."
+msgstr "選択したボーンにウェイトがある頂点を保護します。"
+
+msgid "Select Bones"
+msgstr "ボーンを選択"
+
+msgid "Weighted only"
+msgstr "ウェイトありのみ"
+
+msgid "{0:N0} selected (+{1:N0} child) · {2:N0} shown"
+msgstr "{0:N0} 件選択（+子 {1:N0} 件） · {2:N0} 件表示"
+
+msgid "(+parent) {0:N0} verts"
+msgstr "（親から）{0:N0} 頂点"
+
+msgid "Meshia: Click mesh to add/remove bone weights (Esc to finish)"
+msgstr "Meshia: メッシュをクリックしてボーンウェイトを追加・解除（Escで終了）"
+
+msgid "+ {0} (Add)"
+msgstr "+ {0}（追加）"
+
+msgid "− {0} (Remove)"
+msgstr "− {0}（解除）"

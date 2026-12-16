@@ -10,6 +10,7 @@ namespace Meshia.MeshSimplification.Ndmf
         PaintedTexture = 0,
         BlendShape = 1,
         MaterialSlots = 2,
+        BoneWeights = 3,
     }
 
     public enum BlendShapeProtectionMode
@@ -19,11 +20,18 @@ namespace Meshia.MeshSimplification.Ndmf
         NameFilter = 2,
     }
 
-    /// <summary>Selects mesh geometry to keep unchanged, via a UV0 mask texture or blendshape vertex movement.</summary>
+    public enum BoneWeightProtectionMode
+    {
+        Selected = 0,
+        NameFilter = 1,
+    }
+
+    /// <summary>Selects mesh geometry to keep unchanged via a UV0 mask texture, blendshape movement, material slots, or bone weights.</summary>
     [Serializable]
     public sealed class DecimationMask
     {
         public const float DefaultBlendShapeDeltaThreshold = 1e-5f;
+        public const float DefaultBoneWeightThreshold = 0.05f;
 
         public bool Enabled = true;
         public DecimationMaskKind Kind = DecimationMaskKind.PaintedTexture;
@@ -43,5 +51,14 @@ namespace Meshia.MeshSimplification.Ndmf
         public float BlendShapeExpandRadius;
 
         public List<int> MaterialSlotIndices = new();
+
+        public BoneWeightProtectionMode BoneWeightMode = BoneWeightProtectionMode.Selected;
+        public List<string> BoneNames = new();
+        public string BoneNameFilter = string.Empty;
+        public bool IncludeChildBones;
+        [Range(0f, 1f)]
+        public float BoneWeightThreshold = DefaultBoneWeightThreshold;
+        [Min(0f)]
+        public float BoneWeightExpandRadius;
     }
 }

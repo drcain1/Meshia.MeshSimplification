@@ -1191,5 +1191,416 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 DecimationMasks.Clear();
             }
         }
+
+        [Test]
+        public void ShouldProtectSelectedBoneWeightsWithCombinedThresholdChildrenFilterExpandAndFailSafe()
+        {
+            var mesh = CutMeshPreparationTests.Grid();
+            var simplified = new Mesh();
+            var root = new GameObject("BoneMaskRig");
+            var branchA = new GameObject("BranchA");
+            var leafA = new GameObject("LeafA");
+            var branchB = new GameObject("BranchB");
+            var meshGo = new GameObject("SkinnedGrid", typeof(SkinnedMeshRenderer));
+            var staticGo = new GameObject("StaticGrid", typeof(MeshFilter), typeof(MeshRenderer));
+            var unskinnedGo = new GameObject("Unskinned", typeof(SkinnedMeshRenderer));
+            var unskinnedMesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                branchA.transform.SetParent(root.transform, false);
+                leafA.transform.SetParent(branchA.transform, false);
+                branchB.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var verts = mesh.vertices;
+                var weights = new BoneWeight[verts.Length];
+                var leftCount = 0;
+                var midCount = 0;
+                var rightCount = 0;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    var x = verts[i].x;
+                    if (x < 0.045f)
+                    {
+                        // Columns 0..4: 100% BranchA (index 0)
+                        weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                        leftCount++;
+                    }
+                    else if (x < 0.065f)
+                    {
+                        // Columns 5..6: 0.40 BranchA + 0.35 LeafA + 0.25 BranchB (combined A+LeafA = 0.75)
+                        weights[i] = new BoneWeight
+                        {
+                            boneIndex0 = 0, weight0 = 0.40f,
+                            boneIndex1 = 1, weight1 = 0.35f,
+                            boneIndex2 = 2, weight2 = 0.25f,
+                        };
+                        midCount++;
+                    }
+                    else
+                    {
+                        // Columns 7..13: 100% BranchB (index 2)
+                        weights[i] = new BoneWeight { boneIndex0 = 2, weight0 = 1f };
+                        rightCount++;
+                    }
+                }
+                mesh.boneWeights = weights;
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { branchA.transform, leafA.transform, branchB.transform };
+                skin.rootBone = root.transform;
+
+                staticGo.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var staticRenderer = staticGo.GetComponent<MeshRenderer>();
+                var unskinnedSkin = unskinnedGo.GetComponent<SkinnedMeshRenderer>();
+                unskinnedSkin.sharedMesh = unskinnedMesh;
+                unskinnedSkin.bones = new[] { branchA.transform };
+
+                // 1. Selected single bone with threshold 0.5: only leftCount (weight 1.0), not midCount (0.40 < 0.5)
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "BranchA" },
+                    IncludeChildBones = false,
+                    BoneWeightThreshold = 0.5f,
+                };
+                var masks = new[] { mask };
+                var selSingle = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.AreEqual(leftCount, selSingle.Count);
+
+                // 2. IncludeChildBones = true: LeafA joins BranchA -> mid strip combined weight is 0.40 + 0.35 = 0.75 >= 0.5!
+                var cfgBefore = DecimationMasks.Configuration(masks);
+                var sigBefore = DecimationMasks.ContentSignature(masks);
+                mask.IncludeChildBones = true;
+                Assert.AreNotEqual(cfgBefore, DecimationMasks.Configuration(masks));
+                Assert.AreNotEqual(sigBefore, DecimationMasks.ContentSignature(masks));
+
+                var selWithChildren = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.AreEqual(leftCount + midCount, selWithChildren.Count,
+                    "Combined weight across BranchA (0.40) + child LeafA (0.35) must satisfy threshold 0.5.");
+
+                Assert.IsTrue(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out var lockedVerts, out var lockedTris));
+                Assert.AreEqual(leftCount + midCount, lockedVerts);
+                Assert.Greater(lockedTris, 0);
+
+                // 3. Threshold 0 protects any weight > 0 (BranchA alone hits leftCount + midCount)
+                mask.IncludeChildBones = false;
+                mask.BoneWeightThreshold = 0f;
+                var selZero = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.AreEqual(leftCount + midCount, selZero.Count);
+
+                // 4. Threshold 1.0 still protects vertices with weight 1.0f
+                mask.BoneWeightThreshold = 1f;
+                var selOne = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.AreEqual(leftCount, selOne.Count, "Threshold 1.0 must protect vertices with full 1.0 weight.");
+
+                // 5. Geodesic surface expansion grows protected area outward along the grid
+                mask.BoneWeightExpandRadius = 0.015f;
+                var selExpanded = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.Greater(selExpanded.Count, selOne.Count, "Expand radius must protect neighboring vertices.");
+                Assert.Less(selExpanded.Count, verts.Length);
+
+                // 6. FA-QEM simplification preserves every protected vertex while reducing unprotected BranchB area
+                mask.BoneWeightExpandRadius = 0f;
+                mask.BoneWeightThreshold = 0.5f;
+                mask.IncludeChildBones = true;
+                var faSelection = DecimationMasks.Resolve(skin, mesh, masks)!;
+                var options = MeshSimplifierOptions.Default;
+                options.PreserveBorderEdges = false;
+                MeshSimplifier.SimplifyWithReport(
+                    mesh,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = lockedTris + 10 },
+                    options,
+                    null,
+                    simplified,
+                    faSelection);
+                Assert.Less(simplified.triangles.Length / 3, mesh.triangles.Length / 3, "Unprotected BranchB region must simplify.");
+                var simplifiedPositions = new System.Collections.Generic.HashSet<Vector3>(simplified.vertices);
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (faSelection[i])
+                        Assert.IsTrue(simplifiedPositions.Contains(verts[i]), $"Protected vertex {i} must remain untouched.");
+                }
+
+                // 7. Name filter mode with wildcard
+                var filterMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.NameFilter,
+                    BoneNameFilter = "Leaf*",
+                    IncludeChildBones = false,
+                    BoneWeightThreshold = 0.1f,
+                };
+                var selFilter = DecimationMasks.Resolve(skin, mesh, new[] { filterMask })!;
+                Assert.AreEqual(midCount, selFilter.Count);
+
+                // 8. Renaming a bone invalidates cache and triggers fail-safe for the old name
+                branchA.name = "BranchA_Renamed";
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Selected bone 'BranchA'"));
+                var renamedFailSafe = DecimationMasks.Resolve(skin, mesh, masks)!;
+                Assert.AreEqual(verts.Length, renamedFailSafe.Count, "Renaming a selected bone must invalidate cache and fail safe.");
+                branchA.name = "BranchA";
+
+                // 9. Fail-safe on non-SkinnedMeshRenderer, unskinned mesh, and unmatched filter
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("SkinnedMeshRenderer"));
+                Assert.AreEqual(verts.Length, DecimationMasks.Resolve(staticRenderer, mesh, masks)!.Count);
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("no bone weights"));
+                Assert.AreEqual(unskinnedMesh.vertexCount, DecimationMasks.Resolve(unskinnedSkin, unskinnedMesh, masks)!.Count);
+
+                var badFilter = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.NameFilter,
+                    BoneNameFilter = "DoesNotExist*",
+                };
+                Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(skin, mesh, badFilter, out _, out _));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("No bones matched filter"));
+                Assert.AreEqual(verts.Length, DecimationMasks.Resolve(skin, mesh, new[] { badFilter })!.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(staticGo);
+                Object.DestroyImmediate(unskinnedGo);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(unskinnedMesh);
+                Object.DestroyImmediate(simplified);
+                DecimationMasks.Clear();
+            }
+        }
+
+#if ENABLE_MODULAR_AVATAR
+        [Test]
+        public void ShouldResolveBoneWeightsAcrossModularAvatarMergeArmatureAndDroppedBones()
+        {
+            var avatar = new GameObject("AvatarRoot", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var armature = new GameObject("Armature");
+            var hips = new GameObject("Hips");
+            var outfit = new GameObject("Outfit");
+            var outfitArmature = new GameObject("Armature");
+            var outfitHips = new GameObject("Outfit_Hips");
+            var skirtRoot = new GameObject("Skirt_Root");
+            var skirt01 = new GameObject("Skirt_01");
+            var unrelated = new GameObject("UnrelatedObject");
+            var dressGo = new GameObject("DressMesh", typeof(SkinnedMeshRenderer));
+            var mesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                hips.transform.SetParent(armature.transform, false);
+                outfit.transform.SetParent(avatar.transform, false);
+                outfitArmature.transform.SetParent(outfit.transform, false);
+                outfitHips.transform.SetParent(outfitArmature.transform, false);
+                skirtRoot.transform.SetParent(outfitHips.transform, false);
+                skirt01.transform.SetParent(skirtRoot.transform, false);
+                dressGo.transform.SetParent(outfit.transform, false);
+
+                var merge = outfitArmature.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                merge.mergeTarget.Set(armature);
+                merge.prefix = "Outfit_";
+
+                var verts = mesh.vertices;
+                var weights = new BoneWeight[verts.Length];
+                var hipsVerts = 0;
+                var skirtVerts = 0;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (verts[i].y < 0.065f)
+                    {
+                        weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                        hipsVerts++;
+                    }
+                    else
+                    {
+                        weights[i] = new BoneWeight { boneIndex0 = 1, weight0 = 1f };
+                        skirtVerts++;
+                    }
+                }
+                mesh.boneWeights = weights;
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = dressGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { outfitHips.transform, skirt01.transform };
+                skin.rootBone = outfitHips.transform;
+
+                // Picker shows canonical "Hips" with "Skirt_Root" -> "Skirt_01" underneath
+                var items = DecimationMasks.GetBonePickerItems(skin, mesh, DecimationMask.DefaultBoneWeightThreshold);
+                var hipsItem = items.FirstOrDefault(i => i.CanonicalName == "Hips");
+                var skirtRootItem = items.FirstOrDefault(i => i.CanonicalName == "Skirt_Root");
+                var skirt01Item = items.FirstOrDefault(i => i.CanonicalName == "Skirt_01");
+                Assert.IsNotNull(hipsItem, "Merged Outfit_Hips must appear under canonical name 'Hips'.");
+                Assert.IsNotNull(skirtRootItem, "Unweighted ancestor container Skirt_Root must appear in bone tree.");
+                Assert.IsNotNull(skirt01Item);
+                Assert.AreEqual(hipsVerts, hipsItem!.VertexCount);
+                Assert.AreEqual(0, skirtRootItem!.AnyWeightVertexCount);
+                Assert.AreEqual(skirtVerts, skirt01Item!.VertexCount);
+
+                // Drag-and-drop resolves Outfit_Hips -> canonical "Hips" (no children needed), Skirt_Root -> requires children, Unrelated -> rejected
+                Assert.IsTrue(DecimationMasks.TryResolveDroppedBone(skin, outfitHips.transform, out var droppedHips, out var hipsNeedsChildren));
+                Assert.AreEqual("Hips", droppedHips);
+                Assert.IsFalse(hipsNeedsChildren);
+
+                Assert.IsTrue(DecimationMasks.TryResolveDroppedBone(skin, skirtRoot.transform, out var droppedRoot, out var rootNeedsChildren));
+                Assert.AreEqual("Skirt_Root", droppedRoot);
+                Assert.IsTrue(rootNeedsChildren);
+
+                Assert.IsFalse(DecimationMasks.TryResolveDroppedBone(skin, unrelated.transform, out _, out _));
+
+                // Selecting canonical "Hips" with IncludeChildBones = true protects both Outfit_Hips and Skirt_01 across MergeArmature
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "Hips" },
+                    IncludeChildBones = true,
+                    BoneWeightThreshold = 0.05f,
+                };
+                var selAll = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(hipsVerts + skirtVerts, selAll.Count);
+
+                // Selecting unweighted container "Skirt_Root" with IncludeChildBones = true protects Skirt_01 only
+                mask.BoneNames = new System.Collections.Generic.List<string> { "Skirt_Root" };
+                var selSkirt = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(skirtVerts, selSkirt.Count);
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(unrelated);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+#endif
+
+        [Test]
+        public void ShouldPickDominantBoneAtRayInScenePicker()
+        {
+            var root = new GameObject("ScenePickerRig");
+            var boneLeft = new GameObject("BoneLeft");
+            var boneRight = new GameObject("BoneRight");
+            var meshGo = new GameObject("SkinnedMesh", typeof(SkinnedMeshRenderer));
+            var mesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                root.transform.position = new Vector3(1f, 2f, 3f);
+                root.transform.rotation = Quaternion.Euler(0f, 25f, 0f);
+                root.transform.localScale = new Vector3(2f, 1.5f, 1f);
+                boneLeft.transform.SetParent(root.transform, false);
+                boneRight.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var verts = mesh.vertices;
+                var weights = new BoneWeight[verts.Length];
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    weights[i] = verts[i].x < 0.065f
+                        ? new BoneWeight { boneIndex0 = 0, weight0 = 1f }
+                        : new BoneWeight { boneIndex0 = 1, weight0 = 1f };
+                }
+                mesh.boneWeights = weights;
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { boneLeft.transform, boneRight.transform };
+                skin.rootBone = boneLeft.transform;
+
+                var l2w = meshGo.transform.localToWorldMatrix;
+                var worldNormal = l2w.MultiplyVector(Vector3.forward).normalized;
+
+                var leftWorldTarget = l2w.MultiplyPoint3x4(new Vector3(0.025f, 0.065f, 0f));
+                var leftRay = new Ray(leftWorldTarget - worldNormal, worldNormal);
+                Assert.IsTrue(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, leftRay, out var leftPicked, out var leftHit));
+                Assert.AreEqual("BoneLeft", leftPicked);
+                Assert.Less(Vector3.Distance(leftWorldTarget, leftHit), 0.01f);
+
+                var rightWorldTarget = l2w.MultiplyPoint3x4(new Vector3(0.105f, 0.065f, 0f));
+                var rightRay = new Ray(rightWorldTarget - worldNormal, worldNormal);
+                Assert.IsTrue(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, rightRay, out var rightPicked, out var rightHit));
+                Assert.AreEqual("BoneRight", rightPicked);
+                Assert.Less(Vector3.Distance(rightWorldTarget, rightHit), 0.01f);
+
+                var missRay = new Ray(l2w.MultiplyPoint3x4(new Vector3(5f, 5f, -1f)), worldNormal);
+                Assert.IsFalse(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, missRay, out _, out _));
+            }
+            finally
+            {
+                BoneWeightScenePicker.Stop();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+#if ENABLE_MODULAR_AVATAR
+        [Test]
+        public void ShouldRecognizeBoneWeightsInAvatarProtectionPresetAndInitializeDefaults()
+        {
+            var go = new GameObject("BonePresetTest", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
+            var mesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                go.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var entry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(go.GetComponent<Renderer>()) { Enabled = true };
+                entry.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                });
+                Assert.IsFalse(AvatarProtectionPreset.HasConfiguredProtectedArea(entry), "Empty bone selection must not count as configured.");
+
+                entry.ProtectedAreas[0].BoneNames.Add("Head");
+                Assert.IsTrue(AvatarProtectionPreset.HasConfiguredProtectedArea(entry));
+
+                entry.ProtectedAreas[0].BoneWeightMode = BoneWeightProtectionMode.NameFilter;
+                entry.ProtectedAreas[0].BoneNameFilter = "";
+                Assert.IsFalse(AvatarProtectionPreset.HasConfiguredProtectedArea(entry));
+
+                entry.ProtectedAreas[0].BoneNameFilter = "Hair_*";
+                Assert.IsTrue(AvatarProtectionPreset.HasConfiguredProtectedArea(entry));
+
+                var single = go.GetComponent<MeshiaMeshSimplifier>();
+                single.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = false,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.NameFilter,
+                    BoneNames = new System.Collections.Generic.List<string> { "Head" },
+                    BoneNameFilter = "Hair_*",
+                    IncludeChildBones = true,
+                    BoneWeightThreshold = 0.75f,
+                    BoneWeightExpandRadius = 0.02f,
+                });
+                using var serialized = new UnityEditor.SerializedObject(single);
+                var prop = serialized.FindProperty("ProtectedAreas").GetArrayElementAtIndex(0);
+                DecimationMaskDrawer.InitializeMaskDefaults(prop);
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+                var reset = single.ProtectedAreas[0];
+                Assert.AreEqual(BoneWeightProtectionMode.Selected, reset.BoneWeightMode);
+                Assert.AreEqual(0, reset.BoneNames.Count);
+                Assert.AreEqual(string.Empty, reset.BoneNameFilter);
+                Assert.IsFalse(reset.IncludeChildBones);
+                Assert.AreEqual(DecimationMask.DefaultBoneWeightThreshold, reset.BoneWeightThreshold, 1e-6f);
+                Assert.AreEqual(0f, reset.BoneWeightExpandRadius);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+#endif
     }
 }

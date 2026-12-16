@@ -1273,3 +1273,99 @@ msgstr "1 invalid or EditorOnly entry in list."
 
 msgid "{0} invalid or EditorOnly entries in list."
 msgstr "{0} invalid or EditorOnly entries in list."
+
+msgid "Protect bone weights"
+msgstr "Protect bone weights"
+
+msgid "Bone weights"
+msgstr "Bone weights"
+
+msgid "Selected bones"
+msgstr "Selected bones"
+
+msgid "Select bones (or drop here)..."
+msgstr "Select bones (or drop here)..."
+
+msgid "Select bones ({0:N0})..."
+msgstr "Select bones ({0:N0})..."
+
+msgid "Click to pick bones, or drag bone GameObjects/Transforms here from the Hierarchy."
+msgstr "Click to pick bones, or drag bone GameObjects/Transforms here from the Hierarchy."
+
+msgid "Comma-separated bone names or wildcards (*, ?), e.g. *Finger*, Hair_*"
+msgstr "Comma-separated bone names or wildcards (*, ?), e.g. *Finger*, Hair_*"
+
+msgid "Include child bones"
+msgstr "Include child bones"
+
+msgid "Also protect vertices weighted to descendant bones under each selected or matched bone."
+msgstr "Also protect vertices weighted to descendant bones under each selected or matched bone."
+
+msgid "Min weight"
+msgstr "Min weight"
+
+msgid "Minimum combined bone weight (0 to 1) across the matched bones to protect a vertex. 0 protects any vertex with weight > 0."
+msgstr "Minimum combined bone weight (0 to 1) across the matched bones to protect a vertex. 0 protects any vertex with weight > 0."
+
+msgid "Expands protection along the mesh surface around matched bone vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+msgstr "Expands protection along the mesh surface around matched bone vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion."
+
+msgid "Pick in Scene"
+msgstr "Pick in Scene"
+
+msgid "Stop picking"
+msgstr "Stop picking"
+
+msgid "Click on the mesh in Scene view to add or remove its dominant bone. Press Esc to finish."
+msgstr "Click on the mesh in Scene view to add or remove its dominant bone. Press Esc to finish."
+
+msgid "{0:N0} / {1:N0} bones"
+msgstr "{0:N0} / {1:N0} bones"
+
+msgid "{0:N0} / {1:N0} bones matched"
+msgstr "{0:N0} / {1:N0} bones matched"
+
+msgid "SkinnedMeshRenderer required."
+msgstr "SkinnedMeshRenderer required."
+
+msgid "Bone weight protection requires a SkinnedMeshRenderer."
+msgstr "Bone weight protection requires a SkinnedMeshRenderer."
+
+msgid "This mesh has no bone weights."
+msgstr "This mesh has no bone weights."
+
+msgid "Select bones or remove this entry. This mesh is kept unchanged."
+msgstr "Select bones or remove this entry. This mesh is kept unchanged."
+
+msgid "Some selected bones are missing. This mesh is kept unchanged."
+msgstr "Some selected bones are missing. This mesh is kept unchanged."
+
+msgid "Enter a bone name filter or remove this entry. This mesh is kept unchanged."
+msgstr "Enter a bone name filter or remove this entry. This mesh is kept unchanged."
+
+msgid "No bones matched the filter. This mesh is kept unchanged."
+msgstr "No bones matched the filter. This mesh is kept unchanged."
+
+msgid "Protects vertices weighted to the selected bones."
+msgstr "Protects vertices weighted to the selected bones."
+
+msgid "Select Bones"
+msgstr "Select Bones"
+
+msgid "Weighted only"
+msgstr "Weighted only"
+
+msgid "{0:N0} selected (+{1:N0} child) · {2:N0} shown"
+msgstr "{0:N0} selected (+{1:N0} child) · {2:N0} shown"
+
+msgid "(+parent) {0:N0} verts"
+msgstr "(+parent) {0:N0} verts"
+
+msgid "Meshia: Click mesh to add/remove bone weights (Esc to finish)"
+msgstr "Meshia: Click mesh to add/remove bone weights (Esc to finish)"
+
+msgid "+ {0} (Add)"
+msgstr "+ {0} (Add)"
+
+msgid "− {0} (Remove)"
+msgstr "− {0} (Remove)"

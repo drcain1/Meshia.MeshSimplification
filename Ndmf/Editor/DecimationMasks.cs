@@ -68,7 +68,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static string FormatThreshold(float threshold)
             => threshold.ToString("R", CultureInfo.InvariantCulture);
 
-        private static string FormatBlendShapeNames(IEnumerable<string>? names)
+        private static string FormatNames(IEnumerable<string>? names)
         {
             if (names == null) return "";
             return string.Join("\u001f", names
@@ -87,12 +87,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (m.Kind == DecimationMaskKind.BlendShape)
             {
-                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatBlendShapeNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
+                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
             }
 
             if (m.Kind == DecimationMaskKind.MaterialSlots)
             {
                 return $"M:{m.Enabled}:{FormatMaterialSlots(m.MaterialSlotIndices)}";
+            }
+
+            if (m.Kind == DecimationMaskKind.BoneWeights)
+            {
+                return $"W:{m.Enabled}:{(int)m.BoneWeightMode}:{FormatNames(m.BoneNames)}:{m.BoneNameFilter ?? ""}:{m.IncludeChildBones}:{FormatThreshold(m.BoneWeightThreshold)}:{FormatThreshold(m.BoneWeightExpandRadius)}";
             }
 
             var texture = m.Texture != null ? m.Texture : null;
@@ -162,6 +167,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (authoring != null)
                 context?.Observe(authoring);
             var hasPaintedMasks = false;
+            var hasBoneMasks = false;
             foreach (var mask in masks)
             {
                 if (mask.Kind == DecimationMaskKind.PaintedTexture)
@@ -172,8 +178,26 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (mask.Texture != null)
                         context?.Observe(mask.Texture, t => (t.imageContentsHash, t.updateCount, t.width, t.height, t.wrapModeU, t.wrapModeV));
                 }
+                else if (mask.Kind == DecimationMaskKind.BoneWeights)
+                {
+                    hasBoneMasks = true;
+                }
             }
-            var key = $"{(hasPaintedMasks && authoring != null ? authoring.GetInstanceID() : 0)}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
+            BoneRigContext? boneRig = null;
+            var bonePaletteKey = "";
+            if (hasBoneMasks)
+            {
+                if (renderer is SkinnedMeshRenderer skin)
+                {
+                    boneRig = CaptureBoneRig(skin, context);
+                    bonePaletteKey = boneRig.PaletteKey;
+                }
+                else
+                {
+                    bonePaletteKey = $"non-skinned:{renderer.GetInstanceID()}";
+                }
+            }
+            var key = $"{(hasPaintedMasks && authoring != null ? authoring.GetInstanceID() : 0)}|{bonePaletteKey}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
             var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
             if (cached != null)
                 return cached.Selection;
@@ -188,7 +212,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         (!ReferenceEquals(authoring, input) && !SameLayout(authoring, input)))
                         throw new InvalidOperationException("An earlier build step changed this mesh's UV layout or material slots.");
                 }
-                selection = Select(input, masks);
+                selection = Select(renderer, input, masks, boneRig);
             }
             catch (Exception error)
             {
@@ -211,6 +235,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (mask.Kind == DecimationMaskKind.PaintedTexture && mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
                         entry.Geometry.Observe(mask.SourceMesh);
             }
+            if (hasBoneMasks)
+            {
+                entry.Geometry.Observe(renderer);
+                if (boneRig != null)
+                    ObserveBoneRig(boneRig, entry.Geometry);
+            }
             Cache.Add(entry);
             return selection;
         }
@@ -231,9 +261,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return false;
         }
 
-        internal static bool MatchesBlendShapeFilter(string shapeName, string? filter)
+        internal static bool MatchesNameFilter(string name, string? filter)
         {
-            if (string.IsNullOrEmpty(shapeName) || string.IsNullOrWhiteSpace(filter))
+            if (string.IsNullOrEmpty(name) || string.IsNullOrWhiteSpace(filter))
                 return false;
             var tokens = filter!.Split(FilterSeparators);
             for (var i = 0; i < tokens.Length; i++)
@@ -243,16 +273,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (token.IndexOf('*') >= 0 || token.IndexOf('?') >= 0)
                 {
                     var pattern = "^" + Regex.Escape(token).Replace("\\*", ".*").Replace("\\?", ".") + "$";
-                    if (Regex.IsMatch(shapeName, pattern, RegexOptions.IgnoreCase))
+                    if (Regex.IsMatch(name, pattern, RegexOptions.IgnoreCase))
                         return true;
                 }
-                else if (shapeName.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
+                else if (name.IndexOf(token, StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     return true;
                 }
             }
             return false;
         }
+
+        internal static bool MatchesBlendShapeFilter(string shapeName, string? filter)
+            => MatchesNameFilter(shapeName, filter);
 
         internal static int[] ResolveMaterialSlotIndices(Mesh mesh, DecimationMask mask, out List<int>? missingSlots)
         {
@@ -293,6 +326,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         internal static bool TryMeasureMaskStats(Mesh mesh, DecimationMask mask, out int protectedVertices, out int protectedTriangles)
+            => TryMeasureMaskStats(null, mesh, mask, out protectedVertices, out protectedTriangles);
+
+        internal static bool TryMeasureMaskStats(Renderer? renderer, Mesh mesh, DecimationMask mask, out int protectedVertices, out int protectedTriangles)
         {
             protectedVertices = 0;
             protectedTriangles = 0;
@@ -312,8 +348,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 BlendShapeDeltaThreshold = mask.BlendShapeDeltaThreshold,
                 BlendShapeExpandRadius = mask.BlendShapeExpandRadius,
                 MaterialSlotIndices = mask.MaterialSlotIndices,
+                BoneWeightMode = mask.BoneWeightMode,
+                BoneNames = mask.BoneNames,
+                BoneNameFilter = mask.BoneNameFilter,
+                IncludeChildBones = mask.IncludeChildBones,
+                BoneWeightThreshold = mask.BoneWeightThreshold,
+                BoneWeightExpandRadius = mask.BoneWeightExpandRadius,
             };
-            var key = MaskSignature(probe, includeTextureContent: true);
+            BoneRigContext? boneRig = null;
+            var bonePrefix = "";
+            if (probe.Kind == DecimationMaskKind.BoneWeights)
+            {
+                if (renderer is SkinnedMeshRenderer skin)
+                {
+                    boneRig = CaptureBoneRig(skin, null);
+                    bonePrefix = boneRig.PaletteKey + "|";
+                }
+                else
+                {
+                    bonePrefix = renderer != null ? $"non-skinned:{renderer.GetInstanceID()}|" : "non-skinned:null|";
+                }
+            }
+            var key = bonePrefix + MaskSignature(probe, includeTextureContent: true);
             var cached = MaskStatsCache.Find(c => c.Mesh == mesh && c.Key == key && !c.Geometry.IsInvalidated);
             if (cached != null)
             {
@@ -327,7 +383,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var tris = 0;
             try
             {
-                var selection = Select(mesh, new[] { probe });
+                var selection = Select(renderer, mesh, new[] { probe }, boneRig);
                 verts = selection.Count;
                 for (var sub = 0; sub < mesh.subMeshCount; sub++)
                 {
@@ -360,6 +416,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 ProtectedTriangles = tris,
             };
             entry.Geometry.Observe(mesh);
+            if (boneRig != null)
+            {
+                if (renderer != null) entry.Geometry.Observe(renderer);
+                ObserveBoneRig(boneRig, entry.Geometry);
+            }
             MaskStatsCache.Add(entry);
             protectedVertices = verts;
             protectedTriangles = tris;
@@ -506,7 +567,595 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return true;
         }
 
+        internal sealed class BonePickerItem
+        {
+            internal string CanonicalName = string.Empty;
+            internal string RawName = string.Empty;
+            internal string FullPath = string.Empty;
+            internal Transform Transform = null!;
+            internal int Depth;
+            internal int ParentIndex = -1;
+            internal int VertexCount;
+            internal int AnyWeightVertexCount;
+            internal bool IsInSkinBones;
+        }
+
+        internal sealed class BoneRigContext
+        {
+            internal SkinnedMeshRenderer Renderer = null!;
+            internal GameObject? AvatarRoot;
+            internal Transform[] RawBones = Array.Empty<Transform>();
+            internal Transform?[] MappedBones = Array.Empty<Transform?>();
+            internal Dictionary<Transform, Transform> BoneMap = new();
+            internal string PaletteKey = string.Empty;
+        }
+
+        private static GameObject? FindAvatarRoot(Transform transform)
+        {
+#if ENABLE_MODULAR_AVATAR
+            var avatarRoot = nadena.dev.ndmf.runtime.RuntimeUtil.FindAvatarInParents(transform);
+            if (avatarRoot != null) return avatarRoot.gameObject;
+#endif
+            var animator = transform.GetComponentInParent<Animator>(true);
+            if (animator != null) return animator.gameObject;
+            return transform.root != null ? transform.root.gameObject : null;
+        }
+
+        private static Transform? MapBone(Transform? bone, Dictionary<Transform, Transform> boneMap)
+        {
+            if (bone == null || boneMap.Count == 0) return bone;
+            var current = bone;
+            var remaining = boneMap.Count + 1;
+            while (current != null && boneMap.TryGetValue(current, out var next))
+            {
+                if (--remaining == 0) return null;
+                current = next;
+            }
+            return current;
+        }
+
+        internal static BoneRigContext CaptureBoneRig(SkinnedMeshRenderer skin, ComputeContext? context = null)
+        {
+            var avatarRoot = FindAvatarRoot(skin.transform);
+            var rawBones = skin.bones ?? Array.Empty<Transform>();
+            Dictionary<Transform, Transform> boneMap;
+#if ENABLE_MODULAR_AVATAR
+            boneMap = AutomaticJointProtection.GetClothingBoneMap(avatarRoot, context);
+#else
+            boneMap = new Dictionary<Transform, Transform>();
+#endif
+            var mappedBones = new Transform?[rawBones.Length];
+            ulong h1 = 14695981039346656037UL;
+            ulong h2 = 1099511628211UL;
+            void MixInt(int value)
+            {
+                unchecked
+                {
+                    h1 = (h1 ^ (uint)value) * 1099511628211UL;
+                    h2 = (h2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
+                }
+            }
+            void MixString(string? text)
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    MixInt(0);
+                    return;
+                }
+                MixInt(text!.Length);
+                for (var i = 0; i < text.Length; i++) MixInt(text[i]);
+            }
+
+            MixInt(rawBones.Length);
+            var observed = context != null ? new HashSet<Transform>() : null;
+            var stopAt = avatarRoot != null ? avatarRoot.transform : null;
+            for (var i = 0; i < rawBones.Length; i++)
+            {
+                var raw = rawBones[i];
+                var mapped = MapBone(raw, boneMap);
+                mappedBones[i] = mapped;
+                if (raw == null)
+                {
+                    MixInt(-1);
+                    continue;
+                }
+                MixInt(raw.GetInstanceID());
+                MixString(raw.name);
+                MixInt(mapped != null ? mapped.GetInstanceID() : 0);
+                MixString(mapped != null ? mapped.name : null);
+
+                // Walk ancestors to include parent chain in palette hash and observations.
+                var visited = new HashSet<Transform>();
+                var cur = raw;
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < 256)
+                {
+                    var mappedCur = MapBone(cur, boneMap) ?? cur;
+                    if (observed != null && context != null)
+                    {
+                        if (observed.Add(cur)) context.Observe(cur, t => (t.name, t.parent));
+                        if (mappedCur != cur && observed.Add(mappedCur)) context.Observe(mappedCur, t => (t.name, t.parent));
+                    }
+                    MixString(mappedCur.name);
+                    if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                    cur = mappedCur.parent;
+                }
+            }
+
+            return new BoneRigContext
+            {
+                Renderer = skin,
+                AvatarRoot = avatarRoot,
+                RawBones = rawBones,
+                MappedBones = mappedBones,
+                BoneMap = boneMap,
+                PaletteKey = $"{skin.GetInstanceID()}:{h1:x16}{h2:x16}",
+            };
+        }
+
+        private static void ObserveBoneRig(BoneRigContext rig, ComputeContext context)
+        {
+#if ENABLE_MODULAR_AVATAR
+            if (rig.AvatarRoot != null)
+                AutomaticJointProtection.GetClothingBoneMap(rig.AvatarRoot, context);
+#endif
+            var observed = new HashSet<Transform>();
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+            for (var i = 0; i < rig.RawBones.Length; i++)
+            {
+                var cur = rig.RawBones[i];
+                var visited = new HashSet<Transform>();
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < 256)
+                {
+                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                    if (observed.Add(cur)) context.Observe(cur, t => (t.name, t.parent));
+                    if (mappedCur != cur && observed.Add(mappedCur)) context.Observe(mappedCur, t => (t.name, t.parent));
+                    if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                    cur = mappedCur.parent;
+                }
+            }
+        }
+
+        private static bool IsWeightMatch(float combinedWeight, float threshold)
+            => threshold <= 0f ? combinedWeight > 0f : combinedWeight >= threshold - 1e-6f;
+
+        private static bool SlotMatchesName(BoneRigContext rig, int slot, HashSet<string> names, HashSet<string>? matchedNames = null)
+        {
+            var raw = rig.RawBones[slot];
+            if (raw == null) return false;
+            var mapped = rig.MappedBones[slot] ?? raw;
+            var hit = false;
+            if (names.Contains(mapped.name))
+            {
+                matchedNames?.Add(mapped.name);
+                hit = true;
+            }
+            if (raw.name != mapped.name && names.Contains(raw.name))
+            {
+                matchedNames?.Add(raw.name);
+                hit = true;
+            }
+            return hit;
+        }
+
+        private static bool SlotMatchesFilter(BoneRigContext rig, int slot, string? filter)
+        {
+            var raw = rig.RawBones[slot];
+            if (raw == null) return false;
+            var mapped = rig.MappedBones[slot] ?? raw;
+            if (MatchesNameFilter(mapped.name, filter)) return true;
+            return raw.name != mapped.name && MatchesNameFilter(raw.name, filter);
+        }
+
+        private static bool AncestorMatchesName(BoneRigContext rig, int slot, HashSet<string> names, HashSet<string>? matchedNames = null)
+        {
+            var raw = rig.RawBones[slot];
+            if (raw == null) return false;
+            var mappedStart = rig.MappedBones[slot] ?? raw;
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+            var cur = mappedStart.parent;
+            var visited = new HashSet<Transform> { raw, mappedStart };
+            var hit = false;
+            var steps = 0;
+            while (cur != null && visited.Add(cur) && steps++ < 256)
+            {
+                var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                if (names.Contains(mappedCur.name))
+                {
+                    matchedNames?.Add(mappedCur.name);
+                    hit = true;
+                }
+                if (cur.name != mappedCur.name && names.Contains(cur.name))
+                {
+                    matchedNames?.Add(cur.name);
+                    hit = true;
+                }
+                cur = mappedCur.parent;
+            }
+            return hit;
+        }
+
+        private static bool AncestorMatchesFilter(BoneRigContext rig, int slot, string? filter)
+        {
+            var raw = rig.RawBones[slot];
+            if (raw == null) return false;
+            var mappedStart = rig.MappedBones[slot] ?? raw;
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+            var cur = mappedStart.parent;
+            var visited = new HashSet<Transform> { raw, mappedStart };
+            var steps = 0;
+            while (cur != null && visited.Add(cur) && steps++ < 256)
+            {
+                var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                if (MatchesNameFilter(mappedCur.name, filter)) return true;
+                if (cur.name != mappedCur.name && MatchesNameFilter(cur.name, filter)) return true;
+                cur = mappedCur.parent;
+            }
+            return false;
+        }
+
+        internal static bool[] ResolveBoneSlotMask(
+            BoneRigContext rig,
+            DecimationMask mask,
+            out int directMatchedSlotCount,
+            out int totalMatchedSlotCount,
+            out int matchedUniqueBoneCount,
+            out List<string>? missingNames)
+        {
+            var slotCount = rig.RawBones.Length;
+            var matched = new bool[slotCount];
+            directMatchedSlotCount = 0;
+            totalMatchedSlotCount = 0;
+            matchedUniqueBoneCount = 0;
+            missingNames = null;
+
+            var matchedBoneNames = new HashSet<string>(StringComparer.Ordinal);
+            switch (mask.BoneWeightMode)
+            {
+                case BoneWeightProtectionMode.Selected:
+                {
+                    if (mask.BoneNames == null || mask.BoneNames.Count == 0)
+                        return matched;
+                    var orderedDistinct = new List<string>();
+                    var nameSet = new HashSet<string>(StringComparer.Ordinal);
+                    for (var i = 0; i < mask.BoneNames.Count; i++)
+                    {
+                        var name = mask.BoneNames[i];
+                        if (!string.IsNullOrWhiteSpace(name) && nameSet.Add(name))
+                            orderedDistinct.Add(name);
+                    }
+                    if (nameSet.Count == 0)
+                        return matched;
+
+                    var foundNames = new HashSet<string>(StringComparer.Ordinal);
+                    for (var slot = 0; slot < slotCount; slot++)
+                    {
+                        var direct = SlotMatchesName(rig, slot, nameSet, foundNames);
+                        var viaAncestor = mask.IncludeChildBones && AncestorMatchesName(rig, slot, nameSet, foundNames);
+                        if (direct) directMatchedSlotCount++;
+                        if (direct || viaAncestor)
+                        {
+                            matched[slot] = true;
+                            totalMatchedSlotCount++;
+                            var canonical = (rig.MappedBones[slot] ?? rig.RawBones[slot])?.name;
+                            if (!string.IsNullOrEmpty(canonical)) matchedBoneNames.Add(canonical!);
+                        }
+                    }
+
+                    for (var i = 0; i < orderedDistinct.Count; i++)
+                    {
+                        if (!foundNames.Contains(orderedDistinct[i]))
+                        {
+                            missingNames ??= new List<string>();
+                            missingNames.Add(orderedDistinct[i]);
+                        }
+                    }
+                    matchedUniqueBoneCount = matchedBoneNames.Count;
+                    return matched;
+                }
+                case BoneWeightProtectionMode.NameFilter:
+                {
+                    if (!HasFilterTokens(mask.BoneNameFilter) || slotCount == 0)
+                        return matched;
+                    for (var slot = 0; slot < slotCount; slot++)
+                    {
+                        var direct = SlotMatchesFilter(rig, slot, mask.BoneNameFilter);
+                        var viaAncestor = mask.IncludeChildBones && AncestorMatchesFilter(rig, slot, mask.BoneNameFilter);
+                        if (direct) directMatchedSlotCount++;
+                        if (direct || viaAncestor)
+                        {
+                            matched[slot] = true;
+                            totalMatchedSlotCount++;
+                            var canonical = (rig.MappedBones[slot] ?? rig.RawBones[slot])?.name;
+                            if (!string.IsNullOrEmpty(canonical)) matchedBoneNames.Add(canonical!);
+                        }
+                    }
+                    matchedUniqueBoneCount = matchedBoneNames.Count;
+                    return matched;
+                }
+                default:
+                    throw new InvalidOperationException($"Unsupported bone weight protection mode '{mask.BoneWeightMode}'.");
+            }
+        }
+
+        internal static bool[] ResolveBoneSlotMask(
+            SkinnedMeshRenderer skin,
+            DecimationMask mask,
+            out int matchedUniqueBoneCount,
+            out int totalUniqueSkinBoneCount,
+            out List<string>? missingNames)
+        {
+            var rig = CaptureBoneRig(skin, null);
+            var uniqueSkinNames = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < rig.RawBones.Length; i++)
+            {
+                var t = rig.MappedBones[i] ?? rig.RawBones[i];
+                if (t != null) uniqueSkinNames.Add(t.name);
+            }
+            totalUniqueSkinBoneCount = uniqueSkinNames.Count;
+            return ResolveBoneSlotMask(rig, mask, out _, out _, out matchedUniqueBoneCount, out missingNames);
+        }
+
+        internal static bool TryResolveDroppedBone(
+            SkinnedMeshRenderer skin,
+            Transform dragged,
+            out string canonicalName,
+            out bool requiresIncludeChildren)
+        {
+            canonicalName = string.Empty;
+            requiresIncludeChildren = false;
+            if (skin == null || dragged == null) return false;
+            var rig = CaptureBoneRig(skin, null);
+            var mappedDragged = MapBone(dragged, rig.BoneMap) ?? dragged;
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+
+            for (var i = 0; i < rig.RawBones.Length; i++)
+            {
+                var raw = rig.RawBones[i];
+                if (raw == null) continue;
+                var mapped = rig.MappedBones[i] ?? raw;
+                if (raw == dragged || mapped == mappedDragged || mapped == dragged)
+                {
+                    canonicalName = mapped.name;
+                    requiresIncludeChildren = false;
+                    return true;
+                }
+            }
+
+            if (stopAt != null && (dragged == stopAt || mappedDragged == stopAt))
+                return false;
+
+            for (var i = 0; i < rig.RawBones.Length; i++)
+            {
+                var raw = rig.RawBones[i];
+                if (raw == null) continue;
+                var mappedStart = rig.MappedBones[i] ?? raw;
+                var cur = mappedStart.parent;
+                var visited = new HashSet<Transform> { raw, mappedStart };
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < 256)
+                {
+                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                    if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                    if (cur == dragged || mappedCur == mappedDragged || mappedCur == dragged)
+                    {
+                        canonicalName = mappedCur.name;
+                        requiresIncludeChildren = true;
+                        return true;
+                    }
+                    cur = mappedCur.parent;
+                }
+            }
+
+            return false;
+        }
+
+        internal static BonePickerItem[] GetBonePickerItems(SkinnedMeshRenderer skin, Mesh mesh, float threshold)
+        {
+            if (skin == null || mesh == null) return Array.Empty<BonePickerItem>();
+            var clampedThreshold = float.IsNaN(threshold) || float.IsInfinity(threshold)
+                ? DecimationMask.DefaultBoneWeightThreshold
+                : Mathf.Clamp01(threshold);
+            var rig = CaptureBoneRig(skin, null);
+            var slotCount = rig.RawBones.Length;
+            if (slotCount == 0) return Array.Empty<BonePickerItem>();
+
+            // Map each bone slot to a canonical name index and build hierarchy nodes.
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+            var skinTransforms = new HashSet<Transform>();
+            for (var i = 0; i < slotCount; i++)
+            {
+                var t = rig.MappedBones[i] ?? rig.RawBones[i];
+                if (t != null) skinTransforms.Add(t);
+            }
+
+            var byTransform = new Dictionary<Transform, BonePickerItem>();
+            var slotToName = new string?[slotCount];
+            var byCanonicalName = new Dictionary<string, BonePickerItem>(StringComparer.Ordinal);
+
+            string BuildPath(Transform t)
+            {
+                var parts = new List<string>();
+                var cur = t;
+                var visited = new HashSet<Transform>();
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < 256)
+                {
+                    if (stopAt != null && cur == stopAt) break;
+                    parts.Add(cur.name);
+                    cur = cur.parent;
+                }
+                parts.Reverse();
+                return string.Join("/", parts);
+            }
+
+            BonePickerItem GetOrAddNode(Transform mapped, Transform raw, bool inSkin)
+            {
+                if (byTransform.TryGetValue(mapped, out var existing))
+                {
+                    if (inSkin) existing.IsInSkinBones = true;
+                    return existing;
+                }
+                var item = new BonePickerItem
+                {
+                    CanonicalName = mapped.name,
+                    RawName = raw.name,
+                    FullPath = BuildPath(mapped),
+                    Transform = mapped,
+                    IsInSkinBones = inSkin,
+                };
+                byTransform[mapped] = item;
+                if (!byCanonicalName.ContainsKey(item.CanonicalName))
+                    byCanonicalName[item.CanonicalName] = item;
+                return item;
+            }
+
+            for (var i = 0; i < slotCount; i++)
+            {
+                var raw = rig.RawBones[i];
+                if (raw == null) continue;
+                var mapped = rig.MappedBones[i] ?? raw;
+                slotToName[i] = mapped.name;
+                GetOrAddNode(mapped, raw, inSkin: true);
+
+                var cur = mapped.parent;
+                var visited = new HashSet<Transform> { raw, mapped };
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < 256)
+                {
+                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                    if (stopAt != null && (cur == stopAt || mappedCur == stopAt) && !skinTransforms.Contains(mappedCur))
+                        break;
+                    GetOrAddNode(mappedCur, cur, inSkin: skinTransforms.Contains(mappedCur));
+                    cur = mappedCur.parent;
+                }
+            }
+
+            // Accumulate per-canonical-name vertex counts from Mesh bone weights.
+            var vertexCount = mesh.vertexCount;
+            using var bonesPerVertex = mesh.GetBonesPerVertex();
+            using var allWeights = mesh.GetAllBoneWeights();
+            if (vertexCount > 0 && bonesPerVertex.Length == vertexCount)
+            {
+                var uniqueNames = new List<string>(byCanonicalName.Keys);
+                var nameToIndex = new Dictionary<string, int>(uniqueNames.Count, StringComparer.Ordinal);
+                for (var i = 0; i < uniqueNames.Count; i++) nameToIndex[uniqueNames[i]] = i;
+                var slotToNameIndex = new int[slotCount];
+                for (var i = 0; i < slotCount; i++)
+                {
+                    var n = slotToName[i];
+                    slotToNameIndex[i] = n != null && nameToIndex.TryGetValue(n, out var idx) ? idx : -1;
+                }
+
+                var threshCounts = new int[uniqueNames.Count];
+                var anyCounts = new int[uniqueNames.Count];
+                var vertSums = new float[uniqueNames.Count];
+                var touched = new List<int>(8);
+                var offset = 0;
+                for (var v = 0; v < vertexCount; v++)
+                {
+                    var count = bonesPerVertex[v];
+                    touched.Clear();
+                    for (var j = 0; j < count; j++)
+                    {
+                        var bw = allWeights[offset + j];
+                        if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)slotCount) continue;
+                        var ni = slotToNameIndex[bw.boneIndex];
+                        if (ni < 0) continue;
+                        if (vertSums[ni] == 0f) touched.Add(ni);
+                        vertSums[ni] += bw.weight;
+                    }
+                    offset += count;
+                    for (var t = 0; t < touched.Count; t++)
+                    {
+                        var ni = touched[t];
+                        var sum = vertSums[ni];
+                        vertSums[ni] = 0f;
+                        if (sum > 0f) anyCounts[ni]++;
+                        if (IsWeightMatch(sum, clampedThreshold)) threshCounts[ni]++;
+                    }
+                }
+
+                foreach (var item in byTransform.Values)
+                {
+                    if (nameToIndex.TryGetValue(item.CanonicalName, out var ni))
+                    {
+                        item.VertexCount = threshCounts[ni];
+                        item.AnyWeightVertexCount = anyCounts[ni];
+                    }
+                }
+            }
+
+            // Build parent-child adjacency among collected transforms, then emit DFS pre-order.
+            var childrenMap = new Dictionary<Transform, List<BonePickerItem>>();
+            var roots = new List<BonePickerItem>();
+            foreach (var item in byTransform.Values)
+            {
+                var p = item.Transform.parent;
+                var mappedP = p != null ? (MapBone(p, rig.BoneMap) ?? p) : null;
+                if (mappedP != null && mappedP != item.Transform && byTransform.ContainsKey(mappedP))
+                {
+                    if (!childrenMap.TryGetValue(mappedP, out var list))
+                    {
+                        list = new List<BonePickerItem>();
+                        childrenMap[mappedP] = list;
+                    }
+                    list.Add(item);
+                }
+                else
+                {
+                    roots.Add(item);
+                }
+            }
+
+            static int CompareSiblings(BonePickerItem a, BonePickerItem b)
+            {
+                var sa = a.Transform.GetSiblingIndex();
+                var sb = b.Transform.GetSiblingIndex();
+                var cmp = sa.CompareTo(sb);
+                return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.CanonicalName, b.CanonicalName);
+            }
+
+            roots.Sort(CompareSiblings);
+            foreach (var list in childrenMap.Values) list.Sort(CompareSiblings);
+
+            var ordered = new List<BonePickerItem>(byTransform.Count);
+            var emittedNames = new HashSet<string>(StringComparer.Ordinal);
+            void Emit(BonePickerItem node, int depth, int parentIndex)
+            {
+                // Avoid duplicate rows if two transforms share the exact same canonical name.
+                var myIndex = parentIndex;
+                if (emittedNames.Add(node.CanonicalName))
+                {
+                    node.Depth = depth;
+                    node.ParentIndex = parentIndex;
+                    myIndex = ordered.Count;
+                    ordered.Add(node);
+                }
+                if (childrenMap.TryGetValue(node.Transform, out var kids))
+                {
+                    var nextDepth = myIndex == parentIndex ? depth : depth + 1;
+                    for (var i = 0; i < kids.Count; i++)
+                        Emit(kids[i], nextDepth, myIndex);
+                }
+            }
+
+            for (var i = 0; i < roots.Count; i++)
+                Emit(roots[i], 0, -1);
+
+            return ordered.ToArray();
+        }
+
         internal static ProtectedVertexSelection Select(Mesh mesh, IEnumerable<DecimationMask> masks)
+            => Select(null, mesh, masks, null);
+
+        internal static ProtectedVertexSelection Select(Renderer? renderer, Mesh mesh, IEnumerable<DecimationMask> masks)
+            => Select(renderer, mesh, masks, null);
+
+        private static ProtectedVertexSelection Select(Renderer? renderer, Mesh mesh, IEnumerable<DecimationMask> masks, BoneRigContext? boneRig)
         {
             var vertexCount = mesh.vertexCount;
             var selected = new bool[vertexCount];
@@ -514,9 +1163,99 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Vector3[]? deltaBuffer = null;
             Vector3[]? positions = null;
             SurfaceGraph? surfaceGraph = null;
+            var hasReadBoneWeights = false;
+            byte[]? cachedBonesPerVertex = null;
+            BoneWeight1[]? cachedAllWeights = null;
 
             foreach (var mask in masks.Where(m => m != null && m.Enabled))
             {
+                if (mask.Kind == DecimationMaskKind.BoneWeights)
+                {
+                    if (float.IsNaN(mask.BoneWeightThreshold) || float.IsInfinity(mask.BoneWeightThreshold) ||
+                        mask.BoneWeightThreshold < 0f || mask.BoneWeightThreshold > 1f)
+                        throw new InvalidOperationException("Bone weight threshold must be a finite number between 0 and 1.");
+                    if (float.IsNaN(mask.BoneWeightExpandRadius) || float.IsInfinity(mask.BoneWeightExpandRadius) ||
+                        mask.BoneWeightExpandRadius < 0f)
+                        throw new InvalidOperationException("Bone weight expand radius must be a finite non-negative number.");
+                    if (renderer is not SkinnedMeshRenderer skin)
+                        throw new InvalidOperationException("Bone weight protection requires a SkinnedMeshRenderer.");
+
+                    boneRig ??= CaptureBoneRig(skin, null);
+                    if (boneRig.RawBones.Length == 0)
+                        throw new InvalidOperationException("This mesh has no bone weights.");
+
+                    var matchedSlots = ResolveBoneSlotMask(boneRig, mask, out _, out var matchedSlotCount, out _, out var missingBones);
+                    switch (mask.BoneWeightMode)
+                    {
+                        case BoneWeightProtectionMode.Selected:
+                            if (mask.BoneNames == null || !mask.BoneNames.Any(n => !string.IsNullOrWhiteSpace(n)))
+                                throw new InvalidOperationException("Select at least one bone or remove the empty entry.");
+                            if (missingBones != null && missingBones.Count > 0)
+                                throw new InvalidOperationException($"Selected bone '{missingBones[0]}' was not found on this renderer.");
+                            break;
+                        case BoneWeightProtectionMode.NameFilter:
+                            if (!HasFilterTokens(mask.BoneNameFilter))
+                                throw new InvalidOperationException("Enter a bone name filter or remove the empty entry.");
+                            if (matchedSlotCount == 0)
+                                throw new InvalidOperationException($"No bones matched filter '{mask.BoneNameFilter.Trim()}'.");
+                            break;
+                    }
+
+                    if (vertexCount == 0)
+                        continue;
+
+                    if (!hasReadBoneWeights)
+                    {
+                        using var bpv = mesh.GetBonesPerVertex();
+                        using var bw = mesh.GetAllBoneWeights();
+                        if (bpv.Length != vertexCount)
+                            throw new InvalidOperationException("This mesh has no bone weights.");
+                        cachedBonesPerVertex = bpv.ToArray();
+                        cachedAllWeights = bw.ToArray();
+                        hasReadBoneWeights = true;
+                    }
+
+                    if (matchedSlotCount == 0)
+                        continue;
+
+                    var threshold = mask.BoneWeightThreshold;
+                    var expandRadius = mask.BoneWeightExpandRadius;
+                    var entrySelected = expandRadius > 0f ? new bool[vertexCount] : selected;
+                    var anyProtected = false;
+                    var boneCount = matchedSlots.Length;
+                    var offset = 0;
+                    for (var v = 0; v < vertexCount; v++)
+                    {
+                        var count = cachedBonesPerVertex![v];
+                        if (entrySelected[v])
+                        {
+                            offset += count;
+                            continue;
+                        }
+                        var combined = 0f;
+                        for (var j = 0; j < count; j++)
+                        {
+                            var w = cachedAllWeights![offset + j];
+                            if (w.weight > 0f && (uint)w.boneIndex < (uint)boneCount && matchedSlots[w.boneIndex])
+                                combined += w.weight;
+                        }
+                        offset += count;
+                        if (IsWeightMatch(combined, threshold))
+                        {
+                            entrySelected[v] = true;
+                            anyProtected = true;
+                        }
+                    }
+
+                    if (expandRadius > 0f && anyProtected)
+                    {
+                        positions ??= mesh.vertices;
+                        surfaceGraph ??= SurfaceGraph.Build(mesh, positions);
+                        surfaceGraph.Expand(entrySelected, expandRadius, selected);
+                    }
+                    continue;
+                }
+
                 if (mask.Kind == DecimationMaskKind.BlendShape)
                 {
                     if (float.IsNaN(mask.BlendShapeDeltaThreshold) || float.IsInfinity(mask.BlendShapeDeltaThreshold) || mask.BlendShapeDeltaThreshold < 0f)
