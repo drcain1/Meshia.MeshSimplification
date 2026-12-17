@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using nadena.dev.ndmf.preview;
 using UnityEditor;
@@ -40,9 +42,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal readonly ComputeContext Geometry = new("Meshia protected-area stats");
         }
 
+        internal sealed class BuildBoneSnapshot
+        {
+            internal readonly Dictionary<Transform, string> AuthoredRawName = new();
+            internal readonly Dictionary<Transform, string> AuthoredCanonicalName = new();
+            internal readonly Dictionary<SkinnedMeshRenderer, Dictionary<Transform, HashSet<string>>> RendererMergedAliases = new();
+            internal readonly Dictionary<SkinnedMeshRenderer, string> InvalidRenderers = new();
+            internal string? CaptureError;
+        }
+
+        private const int MaxBoneHierarchyDepth = 256;
         private static readonly List<CacheEntry> Cache = new();
         private static readonly List<BlendShapeCountsCacheEntry> BlendShapeCountsCache = new();
         private static readonly List<MaskStatsCacheEntry> MaskStatsCache = new();
+        private static readonly ConditionalWeakTable<GameObject, BuildBoneSnapshot> BuildBoneSnapshots = new();
         private static readonly char[] FilterSeparators = { ',', ';' };
 
         static DecimationMasks()
@@ -63,18 +76,214 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             for (var i = 0; i < MaskStatsCache.Count; i++)
                 MaskStatsCache[i].Geometry.Invalidate();
             MaskStatsCache.Clear();
+#if ENABLE_MODULAR_AVATAR
+            AutomaticJointProtection.ClearMappings();
+#endif
+            BoneWeightScenePicker.ClearHoverCache();
+        }
+
+        private static bool HasActiveBoneWeightMask(GameObject avatarRoot)
+        {
+            foreach (var single in avatarRoot.GetComponentsInChildren<MeshiaMeshSimplifier>(true))
+            {
+                if (single != null && single.enabled && single.ProtectedAreas != null &&
+                    single.ProtectedAreas.Any(m => m != null && m.Enabled && m.Kind == DecimationMaskKind.BoneWeights))
+                    return true;
+            }
+#if ENABLE_MODULAR_AVATAR
+            foreach (var cascade in avatarRoot.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
+            {
+                if (cascade == null || !cascade.enabled || cascade.Entries == null) continue;
+                for (var i = 0; i < cascade.Entries.Count; i++)
+                {
+                    var entry = cascade.Entries[i];
+                    if (entry != null && entry.Enabled && entry.ProtectedAreas != null &&
+                        entry.ProtectedAreas.Any(m => m != null && m.Enabled && m.Kind == DecimationMaskKind.BoneWeights))
+                        return true;
+                }
+            }
+#endif
+            return false;
+        }
+
+        internal static void CaptureBuildBoneSnapshot(GameObject? avatarRoot)
+        {
+            if (avatarRoot == null) return;
+            BuildBoneSnapshots.Remove(avatarRoot);
+
+            BuildBoneSnapshot snapshot;
+            try
+            {
+                if (!HasActiveBoneWeightMask(avatarRoot)) return;
+
+                snapshot = new BuildBoneSnapshot();
+                Dictionary<Transform, Transform> boneMap;
+                List<(Transform MergeRoot, string Error)>? failedMerges = null;
+#if ENABLE_MODULAR_AVATAR
+                boneMap = AutomaticJointProtection.BuildClothingBoneMapSafe(avatarRoot, out failedMerges);
+#else
+                boneMap = new Dictionary<Transform, Transform>();
+#endif
+                var cyclicTransforms = new HashSet<Transform>();
+                var allTransforms = avatarRoot.GetComponentsInChildren<Transform>(true);
+                for (var i = 0; i < allTransforms.Length; i++)
+                {
+                    var t = allTransforms[i];
+                    if (t == null) continue;
+                    snapshot.AuthoredRawName[t] = t.name;
+                    if (!TryMapBone(t, boneMap, out var mapped))
+                    {
+                        cyclicTransforms.Add(t);
+                        snapshot.AuthoredCanonicalName[t] = t.name;
+                    }
+                    else
+                    {
+                        snapshot.AuthoredCanonicalName[t] = (mapped ?? t).name;
+                    }
+                }
+
+                Dictionary<Transform, string>? failedMergeRoots = null;
+                if (failedMerges != null && failedMerges.Count > 0)
+                {
+                    failedMergeRoots = new Dictionary<Transform, string>(failedMerges.Count);
+                    for (var i = 0; i < failedMerges.Count; i++)
+                    {
+                        var (mergeRoot, err) = failedMerges[i];
+                        if (mergeRoot != null && !failedMergeRoots.ContainsKey(mergeRoot))
+                            failedMergeRoots[mergeRoot] = err;
+                    }
+                }
+
+                var stopAt = avatarRoot.transform;
+                var renderers = avatarRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                for (var r = 0; r < renderers.Length; r++)
+                {
+                    var skin = renderers[r];
+                    if (skin == null) continue;
+                    var rawBones = skin.bones;
+                    if (rawBones == null || rawBones.Length == 0) continue;
+                    Dictionary<Transform, HashSet<string>>? aliasesByTarget = null;
+                    string? rendererError = null;
+                    for (var i = 0; i < rawBones.Length && rendererError == null; i++)
+                    {
+                        var raw = rawBones[i];
+                        if (raw == null) continue;
+
+                        // 1. Walk raw hierarchy to detect failed merge subtrees, depth limits, cycles, and capture merged aliases.
+                        var cur = raw;
+                        var visitedRaw = new HashSet<Transform>();
+                        var rawSteps = 0;
+                        while (cur != null)
+                        {
+                            if (!visitedRaw.Add(cur))
+                            {
+                                rendererError = "Bone hierarchy cycle detected.";
+                                break;
+                            }
+                            if (++rawSteps > MaxBoneHierarchyDepth)
+                            {
+                                rendererError = "Bone hierarchy exceeded the maximum supported depth.";
+                                break;
+                            }
+                            if (TryFindFailedMergeAlongMapping(cur, stopAt, boneMap, failedMergeRoots, out var mergeError))
+                            {
+                                rendererError = $"Failed to resolve Modular Avatar bone mapping: {mergeError}";
+                                break;
+                            }
+                            if (cyclicTransforms.Contains(cur) || !TryMapBone(cur, boneMap, out var mapped))
+                            {
+                                rendererError = "Cyclic Modular Avatar bone mapping detected.";
+                                break;
+                            }
+                            if (mapped != null && mapped != cur && !string.Equals(cur.name, mapped.name, StringComparison.Ordinal))
+                            {
+                                aliasesByTarget ??= new Dictionary<Transform, HashSet<string>>();
+                                if (!aliasesByTarget.TryGetValue(mapped, out var aliases))
+                                {
+                                    aliases = new HashSet<string>(StringComparer.Ordinal);
+                                    aliasesByTarget[mapped] = aliases;
+                                }
+                                aliases.Add(cur.name);
+                            }
+                            if (cur == stopAt || mapped == stopAt) break;
+                            cur = cur.parent;
+                        }
+
+                        if (rendererError != null) break;
+
+                        // 2. Walk mapped ancestor chain to detect chained failed merges, mapped-parent cycles, or excessive effective depth.
+                        var mappedCurStart = raw;
+                        var visitedMapped = new HashSet<Transform>();
+                        var mappedSteps = 0;
+                        while (mappedCurStart != null)
+                        {
+                            if (!visitedMapped.Add(mappedCurStart))
+                            {
+                                rendererError = "Bone hierarchy cycle detected.";
+                                break;
+                            }
+                            if (++mappedSteps > MaxBoneHierarchyDepth)
+                            {
+                                rendererError = "Bone hierarchy exceeded the maximum supported depth.";
+                                break;
+                            }
+                            if (TryFindFailedMergeAlongMapping(mappedCurStart, stopAt, boneMap, failedMergeRoots, out var chainedError))
+                            {
+                                rendererError = $"Failed to resolve Modular Avatar bone mapping: {chainedError}";
+                                break;
+                            }
+                            if (cyclicTransforms.Contains(mappedCurStart) || !TryMapBone(mappedCurStart, boneMap, out var mappedNode))
+                            {
+                                rendererError = "Cyclic Modular Avatar bone mapping detected.";
+                                break;
+                            }
+                            var effective = mappedNode ?? mappedCurStart;
+                            if (mappedCurStart == stopAt || effective == stopAt) break;
+                            mappedCurStart = effective.parent;
+                        }
+                    }
+
+                    if (rendererError != null)
+                    {
+                        snapshot.InvalidRenderers[skin] = rendererError;
+                    }
+                    else if (aliasesByTarget != null)
+                    {
+                        snapshot.RendererMergedAliases[skin] = aliasesByTarget;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                snapshot = new BuildBoneSnapshot
+                {
+                    CaptureError = $"Failed to capture bone snapshot: {error.Message}",
+                };
+            }
+
+            BuildBoneSnapshots.Add(avatarRoot, snapshot);
         }
 
         private static string FormatThreshold(float threshold)
             => threshold.ToString("R", CultureInfo.InvariantCulture);
 
+        private static string LengthPrefix(string? value)
+            => string.IsNullOrEmpty(value) ? "0:" : $"{value!.Length}:{value}";
+
         private static string FormatNames(IEnumerable<string>? names)
         {
-            if (names == null) return "";
-            return string.Join("\u001f", names
+            if (names == null) return "0:";
+            var ordered = names
                 .Where(n => !string.IsNullOrEmpty(n))
                 .Distinct(StringComparer.Ordinal)
-                .OrderBy(n => n, StringComparer.Ordinal));
+                .OrderBy(n => n, StringComparer.Ordinal)
+                .ToArray();
+            if (ordered.Length == 0) return "0:";
+            var sb = new StringBuilder();
+            sb.Append(ordered.Length).Append(':');
+            for (var i = 0; i < ordered.Length; i++)
+                sb.Append(ordered[i].Length).Append(':').Append(ordered[i]).Append(',');
+            return sb.ToString();
         }
 
         private static string FormatMaterialSlots(IEnumerable<int>? slots)
@@ -87,7 +296,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (m.Kind == DecimationMaskKind.BlendShape)
             {
-                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatNames(m.BlendShapeNames)}:{m.BlendShapeFilter ?? ""}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
+                return $"B:{m.Enabled}:{(int)m.BlendShapeMode}:{FormatNames(m.BlendShapeNames)}:{LengthPrefix(m.BlendShapeFilter)}:{FormatThreshold(m.BlendShapeDeltaThreshold)}:{FormatThreshold(m.BlendShapeExpandRadius)}";
             }
 
             if (m.Kind == DecimationMaskKind.MaterialSlots)
@@ -97,7 +306,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             if (m.Kind == DecimationMaskKind.BoneWeights)
             {
-                return $"W:{m.Enabled}:{(int)m.BoneWeightMode}:{FormatNames(m.BoneNames)}:{m.BoneNameFilter ?? ""}:{m.IncludeChildBones}:{FormatThreshold(m.BoneWeightThreshold)}:{FormatThreshold(m.BoneWeightExpandRadius)}";
+                if (includeTextureContent)
+                {
+                    var selector = m.BoneWeightMode == BoneWeightProtectionMode.Selected
+                        ? FormatNames(m.BoneNames)
+                        : LengthPrefix(m.BoneNameFilter);
+                    return $"W:{m.Enabled}:{(int)m.BoneWeightMode}:{selector}:{m.IncludeChildBones}:{FormatThreshold(m.BoneWeightThreshold)}:{FormatThreshold(m.BoneWeightExpandRadius)}";
+                }
+                return $"W:{m.Enabled}:{(int)m.BoneWeightMode}:{FormatNames(m.BoneNames)}:{LengthPrefix(m.BoneNameFilter)}:{m.IncludeChildBones}:{FormatThreshold(m.BoneWeightThreshold)}:{FormatThreshold(m.BoneWeightExpandRadius)}";
             }
 
             var texture = m.Texture != null ? m.Texture : null;
@@ -117,11 +333,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         internal static string Configuration(IEnumerable<DecimationMask>? masks) => masks == null
             ? ""
-            : string.Join(";", masks.Where(m => m != null).Select(m => MaskSignature(m, includeTextureContent: false)));
+            : string.Join("|", masks.Where(m => m != null).Select(m => LengthPrefix(MaskSignature(m, includeTextureContent: false))));
 
         internal static string ContentSignature(IEnumerable<DecimationMask>? masks) => masks == null
             ? ""
-            : string.Join(";", masks.Where(m => m != null && m.Enabled).Select(m => MaskSignature(m, includeTextureContent: true)));
+            : string.Join("|", masks.Where(m => m != null && m.Enabled).Select(m => LengthPrefix(MaskSignature(m, includeTextureContent: true))));
 
         internal static List<DecimationMask>? Find(Renderer renderer, ComputeContext? context = null)
         {
@@ -184,26 +400,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
             BoneRigContext? boneRig = null;
-            var bonePaletteKey = "";
-            if (hasBoneMasks)
-            {
-                if (renderer is SkinnedMeshRenderer skin)
-                {
-                    boneRig = CaptureBoneRig(skin, context);
-                    bonePaletteKey = boneRig.PaletteKey;
-                }
-                else
-                {
-                    bonePaletteKey = $"non-skinned:{renderer.GetInstanceID()}";
-                }
-            }
-            var key = $"{(hasPaintedMasks && authoring != null ? authoring.GetInstanceID() : 0)}|{bonePaletteKey}|" + string.Join(";", masks.Select(m => MaskSignature(m, includeTextureContent: true)));
-            var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
-            if (cached != null)
-                return cached.Selection;
+            string? key = null;
             ProtectedVertexSelection selection;
+            var failed = false;
             try
             {
+                var boneKey = "";
+                if (hasBoneMasks)
+                {
+                    var fp = MeshContentFingerprint.Compute(input);
+                    if (renderer is SkinnedMeshRenderer skin)
+                    {
+                        boneRig = CaptureBoneRig(skin, context, strict: true);
+                        boneKey = $"{boneRig.PaletteKey}:{fp.H1:x16}{fp.H2:x16}";
+                    }
+                    else
+                    {
+                        boneKey = $"non-skinned:{renderer.GetInstanceID()}:{fp.H1:x16}{fp.H2:x16}";
+                    }
+                }
+                key = $"{(hasPaintedMasks && authoring != null ? authoring.GetInstanceID() : 0)}|{boneKey}|" +
+                    string.Join("|", masks.Select(m => LengthPrefix(MaskSignature(m, includeTextureContent: true))));
+                var cached = Cache.Find(c => c.Mesh == input && c.Key == key && !c.Geometry.IsInvalidated);
+                if (cached != null)
+                    return cached.Selection;
+
                 if (hasPaintedMasks)
                 {
                     if (authoring == null)
@@ -216,32 +437,53 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             catch (Exception error)
             {
+                failed = true;
                 Debug.LogWarning($"Meshia: '{renderer.name}' is kept unchanged because its protected areas cannot be resolved. {error.Message}", renderer);
                 selection = new ProtectedVertexSelection(Enumerable.Repeat(true, input.vertexCount));
             }
 
-            if (Cache.Count >= 64)
+            if (key != null)
             {
-                Cache[0].Geometry.Invalidate();
-                Cache.RemoveAt(0);
+                var entry = new CacheEntry { Mesh = input, Key = key, Selection = selection };
+                var observedOk = false;
+                try
+                {
+                    entry.Geometry.Observe(input);
+                    if (hasPaintedMasks)
+                    {
+                        if (authoring != null && !ReferenceEquals(authoring, input))
+                            entry.Geometry.Observe(authoring);
+                        foreach (var mask in masks)
+                            if (mask.Kind == DecimationMaskKind.PaintedTexture && mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
+                                entry.Geometry.Observe(mask.SourceMesh);
+                    }
+                    if (hasBoneMasks)
+                    {
+                        entry.Geometry.Observe(renderer);
+                        if (boneRig != null)
+                            ObserveBoneRig(boneRig, entry.Geometry);
+                    }
+                    observedOk = true;
+                }
+                catch (Exception error)
+                {
+                    entry.Geometry.Invalidate();
+                    if (!failed)
+                    {
+                        Debug.LogWarning($"Meshia: '{renderer.name}' is kept unchanged because its protected areas cannot be resolved. {error.Message}", renderer);
+                        selection = new ProtectedVertexSelection(Enumerable.Repeat(true, input.vertexCount));
+                    }
+                }
+                if (observedOk)
+                {
+                    if (Cache.Count >= 64)
+                    {
+                        Cache[0].Geometry.Invalidate();
+                        Cache.RemoveAt(0);
+                    }
+                    Cache.Add(entry);
+                }
             }
-            var entry = new CacheEntry { Mesh = input, Key = key, Selection = selection };
-            entry.Geometry.Observe(input);
-            if (hasPaintedMasks)
-            {
-                if (authoring != null && !ReferenceEquals(authoring, input))
-                    entry.Geometry.Observe(authoring);
-                foreach (var mask in masks)
-                    if (mask.Kind == DecimationMaskKind.PaintedTexture && mask.SourceMesh != null && !ReferenceEquals(mask.SourceMesh, input))
-                        entry.Geometry.Observe(mask.SourceMesh);
-            }
-            if (hasBoneMasks)
-            {
-                entry.Geometry.Observe(renderer);
-                if (boneRig != null)
-                    ObserveBoneRig(boneRig, entry.Geometry);
-            }
-            Cache.Add(entry);
             return selection;
         }
 
@@ -356,33 +598,37 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 BoneWeightExpandRadius = mask.BoneWeightExpandRadius,
             };
             BoneRigContext? boneRig = null;
-            var bonePrefix = "";
-            if (probe.Kind == DecimationMaskKind.BoneWeights)
-            {
-                if (renderer is SkinnedMeshRenderer skin)
-                {
-                    boneRig = CaptureBoneRig(skin, null);
-                    bonePrefix = boneRig.PaletteKey + "|";
-                }
-                else
-                {
-                    bonePrefix = renderer != null ? $"non-skinned:{renderer.GetInstanceID()}|" : "non-skinned:null|";
-                }
-            }
-            var key = bonePrefix + MaskSignature(probe, includeTextureContent: true);
-            var cached = MaskStatsCache.Find(c => c.Mesh == mesh && c.Key == key && !c.Geometry.IsInvalidated);
-            if (cached != null)
-            {
-                protectedVertices = cached.ProtectedVertices;
-                protectedTriangles = cached.ProtectedTriangles;
-                return cached.Valid;
-            }
-
+            string? key = null;
             var valid = false;
             var verts = 0;
             var tris = 0;
             try
             {
+                var bonePrefix = "";
+                if (probe.Kind == DecimationMaskKind.BoneWeights)
+                {
+                    var fp = MeshContentFingerprint.Compute(mesh);
+                    if (renderer is SkinnedMeshRenderer skin)
+                    {
+                        boneRig = CaptureBoneRig(skin, null, strict: true);
+                        bonePrefix = $"{boneRig.PaletteKey}:{fp.H1:x16}{fp.H2:x16}|";
+                    }
+                    else
+                    {
+                        bonePrefix = renderer != null
+                            ? $"non-skinned:{renderer.GetInstanceID()}:{fp.H1:x16}{fp.H2:x16}|"
+                            : $"non-skinned:null:{fp.H1:x16}{fp.H2:x16}|";
+                    }
+                }
+                key = bonePrefix + MaskSignature(probe, includeTextureContent: true);
+                var cached = MaskStatsCache.Find(c => c.Mesh == mesh && c.Key == key && !c.Geometry.IsInvalidated);
+                if (cached != null)
+                {
+                    protectedVertices = cached.ProtectedVertices;
+                    protectedTriangles = cached.ProtectedTriangles;
+                    return cached.Valid;
+                }
+
                 var selection = Select(renderer, mesh, new[] { probe }, boneRig);
                 verts = selection.Count;
                 for (var sub = 0; sub < mesh.subMeshCount; sub++)
@@ -400,28 +646,48 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             catch
             {
                 valid = false;
+                verts = 0;
+                tris = 0;
             }
 
-            if (MaskStatsCache.Count >= 64)
+            if (key != null)
             {
-                MaskStatsCache[0].Geometry.Invalidate();
-                MaskStatsCache.RemoveAt(0);
+                var entry = new MaskStatsCacheEntry
+                {
+                    Mesh = mesh,
+                    Key = key,
+                    Valid = valid,
+                    ProtectedVertices = verts,
+                    ProtectedTriangles = tris,
+                };
+                var observedOk = false;
+                try
+                {
+                    entry.Geometry.Observe(mesh);
+                    if (boneRig != null)
+                    {
+                        if (renderer != null) entry.Geometry.Observe(renderer);
+                        ObserveBoneRig(boneRig, entry.Geometry);
+                    }
+                    observedOk = true;
+                }
+                catch
+                {
+                    entry.Geometry.Invalidate();
+                    valid = false;
+                    verts = 0;
+                    tris = 0;
+                }
+                if (observedOk)
+                {
+                    if (MaskStatsCache.Count >= 64)
+                    {
+                        MaskStatsCache[0].Geometry.Invalidate();
+                        MaskStatsCache.RemoveAt(0);
+                    }
+                    MaskStatsCache.Add(entry);
+                }
             }
-            var entry = new MaskStatsCacheEntry
-            {
-                Mesh = mesh,
-                Key = key,
-                Valid = valid,
-                ProtectedVertices = verts,
-                ProtectedTriangles = tris,
-            };
-            entry.Geometry.Observe(mesh);
-            if (boneRig != null)
-            {
-                if (renderer != null) entry.Geometry.Observe(renderer);
-                ObserveBoneRig(boneRig, entry.Geometry);
-            }
-            MaskStatsCache.Add(entry);
             protectedVertices = verts;
             protectedTriangles = tris;
             return valid;
@@ -577,6 +843,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal int ParentIndex = -1;
             internal int VertexCount;
             internal int AnyWeightVertexCount;
+            internal int DuplicateNameCount = 1;
             internal bool IsInSkinBones;
         }
 
@@ -587,6 +854,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             internal Transform[] RawBones = Array.Empty<Transform>();
             internal Transform?[] MappedBones = Array.Empty<Transform?>();
             internal Dictionary<Transform, Transform> BoneMap = new();
+            internal Dictionary<Transform, HashSet<string>>? MergedAliases;
+            internal BuildBoneSnapshot? Snapshot;
             internal string PaletteKey = string.Empty;
         }
 
@@ -601,29 +870,185 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return transform.root != null ? transform.root.gameObject : null;
         }
 
-        private static Transform? MapBone(Transform? bone, Dictionary<Transform, Transform> boneMap)
+        private static bool TryMapBone(Transform? bone, Dictionary<Transform, Transform> boneMap, out Transform? mapped)
         {
-            if (bone == null || boneMap.Count == 0) return bone;
+            mapped = bone;
+            if (bone == null || boneMap.Count == 0) return true;
             var current = bone;
             var remaining = boneMap.Count + 1;
             while (current != null && boneMap.TryGetValue(current, out var next))
             {
-                if (--remaining == 0) return null;
+                if (--remaining == 0)
+                {
+                    mapped = null;
+                    return false;
+                }
                 current = next;
             }
-            return current;
+            mapped = current;
+            return true;
         }
 
-        internal static BoneRigContext CaptureBoneRig(SkinnedMeshRenderer skin, ComputeContext? context = null)
+        private static bool TryFindFailedMergeError(
+            Transform? start,
+            Transform? stopAt,
+            Dictionary<Transform, string>? failedMergeRoots,
+            out string? error)
+        {
+            error = null;
+            if (start == null || failedMergeRoots == null || failedMergeRoots.Count == 0)
+                return false;
+            var cur = start;
+            var visited = new HashSet<Transform>();
+            var steps = 0;
+            while (cur != null && visited.Add(cur) && steps++ < MaxBoneHierarchyDepth)
+            {
+                if (failedMergeRoots.TryGetValue(cur, out error))
+                    return true;
+                if (stopAt != null && cur == stopAt)
+                    break;
+                cur = cur.parent;
+            }
+            return false;
+        }
+
+        private static bool TryFindFailedMergeAlongMapping(
+            Transform? bone,
+            Transform? stopAt,
+            Dictionary<Transform, Transform> boneMap,
+            Dictionary<Transform, string>? failedMergeRoots,
+            out string? error)
+        {
+            error = null;
+            if (bone == null || failedMergeRoots == null || failedMergeRoots.Count == 0)
+                return false;
+            var current = bone;
+            var remaining = boneMap.Count + 1;
+            while (current != null)
+            {
+                if (TryFindFailedMergeError(current, stopAt, failedMergeRoots, out error))
+                    return true;
+                if (!boneMap.TryGetValue(current, out var next) || --remaining == 0)
+                    break;
+                current = next;
+            }
+            return false;
+        }
+
+        private static Transform? MapBoneStrict(Transform? bone, Dictionary<Transform, Transform> boneMap)
+        {
+            if (!TryMapBone(bone, boneMap, out var mapped))
+                throw new InvalidOperationException("Cyclic Modular Avatar bone mapping detected.");
+            return mapped;
+        }
+
+        private static string GetCanonicalName(BuildBoneSnapshot? snapshot, Transform transform)
+            => snapshot != null && snapshot.AuthoredCanonicalName.TryGetValue(transform, out var authored)
+                ? authored
+                : transform.name;
+
+        private static string GetRawName(BuildBoneSnapshot? snapshot, Transform transform)
+            => snapshot != null && snapshot.AuthoredRawName.TryGetValue(transform, out var authored)
+                ? authored
+                : transform.name;
+
+        internal static string GetBoneCanonicalName(BoneRigContext rig, Transform transform)
+            => GetCanonicalName(rig.Snapshot, transform);
+
+        internal static BoneRigContext CaptureBoneRig(SkinnedMeshRenderer skin, ComputeContext? context = null, bool strict = true)
         {
             var avatarRoot = FindAvatarRoot(skin.transform);
+            BuildBoneSnapshot? snapshot = null;
+            if (avatarRoot != null)
+                BuildBoneSnapshots.TryGetValue(avatarRoot, out snapshot);
+            if (strict && snapshot != null)
+            {
+                if (!string.IsNullOrEmpty(snapshot.CaptureError))
+                    throw new InvalidOperationException(snapshot.CaptureError);
+                if (snapshot.InvalidRenderers.TryGetValue(skin, out var invalidReason))
+                    throw new InvalidOperationException(invalidReason);
+            }
+
             var rawBones = skin.bones ?? Array.Empty<Transform>();
             Dictionary<Transform, Transform> boneMap;
+            Dictionary<Transform, string>? failedMergeRoots = null;
 #if ENABLE_MODULAR_AVATAR
-            boneMap = AutomaticJointProtection.GetClothingBoneMap(avatarRoot, context);
+            boneMap = AutomaticJointProtection.GetClothingBoneMap(avatarRoot, context, out failedMergeRoots);
 #else
             boneMap = new Dictionary<Transform, Transform>();
 #endif
+            Dictionary<Transform, HashSet<string>>? mergedAliases = null;
+            if (snapshot != null && snapshot.RendererMergedAliases.TryGetValue(skin, out var snapshotAliases))
+            {
+                if (boneMap.Count == 0)
+                {
+                    mergedAliases = snapshotAliases;
+                }
+                else
+                {
+                    mergedAliases = new Dictionary<Transform, HashSet<string>>(snapshotAliases.Count);
+                    foreach (var kv in snapshotAliases)
+                        mergedAliases[kv.Key] = new HashSet<string>(kv.Value, StringComparer.Ordinal);
+                }
+            }
+
+            var observed = context != null ? new HashSet<Transform>() : null;
+            var stopAt = avatarRoot != null ? avatarRoot.transform : null;
+            if (boneMap.Count > 0 || (failedMergeRoots != null && failedMergeRoots.Count > 0))
+            {
+                for (var i = 0; i < rawBones.Length; i++)
+                {
+                    var cur = rawBones[i];
+                    var visitedRaw = new HashSet<Transform>();
+                    var steps = 0;
+                    while (cur != null)
+                    {
+                        if (!visitedRaw.Add(cur))
+                        {
+                            if (strict) throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                            break;
+                        }
+                        if (++steps > MaxBoneHierarchyDepth)
+                        {
+                            if (strict) throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                            break;
+                        }
+                        if (strict && TryFindFailedMergeAlongMapping(cur, stopAt, boneMap, failedMergeRoots, out var mergeError))
+                            throw new InvalidOperationException($"Failed to resolve Modular Avatar bone mapping: {mergeError}");
+                        Transform? mapped;
+                        if (strict)
+                            mapped = MapBoneStrict(cur, boneMap);
+                        else if (!TryMapBone(cur, boneMap, out mapped))
+                            mapped = cur;
+
+                        if (observed != null && context != null && observed.Add(cur))
+                        {
+                            context.ObservePath(cur);
+                            context.Observe(cur.gameObject, g => g.name);
+                            context.Observe(cur, t => (t.name, t.parent));
+                        }
+
+                        if (mapped != null && mapped != cur)
+                        {
+                            var rawName = GetRawName(snapshot, cur);
+                            var canonicalName = GetCanonicalName(snapshot, mapped);
+                            if (!string.Equals(rawName, canonicalName, StringComparison.Ordinal))
+                            {
+                                mergedAliases ??= new Dictionary<Transform, HashSet<string>>();
+                                if (!mergedAliases.TryGetValue(mapped, out var aliases))
+                                {
+                                    aliases = new HashSet<string>(StringComparer.Ordinal);
+                                    mergedAliases[mapped] = aliases;
+                                }
+                                aliases.Add(rawName);
+                            }
+                        }
+                        if (stopAt != null && (cur == stopAt || mapped == stopAt)) break;
+                        cur = cur.parent;
+                    }
+                }
+            }
+
             var mappedBones = new Transform?[rawBones.Length];
             ulong h1 = 14695981039346656037UL;
             ulong h2 = 1099511628211UL;
@@ -645,38 +1070,82 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 MixInt(text!.Length);
                 for (var i = 0; i < text.Length; i++) MixInt(text[i]);
             }
+            void MixAliases(Transform target)
+            {
+                if (mergedAliases == null || !mergedAliases.TryGetValue(target, out var aliases) || aliases.Count == 0)
+                {
+                    MixInt(0);
+                    return;
+                }
+                var sorted = aliases.OrderBy(a => a, StringComparer.Ordinal).ToArray();
+                MixInt(sorted.Length);
+                for (var a = 0; a < sorted.Length; a++) MixString(sorted[a]);
+            }
 
+            MixInt(snapshot != null ? 1 : 0);
             MixInt(rawBones.Length);
-            var observed = context != null ? new HashSet<Transform>() : null;
-            var stopAt = avatarRoot != null ? avatarRoot.transform : null;
             for (var i = 0; i < rawBones.Length; i++)
             {
                 var raw = rawBones[i];
-                var mapped = MapBone(raw, boneMap);
+                Transform? mapped;
+                if (strict)
+                    mapped = MapBoneStrict(raw, boneMap);
+                else if (!TryMapBone(raw, boneMap, out mapped))
+                    mapped = raw;
                 mappedBones[i] = mapped;
                 if (raw == null)
                 {
                     MixInt(-1);
                     continue;
                 }
+                var effectiveMapped = mapped ?? raw;
                 MixInt(raw.GetInstanceID());
-                MixString(raw.name);
-                MixInt(mapped != null ? mapped.GetInstanceID() : 0);
-                MixString(mapped != null ? mapped.name : null);
+                MixString(GetRawName(snapshot, raw));
+                MixInt(effectiveMapped.GetInstanceID());
+                MixString(GetCanonicalName(snapshot, effectiveMapped));
+                MixAliases(effectiveMapped);
 
                 // Walk ancestors to include parent chain in palette hash and observations.
                 var visited = new HashSet<Transform>();
                 var cur = raw;
                 var steps = 0;
-                while (cur != null && visited.Add(cur) && steps++ < 256)
+                while (cur != null)
                 {
-                    var mappedCur = MapBone(cur, boneMap) ?? cur;
+                    if (!visited.Add(cur))
+                    {
+                        if (strict) throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                        break;
+                    }
+                    if (++steps > MaxBoneHierarchyDepth)
+                    {
+                        if (strict) throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                        break;
+                    }
+                    if (strict && TryFindFailedMergeAlongMapping(cur, stopAt, boneMap, failedMergeRoots, out var chainedMergeError))
+                        throw new InvalidOperationException($"Failed to resolve Modular Avatar bone mapping: {chainedMergeError}");
+                    Transform? mappedCur;
+                    if (strict)
+                        mappedCur = MapBoneStrict(cur, boneMap) ?? cur;
+                    else
+                        mappedCur = TryMapBone(cur, boneMap, out var mc) && mc != null ? mc : cur;
                     if (observed != null && context != null)
                     {
-                        if (observed.Add(cur)) context.Observe(cur, t => (t.name, t.parent));
-                        if (mappedCur != cur && observed.Add(mappedCur)) context.Observe(mappedCur, t => (t.name, t.parent));
+                        if (observed.Add(cur))
+                        {
+                            context.ObservePath(cur);
+                            context.Observe(cur.gameObject, g => g.name);
+                            context.Observe(cur, t => (t.name, t.parent));
+                        }
+                        if (mappedCur != cur && observed.Add(mappedCur))
+                        {
+                            context.ObservePath(mappedCur);
+                            context.Observe(mappedCur.gameObject, g => g.name);
+                            context.Observe(mappedCur, t => (t.name, t.parent));
+                        }
                     }
-                    MixString(mappedCur.name);
+                    MixString(GetCanonicalName(snapshot, mappedCur));
+                    MixString(GetRawName(snapshot, cur));
+                    MixAliases(mappedCur);
                     if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
                     cur = mappedCur.parent;
                 }
@@ -689,6 +1158,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 RawBones = rawBones,
                 MappedBones = mappedBones,
                 BoneMap = boneMap,
+                MergedAliases = mergedAliases,
+                Snapshot = snapshot,
                 PaletteKey = $"{skin.GetInstanceID()}:{h1:x16}{h2:x16}",
             };
         }
@@ -703,14 +1174,57 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
             for (var i = 0; i < rig.RawBones.Length; i++)
             {
+                if (rig.BoneMap.Count > 0)
+                {
+                    var rawCur = rig.RawBones[i];
+                    var visitedRaw = new HashSet<Transform>();
+                    var rawSteps = 0;
+                    while (rawCur != null)
+                    {
+                        if (!visitedRaw.Add(rawCur))
+                            throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                        if (++rawSteps > MaxBoneHierarchyDepth)
+                            throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                        var mappedRaw = MapBoneStrict(rawCur, rig.BoneMap) ?? rawCur;
+                        if (observed.Add(rawCur))
+                        {
+                            context.ObservePath(rawCur);
+                            context.Observe(rawCur.gameObject, g => g.name);
+                            context.Observe(rawCur, t => (t.name, t.parent));
+                        }
+                        if (mappedRaw != rawCur && observed.Add(mappedRaw))
+                        {
+                            context.ObservePath(mappedRaw);
+                            context.Observe(mappedRaw.gameObject, g => g.name);
+                            context.Observe(mappedRaw, t => (t.name, t.parent));
+                        }
+                        if (stopAt != null && (rawCur == stopAt || mappedRaw == stopAt)) break;
+                        rawCur = rawCur.parent;
+                    }
+                }
+
                 var cur = rig.RawBones[i];
                 var visited = new HashSet<Transform>();
                 var steps = 0;
-                while (cur != null && visited.Add(cur) && steps++ < 256)
+                while (cur != null)
                 {
-                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
-                    if (observed.Add(cur)) context.Observe(cur, t => (t.name, t.parent));
-                    if (mappedCur != cur && observed.Add(mappedCur)) context.Observe(mappedCur, t => (t.name, t.parent));
+                    if (!visited.Add(cur))
+                        throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                    if (++steps > MaxBoneHierarchyDepth)
+                        throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                    var mappedCur = MapBoneStrict(cur, rig.BoneMap) ?? cur;
+                    if (observed.Add(cur))
+                    {
+                        context.ObservePath(cur);
+                        context.Observe(cur.gameObject, g => g.name);
+                        context.Observe(cur, t => (t.name, t.parent));
+                    }
+                    if (mappedCur != cur && observed.Add(mappedCur))
+                    {
+                        context.ObservePath(mappedCur);
+                        context.Observe(mappedCur.gameObject, g => g.name);
+                        context.Observe(mappedCur, t => (t.name, t.parent));
+                    }
                     if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
                     cur = mappedCur.parent;
                 }
@@ -718,25 +1232,70 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private static bool IsWeightMatch(float combinedWeight, float threshold)
-            => threshold <= 0f ? combinedWeight > 0f : combinedWeight >= threshold - 1e-6f;
+            => combinedWeight > 0f && (threshold <= 0f || combinedWeight >= threshold - 1e-6f);
+
+        private static bool MatchTransformNames(
+            BoneRigContext rig,
+            Transform raw,
+            Transform mapped,
+            HashSet<string> names,
+            HashSet<string>? matchedNames)
+        {
+            var hit = false;
+            var canonicalName = GetCanonicalName(rig.Snapshot, mapped);
+            if (names.Contains(canonicalName))
+            {
+                matchedNames?.Add(canonicalName);
+                hit = true;
+            }
+            var rawName = GetRawName(rig.Snapshot, raw);
+            if (!string.Equals(rawName, canonicalName, StringComparison.Ordinal) && names.Contains(rawName))
+            {
+                matchedNames?.Add(rawName);
+                hit = true;
+            }
+            if (rig.MergedAliases != null && rig.MergedAliases.TryGetValue(mapped, out var aliases))
+            {
+                foreach (var alias in aliases)
+                {
+                    if (names.Contains(alias))
+                    {
+                        matchedNames?.Add(alias);
+                        hit = true;
+                    }
+                }
+            }
+            return hit;
+        }
+
+        private static bool MatchTransformFilter(
+            BoneRigContext rig,
+            Transform raw,
+            Transform mapped,
+            string? filter)
+        {
+            var canonicalName = GetCanonicalName(rig.Snapshot, mapped);
+            if (MatchesNameFilter(canonicalName, filter)) return true;
+            var rawName = GetRawName(rig.Snapshot, raw);
+            if (!string.Equals(rawName, canonicalName, StringComparison.Ordinal) && MatchesNameFilter(rawName, filter))
+                return true;
+            if (rig.MergedAliases != null && rig.MergedAliases.TryGetValue(mapped, out var aliases))
+            {
+                foreach (var alias in aliases)
+                {
+                    if (MatchesNameFilter(alias, filter))
+                        return true;
+                }
+            }
+            return false;
+        }
 
         private static bool SlotMatchesName(BoneRigContext rig, int slot, HashSet<string> names, HashSet<string>? matchedNames = null)
         {
             var raw = rig.RawBones[slot];
             if (raw == null) return false;
             var mapped = rig.MappedBones[slot] ?? raw;
-            var hit = false;
-            if (names.Contains(mapped.name))
-            {
-                matchedNames?.Add(mapped.name);
-                hit = true;
-            }
-            if (raw.name != mapped.name && names.Contains(raw.name))
-            {
-                matchedNames?.Add(raw.name);
-                hit = true;
-            }
-            return hit;
+            return MatchTransformNames(rig, raw, mapped, names, matchedNames);
         }
 
         private static bool SlotMatchesFilter(BoneRigContext rig, int slot, string? filter)
@@ -744,8 +1303,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var raw = rig.RawBones[slot];
             if (raw == null) return false;
             var mapped = rig.MappedBones[slot] ?? raw;
-            if (MatchesNameFilter(mapped.name, filter)) return true;
-            return raw.name != mapped.name && MatchesNameFilter(raw.name, filter);
+            return MatchTransformFilter(rig, raw, mapped, filter);
         }
 
         private static bool AncestorMatchesName(BoneRigContext rig, int slot, HashSet<string> names, HashSet<string>? matchedNames = null)
@@ -758,20 +1316,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var visited = new HashSet<Transform> { raw, mappedStart };
             var hit = false;
             var steps = 0;
-            while (cur != null && visited.Add(cur) && steps++ < 256)
+            while (cur != null)
             {
-                var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                if (!visited.Add(cur))
+                    throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                if (++steps > MaxBoneHierarchyDepth)
+                    throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                var mappedCur = MapBoneStrict(cur, rig.BoneMap) ?? cur;
                 if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
-                if (names.Contains(mappedCur.name))
-                {
-                    matchedNames?.Add(mappedCur.name);
+                if (MatchTransformNames(rig, cur, mappedCur, names, matchedNames))
                     hit = true;
-                }
-                if (cur.name != mappedCur.name && names.Contains(cur.name))
-                {
-                    matchedNames?.Add(cur.name);
-                    hit = true;
-                }
                 cur = mappedCur.parent;
             }
             return hit;
@@ -786,12 +1340,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var cur = mappedStart.parent;
             var visited = new HashSet<Transform> { raw, mappedStart };
             var steps = 0;
-            while (cur != null && visited.Add(cur) && steps++ < 256)
+            while (cur != null)
             {
-                var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                if (!visited.Add(cur))
+                    throw new InvalidOperationException("Bone hierarchy cycle detected.");
+                if (++steps > MaxBoneHierarchyDepth)
+                    throw new InvalidOperationException("Bone hierarchy exceeded the maximum supported depth.");
+                var mappedCur = MapBoneStrict(cur, rig.BoneMap) ?? cur;
                 if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
-                if (MatchesNameFilter(mappedCur.name, filter)) return true;
-                if (cur.name != mappedCur.name && MatchesNameFilter(cur.name, filter)) return true;
+                if (MatchTransformFilter(rig, cur, mappedCur, filter)) return true;
                 cur = mappedCur.parent;
             }
             return false;
@@ -840,7 +1397,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         {
                             matched[slot] = true;
                             totalMatchedSlotCount++;
-                            var canonical = (rig.MappedBones[slot] ?? rig.RawBones[slot])?.name;
+                            var t = rig.MappedBones[slot] ?? rig.RawBones[slot];
+                            var canonical = t != null ? GetCanonicalName(rig.Snapshot, t) : null;
                             if (!string.IsNullOrEmpty(canonical)) matchedBoneNames.Add(canonical!);
                         }
                     }
@@ -869,7 +1427,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         {
                             matched[slot] = true;
                             totalMatchedSlotCount++;
-                            var canonical = (rig.MappedBones[slot] ?? rig.RawBones[slot])?.name;
+                            var t = rig.MappedBones[slot] ?? rig.RawBones[slot];
+                            var canonical = t != null ? GetCanonicalName(rig.Snapshot, t) : null;
                             if (!string.IsNullOrEmpty(canonical)) matchedBoneNames.Add(canonical!);
                         }
                     }
@@ -888,12 +1447,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             out int totalUniqueSkinBoneCount,
             out List<string>? missingNames)
         {
-            var rig = CaptureBoneRig(skin, null);
+            var rig = CaptureBoneRig(skin, null, strict: true);
             var uniqueSkinNames = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < rig.RawBones.Length; i++)
             {
                 var t = rig.MappedBones[i] ?? rig.RawBones[i];
-                if (t != null) uniqueSkinNames.Add(t.name);
+                if (t != null) uniqueSkinNames.Add(GetCanonicalName(rig.Snapshot, t));
             }
             totalUniqueSkinBoneCount = uniqueSkinNames.Count;
             return ResolveBoneSlotMask(rig, mask, out _, out _, out matchedUniqueBoneCount, out missingNames);
@@ -908,8 +1467,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             canonicalName = string.Empty;
             requiresIncludeChildren = false;
             if (skin == null || dragged == null) return false;
-            var rig = CaptureBoneRig(skin, null);
-            var mappedDragged = MapBone(dragged, rig.BoneMap) ?? dragged;
+            var rig = CaptureBoneRig(skin, null, strict: false);
+            var mappedDragged = TryMapBone(dragged, rig.BoneMap, out var md) && md != null ? md : dragged;
             var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
 
             for (var i = 0; i < rig.RawBones.Length; i++)
@@ -919,7 +1478,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var mapped = rig.MappedBones[i] ?? raw;
                 if (raw == dragged || mapped == mappedDragged || mapped == dragged)
                 {
-                    canonicalName = mapped.name;
+                    canonicalName = GetCanonicalName(rig.Snapshot, mapped);
                     requiresIncludeChildren = false;
                     return true;
                 }
@@ -936,13 +1495,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var cur = mappedStart.parent;
                 var visited = new HashSet<Transform> { raw, mappedStart };
                 var steps = 0;
-                while (cur != null && visited.Add(cur) && steps++ < 256)
+                while (cur != null && visited.Add(cur) && steps++ < MaxBoneHierarchyDepth)
                 {
-                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                    var mappedCur = TryMapBone(cur, rig.BoneMap, out var mc) && mc != null ? mc : cur;
                     if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
                     if (cur == dragged || mappedCur == mappedDragged || mappedCur == dragged)
                     {
-                        canonicalName = mappedCur.name;
+                        canonicalName = GetCanonicalName(rig.Snapshot, mappedCur);
                         requiresIncludeChildren = true;
                         return true;
                     }
@@ -953,17 +1512,54 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return false;
         }
 
+        internal static List<string> ResolveDroppedBoneDescendantNames(SkinnedMeshRenderer skin, Transform dragged)
+        {
+            var result = new List<string>();
+            if (skin == null || dragged == null) return result;
+            var rig = CaptureBoneRig(skin, null, strict: false);
+            var mappedDragged = TryMapBone(dragged, rig.BoneMap, out var md) && md != null ? md : dragged;
+            var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
+            if (stopAt != null && (dragged == stopAt || mappedDragged == stopAt))
+                return result;
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var i = 0; i < rig.RawBones.Length; i++)
+            {
+                var raw = rig.RawBones[i];
+                if (raw == null) continue;
+                var mappedStart = rig.MappedBones[i] ?? raw;
+                var cur = mappedStart;
+                var visited = new HashSet<Transform>();
+                var steps = 0;
+                while (cur != null && visited.Add(cur) && steps++ < MaxBoneHierarchyDepth)
+                {
+                    var mappedCur = TryMapBone(cur, rig.BoneMap, out var mc) && mc != null ? mc : cur;
+                    if (stopAt != null && (cur == stopAt || mappedCur == stopAt)) break;
+                    if (cur == dragged || mappedCur == mappedDragged || mappedCur == dragged)
+                    {
+                        var canonical = GetCanonicalName(rig.Snapshot, mappedStart);
+                        if (!string.IsNullOrEmpty(canonical) && seen.Add(canonical))
+                            result.Add(canonical);
+                        break;
+                    }
+                    cur = mappedCur.parent;
+                }
+            }
+            return result;
+        }
+
         internal static BonePickerItem[] GetBonePickerItems(SkinnedMeshRenderer skin, Mesh mesh, float threshold)
         {
             if (skin == null || mesh == null) return Array.Empty<BonePickerItem>();
             var clampedThreshold = float.IsNaN(threshold) || float.IsInfinity(threshold)
                 ? DecimationMask.DefaultBoneWeightThreshold
                 : Mathf.Clamp01(threshold);
-            var rig = CaptureBoneRig(skin, null);
+            var rig = CaptureBoneRig(skin, null, strict: false);
+            var snapshot = rig.Snapshot;
             var slotCount = rig.RawBones.Length;
             if (slotCount == 0) return Array.Empty<BonePickerItem>();
 
-            // Map each bone slot to a canonical name index and build hierarchy nodes.
+            // Map each bone slot to its transform node and build true hierarchy nodes without collapsing duplicate names.
             var stopAt = rig.AvatarRoot != null ? rig.AvatarRoot.transform : null;
             var skinTransforms = new HashSet<Transform>();
             for (var i = 0; i < slotCount; i++)
@@ -973,8 +1569,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             var byTransform = new Dictionary<Transform, BonePickerItem>();
-            var slotToName = new string?[slotCount];
-            var byCanonicalName = new Dictionary<string, BonePickerItem>(StringComparer.Ordinal);
+            var nodes = new List<BonePickerItem>();
+            var transformToNodeIndex = new Dictionary<Transform, int>();
+            var slotToNodeIndex = new int[slotCount];
+            for (var i = 0; i < slotCount; i++) slotToNodeIndex[i] = -1;
 
             string BuildPath(Transform t)
             {
@@ -982,35 +1580,36 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var cur = t;
                 var visited = new HashSet<Transform>();
                 var steps = 0;
-                while (cur != null && visited.Add(cur) && steps++ < 256)
+                while (cur != null && visited.Add(cur) && steps++ < MaxBoneHierarchyDepth)
                 {
                     if (stopAt != null && cur == stopAt) break;
-                    parts.Add(cur.name);
+                    parts.Add(GetCanonicalName(snapshot, cur));
                     cur = cur.parent;
                 }
                 parts.Reverse();
                 return string.Join("/", parts);
             }
 
-            BonePickerItem GetOrAddNode(Transform mapped, Transform raw, bool inSkin)
+            int GetOrAddNode(Transform mapped, Transform raw, bool inSkin)
             {
-                if (byTransform.TryGetValue(mapped, out var existing))
+                if (transformToNodeIndex.TryGetValue(mapped, out var existingIdx))
                 {
-                    if (inSkin) existing.IsInSkinBones = true;
-                    return existing;
+                    if (inSkin) nodes[existingIdx].IsInSkinBones = true;
+                    return existingIdx;
                 }
                 var item = new BonePickerItem
                 {
-                    CanonicalName = mapped.name,
-                    RawName = raw.name,
+                    CanonicalName = GetCanonicalName(snapshot, mapped),
+                    RawName = GetRawName(snapshot, raw),
                     FullPath = BuildPath(mapped),
                     Transform = mapped,
                     IsInSkinBones = inSkin,
                 };
+                var idx = nodes.Count;
+                nodes.Add(item);
                 byTransform[mapped] = item;
-                if (!byCanonicalName.ContainsKey(item.CanonicalName))
-                    byCanonicalName[item.CanonicalName] = item;
-                return item;
+                transformToNodeIndex[mapped] = idx;
+                return idx;
             }
 
             for (var i = 0; i < slotCount; i++)
@@ -1018,15 +1617,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var raw = rig.RawBones[i];
                 if (raw == null) continue;
                 var mapped = rig.MappedBones[i] ?? raw;
-                slotToName[i] = mapped.name;
-                GetOrAddNode(mapped, raw, inSkin: true);
+                slotToNodeIndex[i] = GetOrAddNode(mapped, raw, inSkin: true);
 
                 var cur = mapped.parent;
                 var visited = new HashSet<Transform> { raw, mapped };
                 var steps = 0;
-                while (cur != null && visited.Add(cur) && steps++ < 256)
+                while (cur != null && visited.Add(cur) && steps++ < MaxBoneHierarchyDepth)
                 {
-                    var mappedCur = MapBone(cur, rig.BoneMap) ?? cur;
+                    var mappedCur = TryMapBone(cur, rig.BoneMap, out var mc) && mc != null ? mc : cur;
                     if (stopAt != null && (cur == stopAt || mappedCur == stopAt) && !skinTransforms.Contains(mappedCur))
                         break;
                     GetOrAddNode(mappedCur, cur, inSkin: skinTransforms.Contains(mappedCur));
@@ -1034,25 +1632,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
 
-            // Accumulate per-canonical-name vertex counts from Mesh bone weights.
+            var nameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                var name = nodes[i].CanonicalName;
+                nameCounts[name] = nameCounts.TryGetValue(name, out var c) ? c + 1 : 1;
+            }
+            for (var i = 0; i < nodes.Count; i++)
+                nodes[i].DuplicateNameCount = nameCounts[nodes[i].CanonicalName];
+
+            // Accumulate per-transform vertex counts from Mesh bone weights.
             var vertexCount = mesh.vertexCount;
             using var bonesPerVertex = mesh.GetBonesPerVertex();
             using var allWeights = mesh.GetAllBoneWeights();
-            if (vertexCount > 0 && bonesPerVertex.Length == vertexCount)
+            if (vertexCount > 0 && bonesPerVertex.Length == vertexCount && nodes.Count > 0)
             {
-                var uniqueNames = new List<string>(byCanonicalName.Keys);
-                var nameToIndex = new Dictionary<string, int>(uniqueNames.Count, StringComparer.Ordinal);
-                for (var i = 0; i < uniqueNames.Count; i++) nameToIndex[uniqueNames[i]] = i;
-                var slotToNameIndex = new int[slotCount];
-                for (var i = 0; i < slotCount; i++)
-                {
-                    var n = slotToName[i];
-                    slotToNameIndex[i] = n != null && nameToIndex.TryGetValue(n, out var idx) ? idx : -1;
-                }
-
-                var threshCounts = new int[uniqueNames.Count];
-                var anyCounts = new int[uniqueNames.Count];
-                var vertSums = new float[uniqueNames.Count];
+                var threshCounts = new int[nodes.Count];
+                var anyCounts = new int[nodes.Count];
+                var vertSums = new float[nodes.Count];
                 var touched = new List<int>(8);
                 var offset = 0;
                 for (var v = 0; v < vertexCount; v++)
@@ -1062,8 +1659,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     for (var j = 0; j < count; j++)
                     {
                         var bw = allWeights[offset + j];
-                        if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)slotCount) continue;
-                        var ni = slotToNameIndex[bw.boneIndex];
+                        if (float.IsNaN(bw.weight) || float.IsInfinity(bw.weight) || bw.weight <= 0f || (uint)bw.boneIndex >= (uint)slotCount)
+                            continue;
+                        var ni = slotToNodeIndex[bw.boneIndex];
                         if (ni < 0) continue;
                         if (vertSums[ni] == 0f) touched.Add(ni);
                         vertSums[ni] += bw.weight;
@@ -1079,23 +1677,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     }
                 }
 
-                foreach (var item in byTransform.Values)
+                for (var i = 0; i < nodes.Count; i++)
                 {
-                    if (nameToIndex.TryGetValue(item.CanonicalName, out var ni))
-                    {
-                        item.VertexCount = threshCounts[ni];
-                        item.AnyWeightVertexCount = anyCounts[ni];
-                    }
+                    nodes[i].VertexCount = threshCounts[i];
+                    nodes[i].AnyWeightVertexCount = anyCounts[i];
                 }
             }
 
             // Build parent-child adjacency among collected transforms, then emit DFS pre-order.
             var childrenMap = new Dictionary<Transform, List<BonePickerItem>>();
             var roots = new List<BonePickerItem>();
-            foreach (var item in byTransform.Values)
+            foreach (var item in nodes)
             {
                 var p = item.Transform.parent;
-                var mappedP = p != null ? (MapBone(p, rig.BoneMap) ?? p) : null;
+                var mappedP = p != null ? (TryMapBone(p, rig.BoneMap, out var mp) && mp != null ? mp : p) : null;
                 if (mappedP != null && mappedP != item.Transform && byTransform.ContainsKey(mappedP))
                 {
                     if (!childrenMap.TryGetValue(mappedP, out var list))
@@ -1116,35 +1711,44 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var sa = a.Transform.GetSiblingIndex();
                 var sb = b.Transform.GetSiblingIndex();
                 var cmp = sa.CompareTo(sb);
-                return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.CanonicalName, b.CanonicalName);
+                if (cmp != 0) return cmp;
+                cmp = StringComparer.OrdinalIgnoreCase.Compare(a.CanonicalName, b.CanonicalName);
+                return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.FullPath, b.FullPath);
             }
 
             roots.Sort(CompareSiblings);
             foreach (var list in childrenMap.Values) list.Sort(CompareSiblings);
 
-            var ordered = new List<BonePickerItem>(byTransform.Count);
-            var emittedNames = new HashSet<string>(StringComparer.Ordinal);
+            var ordered = new List<BonePickerItem>(nodes.Count);
+            var emittedTransforms = new HashSet<Transform>();
             void Emit(BonePickerItem node, int depth, int parentIndex)
             {
-                // Avoid duplicate rows if two transforms share the exact same canonical name.
-                var myIndex = parentIndex;
-                if (emittedNames.Add(node.CanonicalName))
-                {
-                    node.Depth = depth;
-                    node.ParentIndex = parentIndex;
-                    myIndex = ordered.Count;
-                    ordered.Add(node);
-                }
+                if (!emittedTransforms.Add(node.Transform))
+                    return;
+                node.Depth = depth;
+                node.ParentIndex = parentIndex;
+                var myIndex = ordered.Count;
+                ordered.Add(node);
                 if (childrenMap.TryGetValue(node.Transform, out var kids))
                 {
-                    var nextDepth = myIndex == parentIndex ? depth : depth + 1;
                     for (var i = 0; i < kids.Count; i++)
-                        Emit(kids[i], nextDepth, myIndex);
+                        Emit(kids[i], depth + 1, myIndex);
                 }
             }
 
             for (var i = 0; i < roots.Count; i++)
                 Emit(roots[i], 0, -1);
+
+            if (ordered.Count < nodes.Count)
+            {
+                var remaining = new List<BonePickerItem>();
+                for (var i = 0; i < nodes.Count; i++)
+                    if (!emittedTransforms.Contains(nodes[i].Transform))
+                        remaining.Add(nodes[i]);
+                remaining.Sort(CompareSiblings);
+                for (var i = 0; i < remaining.Count; i++)
+                    Emit(remaining[i], 0, -1);
+            }
 
             return ordered.ToArray();
         }
@@ -1180,7 +1784,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (renderer is not SkinnedMeshRenderer skin)
                         throw new InvalidOperationException("Bone weight protection requires a SkinnedMeshRenderer.");
 
-                    boneRig ??= CaptureBoneRig(skin, null);
+                    boneRig ??= CaptureBoneRig(skin, null, strict: true);
                     if (boneRig.RawBones.Length == 0)
                         throw new InvalidOperationException("This mesh has no bone weights.");
 
@@ -1212,6 +1816,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                             throw new InvalidOperationException("This mesh has no bone weights.");
                         cachedBonesPerVertex = bpv.ToArray();
                         cachedAllWeights = bw.ToArray();
+                        var totalWeightRefs = 0;
+                        for (var v = 0; v < vertexCount; v++)
+                            totalWeightRefs += cachedBonesPerVertex[v];
+                        if (totalWeightRefs != cachedAllWeights.Length)
+                            throw new InvalidOperationException("Mesh bone weight data is malformed.");
+                        var rawBones = boneRig.RawBones;
+                        for (var i = 0; i < cachedAllWeights.Length; i++)
+                        {
+                            var w = cachedAllWeights[i];
+                            if (float.IsNaN(w.weight) || float.IsInfinity(w.weight))
+                                throw new InvalidOperationException("Mesh contains non-finite bone weights.");
+                            if (w.weight <= 0f) continue;
+                            if ((uint)w.boneIndex >= (uint)rawBones.Length)
+                                throw new InvalidOperationException($"Mesh bone weight references out-of-range bone index {w.boneIndex} (renderer has {rawBones.Length} bones).");
+                            if (rawBones[w.boneIndex] == null)
+                                throw new InvalidOperationException($"Mesh has positive bone weights on missing bone slot {w.boneIndex}.");
+                        }
                         hasReadBoneWeights = true;
                     }
 

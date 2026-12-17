@@ -396,9 +396,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     case DecimationMaskKind.BlendShape:
                         if (mask.BlendShapeMode == BlendShapeProtectionMode.All ||
                             (mask.BlendShapeMode == BlendShapeProtectionMode.Selected &&
-                             mask.BlendShapeNames != null && mask.BlendShapeNames.Any(n => !string.IsNullOrEmpty(n))) ||
+                             mask.BlendShapeNames != null && mask.BlendShapeNames.Any(n => !string.IsNullOrWhiteSpace(n))) ||
                             (mask.BlendShapeMode == BlendShapeProtectionMode.NameFilter &&
-                             !string.IsNullOrWhiteSpace(mask.BlendShapeFilter)))
+                             DecimationMasks.HasFilterTokens(mask.BlendShapeFilter)))
                             return true;
                         break;
                     case DecimationMaskKind.MaterialSlots:
@@ -408,7 +408,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         if ((mask.BoneWeightMode == BoneWeightProtectionMode.Selected &&
                              mask.BoneNames != null && mask.BoneNames.Any(n => !string.IsNullOrWhiteSpace(n))) ||
                             (mask.BoneWeightMode == BoneWeightProtectionMode.NameFilter &&
-                             !string.IsNullOrWhiteSpace(mask.BoneNameFilter)))
+                             DecimationMasks.HasFilterTokens(mask.BoneNameFilter)))
                             return true;
                         break;
                 }

@@ -183,7 +183,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             {
                 if (root == null || context.ActiveInHierarchy(root) is false) continue;
                 var components = context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true)
-                    .Where(c => context.Observe(c.gameObject, g => g != null && g.activeInHierarchy)).ToArray();
+                    .Where(c => context.ActiveAndEnabled(c)).ToArray();
                 if (components.Length == 0) continue;
 
                 var renderers = context.GetComponentsInChildren<Renderer>(root, true)
@@ -237,7 +237,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             if (root == null) return (null, -1);
             foreach (var component in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
             {
-                if (!context.Observe(component.gameObject, g => g != null && g.activeInHierarchy)) continue;
+                if (!context.ActiveAndEnabled(component)) continue;
                 context.Observe(component);
                 var index = component.Entries.FindIndex(e => e.Enabled && e.IsValid(component) && e.GetTargetRenderer(component) == renderer);
                 if (index >= 0) return (component, index);

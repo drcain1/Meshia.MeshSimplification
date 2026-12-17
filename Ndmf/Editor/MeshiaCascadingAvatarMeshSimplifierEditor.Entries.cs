@@ -22,6 +22,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             entriesListView.itemIndexChanged += (_, _) =>
             {
+                DecimationMaskDrawer.CloseActiveBonePickers();
+                HumanoidBoneMaskPickerWindow.CloseActive();
                 if (this == null || target == null) return;
                 serializedObject.Update();
                 InvalidateStructuralEditorState(clearExpanded: true);
@@ -250,6 +252,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     serializedObject.Update();
                     if (itemIndex < 0 || itemIndex >= EntriesProperty.arraySize) return;
                     var prop = EntriesProperty.GetArrayElementAtIndex(itemIndex).FindPropertyRelative(propertyName);
+                    var entry = itemIndex < Target.Entries.Count ? Target.Entries[itemIndex] : null;
+                    var expectedRenderer = entry?.GetTargetRenderer(Target);
+                    var expectedRendererPath = expectedRenderer == null ? entry?.RendererObjectReference.referencePath : null;
                     var bound = pickButton.worldBound;
                     var screenPos = Event.current != null
                         ? GUIUtility.GUIToScreenPoint(bound.position)
@@ -267,7 +272,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                             if (this == null || target == null) return;
                             serializedObject.Update();
                             refresh();
-                        });
+                        },
+                        expectedRenderer,
+                        expectedRendererPath,
+                        checkEntry: true);
                 };
             }
             if (clearButton != null)
@@ -979,13 +987,46 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 HumanBodyBones.RightLittleDistal),
         };
 
+        private static readonly System.Text.RegularExpressions.Regex EntryIndexRegex =
+            new(@"Entries\.Array\.data\[(\d+)\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+        private static HumanoidBoneMaskPickerWindow? activeWindow;
+
         private UnityEngine.Object? targetObject;
         private string propertyPath = string.Empty;
+        private Renderer? expectedRenderer;
+        private string? expectedRendererPath;
+        private bool hasExpectedEntry;
         private Action? onChanged;
         private string search = string.Empty;
         private bool selectedOnly;
         private Vector2 scrollPosition;
         private bool focusSearch;
+
+        internal static void CloseActive()
+        {
+            if (activeWindow != null)
+            {
+                activeWindow.Close();
+                activeWindow = null;
+            }
+        }
+
+        private void OnEnable()
+        {
+            Undo.undoRedoPerformed += OnUndoRedo;
+        }
+
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= OnUndoRedo;
+            if (activeWindow == this)
+                activeWindow = null;
+        }
+
+        private void OnUndoRedo()
+        {
+            Close();
+        }
 
         internal static int CountBits(ulong mask)
         {
@@ -1041,24 +1082,61 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             UnityEngine.Object targetObject,
             string maskPropertyPath,
             string? title = null,
-            Action? onChanged = null)
+            Action? onChanged = null,
+            Renderer? expectedRenderer = null,
+            string? expectedRendererPath = null,
+            bool checkEntry = false)
         {
+            CloseActive();
             var window = CreateInstance<HumanoidBoneMaskPickerWindow>();
+            activeWindow = window;
             window.titleContent = new GUIContent(string.IsNullOrEmpty(title) ? Tr("Joint Protection Bones") : title);
             window.targetObject = targetObject;
             window.propertyPath = maskPropertyPath;
+            window.expectedRenderer = expectedRenderer;
+            window.expectedRendererPath = expectedRendererPath;
+            window.hasExpectedEntry = checkEntry || expectedRenderer != null || expectedRendererPath != null;
             window.onChanged = onChanged;
             window.focusSearch = true;
             window.ShowAsDropDown(activatorScreenRect, new Vector2(Mathf.Max(360f, activatorScreenRect.width), 440f));
         }
 
-        internal static bool WriteMask(UnityEngine.Object targetObject, string propertyPath, ulong nextMask, Action? onChanged = null)
+        private static bool MatchesBoundEntry(
+            SerializedProperty prop,
+            bool checkEntry,
+            Renderer? expectedRenderer,
+            string? expectedRendererPath)
         {
-            if (targetObject == null) return false;
-            using var serialized = new SerializedObject(targetObject);
-            serialized.UpdateIfRequiredOrScript();
-            var prop = serialized.FindProperty(propertyPath);
-            if (prop == null) return false;
+            if (!checkEntry) return true;
+            if (prop.serializedObject.targetObject is not MeshiaCascadingAvatarMeshSimplifier cascade)
+                return true;
+            var match = EntryIndexRegex.Match(prop.propertyPath);
+            if (!match.Success || !int.TryParse(match.Groups[1].Value, out var index) ||
+                index < 0 || index >= cascade.Entries.Count)
+                return false;
+            var entry = cascade.Entries[index];
+            var currentRenderer = entry.GetTargetRenderer(cascade);
+            if (expectedRenderer != null)
+                return currentRenderer == expectedRenderer;
+            if (currentRenderer != null || string.IsNullOrEmpty(expectedRendererPath))
+                return false;
+            if (!string.Equals(entry.RendererObjectReference.referencePath, expectedRendererPath, StringComparison.Ordinal))
+                return false;
+            // Reject ambiguous duplicate missing-renderer paths that cannot be distinguished after reordering.
+            var matchCount = 0;
+            for (var i = 0; i < cascade.Entries.Count; i++)
+            {
+                if (cascade.Entries[i].GetTargetRenderer(cascade) == null &&
+                    string.Equals(cascade.Entries[i].RendererObjectReference.referencePath, expectedRendererPath, StringComparison.Ordinal))
+                {
+                    if (++matchCount > 1) return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool ApplyMaskCore(SerializedObject serialized, SerializedProperty prop, ulong nextMask, Action? onChanged)
+        {
             var clean = nextMask & AllValidBonesMask;
             if (prop.ulongValue == clean) return false;
             prop.ulongValue = clean;
@@ -1066,6 +1144,26 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             onChanged?.Invoke();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
             return true;
+        }
+
+        internal static bool WriteMask(
+            UnityEngine.Object targetObject,
+            string propertyPath,
+            ulong nextMask,
+            Action? onChanged = null,
+            Renderer? expectedRenderer = null,
+            string? expectedRendererPath = null,
+            bool checkEntry = false)
+        {
+            if (targetObject == null) return false;
+            using var serialized = new SerializedObject(targetObject);
+            serialized.UpdateIfRequiredOrScript();
+            var prop = serialized.FindProperty(propertyPath);
+            if (prop == null) return false;
+            var shouldCheck = checkEntry || expectedRenderer != null || expectedRendererPath != null;
+            if (!MatchesBoundEntry(prop, shouldCheck, expectedRenderer, expectedRendererPath))
+                return false;
+            return ApplyMaskCore(serialized, prop, nextMask, onChanged);
         }
 
         private void OnGUI()
@@ -1085,7 +1183,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             using var serialized = new SerializedObject(targetObject);
             serialized.UpdateIfRequiredOrScript();
             var prop = serialized.FindProperty(propertyPath);
-            if (prop == null)
+            if (prop == null || !MatchesBoundEntry(prop, hasExpectedEntry, expectedRenderer, expectedRendererPath))
             {
                 Close();
                 return;
@@ -1148,6 +1246,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Format("{0:N0} / {1:N0} selected · {2:N0} shown", CountBits(currentMask), (int)HumanBodyBones.LastBone, shownCount),
                 EditorStyles.miniLabel);
 
+            var allLabel = Tr("All");
+            var noneLabel = Tr("None");
+            var allWidth = Mathf.Max(36f, EditorStyles.miniButton.CalcSize(new GUIContent(allLabel)).x + 6f);
+            var noneWidth = Mathf.Max(44f, EditorStyles.miniButton.CalcSize(new GUIContent(noneLabel)).x + 6f);
+
             scrollPosition = EditorGUILayout.BeginScrollView(scrollPosition);
             for (var g = 0; g < Groups.Length; g++)
             {
@@ -1165,9 +1268,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 EditorGUILayout.LabelField(
                     $"{Tr(group.Label)} ({selectedInGroup}/{group.Bones.Length})",
                     EditorStyles.boldLabel);
-                if (GUILayout.Button(Tr("All"), EditorStyles.miniButton, GUILayout.Width(36)))
+                if (GUILayout.Button(allLabel, EditorStyles.miniButton, GUILayout.Width(allWidth)))
                     ApplyMask(serialized, prop, currentMask | group.Mask);
-                if (GUILayout.Button(Tr("None"), EditorStyles.miniButton, GUILayout.Width(44)))
+                if (GUILayout.Button(noneLabel, EditorStyles.miniButton, GUILayout.Width(noneWidth)))
                     ApplyMask(serialized, prop, currentMask & ~group.Mask);
                 EditorGUILayout.EndHorizontal();
 
@@ -1201,14 +1304,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private void ApplyMask(SerializedObject serialized, SerializedProperty prop, ulong nextMask)
-        {
-            var clean = nextMask & AllValidBonesMask;
-            if (prop.ulongValue == clean) return;
-            prop.ulongValue = clean;
-            serialized.ApplyModifiedProperties();
-            onChanged?.Invoke();
-            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
-        }
+            => ApplyMaskCore(serialized, prop, nextMask, onChanged);
     }
 }
 

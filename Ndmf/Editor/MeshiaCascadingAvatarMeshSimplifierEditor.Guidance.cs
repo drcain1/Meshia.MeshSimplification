@@ -470,6 +470,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 : warning
                     ? new StyleColor(EditorGUIUtility.isProSkin ? new Color(1f, .75f, .3f) : new Color(.55f, .32f, .02f))
                     : new StyleColor(StyleKeyword.Null);
+            SetAnalyzeButtonHighlight(root.Q<Button>("AnalyzeNdmfBuildButton"), !s_analysisInProgress && (!hasAnalysis || outOfDate || failed));
 
             RefreshAllocationRows(root, currentAllocations);
             RefreshInvalidEntriesRow(root);
@@ -660,6 +661,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             summaryLabel.text = FormatPresetSummary(lastAppliedPreset!.Value, lastPresetSummary!.Value);
         }
 
+        private static void SetAnalyzeButtonHighlight(Button? button, bool highlight)
+        {
+            if (button == null) return;
+            button.EnableInClassList("analyze-recommended", highlight);
+            var accent = EditorGUIUtility.isProSkin ? new Color(0.90f, 0.65f, 0.22f, 1f) : new Color(0.75f, 0.48f, 0.08f, 1f);
+            var tint = EditorGUIUtility.isProSkin ? new Color(0.85f, 0.58f, 0.16f, 0.22f) : new Color(0.92f, 0.68f, 0.20f, 0.20f);
+            button.style.borderLeftColor = button.style.borderRightColor =
+                button.style.borderTopColor = button.style.borderBottomColor =
+                    highlight ? new StyleColor(accent) : new StyleColor(StyleKeyword.Null);
+            button.style.borderLeftWidth = highlight ? new StyleFloat(3f) : new StyleFloat(StyleKeyword.Null);
+            button.style.backgroundColor = highlight ? new StyleColor(tint) : new StyleColor(StyleKeyword.Null);
+            button.style.unityFontStyleAndWeight = highlight ? new StyleEnum<FontStyle>(FontStyle.Bold) : new StyleEnum<FontStyle>(StyleKeyword.Null);
+        }
+
         internal static string FormatPresetSummary(AvatarProtectionLevel level, AvatarPresetRoleSummary summary)
         {
             var levelLabel = level switch
@@ -846,6 +861,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     AddInt(meshRev.SubMeshCount);
                     AddInt(meshRev.BlendShapeCount);
                     AddInt(meshRev.BoundsHash);
+                    if (r is SkinnedMeshRenderer skin)
+                    {
+                        var bones = skin.bones;
+                        AddInt(bones != null ? bones.Length : -1);
+                        if (bones != null)
+                        {
+                            for (var b = 0; b < bones.Length; b++)
+                            {
+                                var bone = bones[b];
+                                AddInt(bone != null ? bone.GetInstanceID() : 0);
+                            }
+                        }
+                    }
                 }
             }
 

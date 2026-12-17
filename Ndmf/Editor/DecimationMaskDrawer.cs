@@ -1,9 +1,11 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
 using UnityEditor;
@@ -68,7 +70,65 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (ReferenceEquals(state.BoundListView, listView))
                 return;
             state.BoundListView = listView;
-            listView.itemsAdded += indices => InitializeAddedMasks(state.ResolveProperty?.Invoke(), indices);
+            listView.itemsAdded += indices =>
+            {
+                CloseActiveBonePickers();
+                InitializeAddedMasks(state.ResolveProperty?.Invoke(), indices);
+            };
+            listView.itemsRemoved += _ => CloseActiveBonePickers();
+            listView.itemIndexChanged += (_, _) => CloseActiveBonePickers();
+        }
+
+        internal static bool HasNonSingularScale(Transform transform)
+        {
+            var s = transform.lossyScale;
+            return Mathf.Abs(s.x) >= 1e-6f && Mathf.Abs(s.y) >= 1e-6f && Mathf.Abs(s.z) >= 1e-6f;
+        }
+
+        internal static void CloseActiveBonePickers()
+        {
+            BoneWeightMaskPickerWindow.CloseActive();
+            BoneWeightScenePicker.Stop();
+        }
+
+        internal static string GetParentArrayPath(string maskPropertyPath)
+        {
+            const string marker = ".Array.data[";
+            var idx = maskPropertyPath.LastIndexOf(marker, StringComparison.Ordinal);
+            return idx > 0 ? maskPropertyPath.Substring(0, idx) : string.Empty;
+        }
+
+        internal static string ComputeMaskIdentityFingerprint(SerializedProperty maskProp)
+        {
+            var sb = new StringBuilder();
+            void AppendStr(string? s)
+            {
+                if (string.IsNullOrEmpty(s)) sb.Append("0:,");
+                else sb.Append(s!.Length).Append(':').Append(s).Append(',');
+            }
+            var enabled = maskProp.FindPropertyRelative(nameof(DecimationMask.Enabled));
+            var kind = maskProp.FindPropertyRelative(nameof(DecimationMask.Kind));
+            var mode = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightMode));
+            var names = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneNames));
+            var filter = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneNameFilter));
+            var includeChildren = maskProp.FindPropertyRelative(nameof(DecimationMask.IncludeChildBones));
+            var threshold = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightThreshold));
+            var expand = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightExpandRadius));
+            sb.Append(enabled != null && enabled.boolValue ? '1' : '0').Append('|');
+            sb.Append(kind != null ? kind.enumValueIndex : -1).Append('|');
+            sb.Append(mode != null ? mode.enumValueIndex : -1).Append('|');
+            sb.Append(includeChildren != null && includeChildren.boolValue ? '1' : '0').Append('|');
+            sb.Append((threshold != null ? threshold.floatValue : 0f).ToString("R", CultureInfo.InvariantCulture)).Append('|');
+            sb.Append((expand != null ? expand.floatValue : 0f).ToString("R", CultureInfo.InvariantCulture)).Append('|');
+            AppendStr(filter != null ? filter.stringValue : null);
+            sb.Append('|');
+            if (names != null)
+            {
+                sb.Append(names.arraySize).Append(':');
+                for (var i = 0; i < names.arraySize; i++)
+                    AppendStr(names.GetArrayElementAtIndex(i).stringValue);
+            }
+            return sb.ToString();
         }
 
         internal static void InitializeAddedMasks(SerializedProperty? arrayProperty, IEnumerable<int> addedIndices)
@@ -138,6 +198,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
         {
             var kindProp = property.FindPropertyRelative(nameof(DecimationMask.Kind));
+            if (kindProp != null && kindProp.hasMultipleDifferentValues)
+                return Row * 3 + 6;
             var kind = kindProp != null ? (DecimationMaskKind)kindProp.enumValueIndex : DecimationMaskKind.PaintedTexture;
             var rows = kind switch
             {
@@ -169,6 +231,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 var enabled = property.FindPropertyRelative(nameof(DecimationMask.Enabled));
                 var kindProp = property.FindPropertyRelative(nameof(DecimationMask.Kind));
+                var hasMixedKind = kindProp.hasMultipleDifferentValues;
                 var kind = (DecimationMaskKind)kindProp.enumValueIndex;
                 var isMulti = property.serializedObject.isEditingMultipleObjects;
                 var renderer = isMulti ? null : FindRenderer(property);
@@ -176,39 +239,63 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var line = new Rect(rect.x, rect.y, rect.width, Row - 2);
 
                 EditorGUI.BeginChangeCheck();
-                var enabledLabel = kind switch
-                {
-                    DecimationMaskKind.BlendShape => Tr("Protect blendshape area"),
-                    DecimationMaskKind.MaterialSlots => Tr("Protect material slots"),
-                    DecimationMaskKind.BoneWeights => Tr("Protect bone weights"),
-                    _ => Tr("Protect painted area"),
-                };
+                var enabledLabel = hasMixedKind
+                    ? Tr("Protect area")
+                    : kind switch
+                    {
+                        DecimationMaskKind.BlendShape => Tr("Protect blendshape area"),
+                        DecimationMaskKind.MaterialSlots => Tr("Protect material slots"),
+                        DecimationMaskKind.BoneWeights => Tr("Protect bone weights"),
+                        _ => Tr("Protect painted area"),
+                    };
                 EditorGUI.PropertyField(line, enabled, new GUIContent(enabledLabel));
                 if (EditorGUI.EndChangeCheck())
                 {
                     // IMGUIContainer does not apply SerializedProperty edits for us.
                     // Commit the toggle independently of the fields below.
                     property.serializedObject.ApplyModifiedProperties();
+                    BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                     DecimationMasks.Clear();
                     SceneView.RepaintAll();
                 }
 
                 line.y += Row;
-                EditorGUI.BeginChangeCheck();
-                var kindLabels = new[] { Tr("Painted texture"), Tr("BlendShape"), Tr("Material slots"), Tr("Bone weights") };
-                var nextKind = (DecimationMaskKind)EditorGUI.Popup(line, Tr("Mode"), (int)kind, kindLabels);
-                if (EditorGUI.EndChangeCheck() && nextKind != kind)
+                var prevMixed = EditorGUI.showMixedValue;
+                EditorGUI.showMixedValue = hasMixedKind;
+                DecimationMaskKind nextKind;
+                bool kindChanged;
+                try
                 {
-                    if (kind == DecimationMaskKind.BoneWeights)
+                    EditorGUI.BeginChangeCheck();
+                    var kindLabels = new[] { Tr("Painted texture"), Tr("BlendShape"), Tr("Material slots"), Tr("Bone weights") };
+                    nextKind = (DecimationMaskKind)EditorGUI.Popup(line, Tr("Mode"), (int)kind, kindLabels);
+                    kindChanged = EditorGUI.EndChangeCheck();
+                }
+                finally
+                {
+                    EditorGUI.showMixedValue = prevMixed;
+                }
+                if (kindChanged && (hasMixedKind || nextKind != kind))
+                {
+                    if (hasMixedKind || kind == DecimationMaskKind.BoneWeights)
                         BoneWeightScenePicker.StopIfMatching(property.serializedObject.targetObject, property.propertyPath);
                     kindProp.enumValueIndex = (int)nextKind;
                     property.serializedObject.ApplyModifiedProperties();
                     DecimationMasks.Clear();
                     SceneView.RepaintAll();
                     kind = nextKind;
+                    hasMixedKind = false;
                 }
 
                 line.y += Row;
+                if (isMulti && hasMixedKind)
+                {
+                    EditorGUI.LabelField(
+                        line,
+                        new GUIContent(Tr("Multiple mask modes selected. Choose a Mode above to edit shared settings.")),
+                        EditorStyles.miniLabel);
+                    return;
+                }
                 if (kind == DecimationMaskKind.BlendShape)
                 {
                     DrawBlendShapeGUI(line, property, enabled, renderer, mesh, isMulti);
@@ -643,11 +730,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var skin = renderer as SkinnedMeshRenderer;
             var hasBoneWeights = skin != null && mesh != null && skin.bones != null && skin.bones.Length > 0 && HasMeshBoneWeights(mesh);
 
+            var hasMixedMode = modeProp.hasMultipleDifferentValues;
             var mode = (BoneWeightProtectionMode)modeProp.enumValueIndex;
-            EditorGUI.BeginChangeCheck();
-            var modeLabels = new[] { Tr("Selected bones"), Tr("Name filter") };
-            var nextMode = (BoneWeightProtectionMode)EditorGUI.Popup(line, Tr("Selection"), (int)mode, modeLabels);
-            if (EditorGUI.EndChangeCheck() && nextMode != mode)
+            var prevMixed = EditorGUI.showMixedValue;
+            EditorGUI.showMixedValue = hasMixedMode;
+            BoneWeightProtectionMode nextMode;
+            bool modeChanged;
+            try
+            {
+                EditorGUI.BeginChangeCheck();
+                var modeLabels = new[] { Tr("Selected bones"), Tr("Name filter") };
+                nextMode = (BoneWeightProtectionMode)EditorGUI.Popup(line, Tr("Selection"), (int)mode, modeLabels);
+                modeChanged = EditorGUI.EndChangeCheck();
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = prevMixed;
+            }
+            if (modeChanged && (hasMixedMode || nextMode != mode))
             {
                 if (nextMode != BoneWeightProtectionMode.Selected)
                     BoneWeightScenePicker.StopIfMatching(property.serializedObject.targetObject, property.propertyPath);
@@ -656,12 +756,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 DecimationMasks.Clear();
                 SceneView.RepaintAll();
                 mode = nextMode;
+                hasMixedMode = false;
             }
 
             line.y += Row;
             var selectedNames = ReadStringList(namesProp);
             var selectedCount = selectedNames.Count;
-            if (mode == BoneWeightProtectionMode.Selected)
+            if (isMulti && hasMixedMode)
+            {
+                EditorGUI.LabelField(line, Tr("Multiple selection modes."), EditorStyles.miniLabel);
+            }
+            else if (mode == BoneWeightProtectionMode.Selected)
             {
                 const float clearWidth = 54f;
                 var pickRect = new Rect(line.x, line.y, Mathf.Max(40f, line.width - clearWidth - 4f), line.height);
@@ -692,6 +797,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     {
                         namesProp.ClearArray();
                         property.serializedObject.ApplyModifiedProperties();
+                        BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                         DecimationMasks.Clear();
                         SceneView.RepaintAll();
                         selectedNames.Clear();
@@ -701,12 +807,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             else
             {
-                EditorGUI.BeginChangeCheck();
-                var nextFilter = EditorGUI.TextField(
-                    line,
-                    new GUIContent(Tr("Name filter"), Tr("Comma-separated bone names or wildcards (*, ?), e.g. *Finger*, Hair_*")),
-                    filterProp.stringValue);
-                if (EditorGUI.EndChangeCheck())
+                EditorGUI.showMixedValue = filterProp.hasMultipleDifferentValues;
+                string nextFilter;
+                bool filterChanged;
+                try
+                {
+                    EditorGUI.BeginChangeCheck();
+                    nextFilter = EditorGUI.TextField(
+                        line,
+                        new GUIContent(Tr("Name filter"), Tr("Comma-separated bone names or wildcards (*, ?), e.g. *Finger*, Hair_*")),
+                        filterProp.stringValue);
+                    filterChanged = EditorGUI.EndChangeCheck();
+                }
+                finally
+                {
+                    EditorGUI.showMixedValue = prevMixed;
+                }
+                if (filterChanged)
                 {
                     filterProp.stringValue = nextFilter;
                     property.serializedObject.ApplyModifiedProperties();
@@ -716,17 +833,29 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             line.y += Row;
-            EditorGUI.BeginChangeCheck();
-            var nextIncludeChildren = EditorGUI.Toggle(
-                line,
-                new GUIContent(
-                    Tr("Include child bones"),
-                    Tr("Also protect vertices weighted to descendant bones under each selected or matched bone.")),
-                includeChildrenProp.boolValue);
-            if (EditorGUI.EndChangeCheck())
+            EditorGUI.showMixedValue = includeChildrenProp.hasMultipleDifferentValues;
+            bool nextIncludeChildren;
+            bool includeChildrenChanged;
+            try
+            {
+                EditorGUI.BeginChangeCheck();
+                nextIncludeChildren = EditorGUI.Toggle(
+                    line,
+                    new GUIContent(
+                        Tr("Include child bones"),
+                        Tr("Also protect vertices weighted to descendant bones under each selected or matched bone.")),
+                    includeChildrenProp.boolValue);
+                includeChildrenChanged = EditorGUI.EndChangeCheck();
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = prevMixed;
+            }
+            if (includeChildrenChanged)
             {
                 includeChildrenProp.boolValue = nextIncludeChildren;
                 property.serializedObject.ApplyModifiedProperties();
+                BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                 DecimationMasks.Clear();
                 SceneView.RepaintAll();
             }
@@ -735,21 +864,33 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var currentThreshold = float.IsNaN(thresholdProp.floatValue) || float.IsInfinity(thresholdProp.floatValue)
                 ? DecimationMask.DefaultBoneWeightThreshold
                 : Mathf.Clamp01(thresholdProp.floatValue);
-            EditorGUI.BeginChangeCheck();
-            var nextThreshold = EditorGUI.Slider(
-                line,
-                new GUIContent(
-                    Tr("Min weight"),
-                    Tr("Minimum combined bone weight (0 to 1) across the matched bones to protect a vertex. 0 protects any vertex with weight > 0.")),
-                currentThreshold,
-                0f,
-                1f);
-            if (EditorGUI.EndChangeCheck())
+            EditorGUI.showMixedValue = thresholdProp.hasMultipleDifferentValues;
+            float nextThreshold;
+            bool thresholdChanged;
+            try
+            {
+                EditorGUI.BeginChangeCheck();
+                nextThreshold = EditorGUI.Slider(
+                    line,
+                    new GUIContent(
+                        Tr("Min weight"),
+                        Tr("Minimum combined bone weight (0 to 1) across the matched bones to protect a vertex. 0 protects any vertex with weight > 0.")),
+                    currentThreshold,
+                    0f,
+                    1f);
+                thresholdChanged = EditorGUI.EndChangeCheck();
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = prevMixed;
+            }
+            if (thresholdChanged)
             {
                 thresholdProp.floatValue = float.IsNaN(nextThreshold) || float.IsInfinity(nextThreshold)
                     ? DecimationMask.DefaultBoneWeightThreshold
                     : Mathf.Clamp01(nextThreshold);
                 property.serializedObject.ApplyModifiedProperties();
+                BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                 DecimationMasks.Clear();
                 SceneView.RepaintAll();
             }
@@ -758,19 +899,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var currentExpandMm = float.IsNaN(expandProp.floatValue) || float.IsInfinity(expandProp.floatValue)
                 ? 0f
                 : (float)Math.Round(Mathf.Max(0f, expandProp.floatValue) * 1000.0, 4);
-            EditorGUI.BeginChangeCheck();
-            var nextExpandMm = EditorGUI.FloatField(
-                line,
-                new GUIContent(
-                    Tr("Expand area (mm)"),
-                    Tr("Expands protection along the mesh surface around matched bone vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion.")),
-                currentExpandMm);
-            if (EditorGUI.EndChangeCheck())
+            EditorGUI.showMixedValue = expandProp.hasMultipleDifferentValues;
+            float nextExpandMm;
+            bool expandChanged;
+            try
+            {
+                EditorGUI.BeginChangeCheck();
+                nextExpandMm = EditorGUI.FloatField(
+                    line,
+                    new GUIContent(
+                        Tr("Expand area (mm)"),
+                        Tr("Expands protection along the mesh surface around matched bone vertices by this distance in millimeters (at 1x mesh scale). 0 disables expansion.")),
+                    currentExpandMm);
+                expandChanged = EditorGUI.EndChangeCheck();
+            }
+            finally
+            {
+                EditorGUI.showMixedValue = prevMixed;
+            }
+            if (expandChanged)
             {
                 expandProp.floatValue = float.IsNaN(nextExpandMm) || float.IsInfinity(nextExpandMm)
                     ? 0f
                     : Mathf.Max(0f, nextExpandMm) * 0.001f;
                 property.serializedObject.ApplyModifiedProperties();
+                BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                 DecimationMasks.Clear();
                 SceneView.RepaintAll();
             }
@@ -779,6 +932,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var totalBoneCount = 0;
             var missingCount = 0;
             var hasStats = false;
+            var rigError = false;
             var lockedVerts = 0;
             var lockedTris = 0;
             if (hasBoneWeights && !isMulti)
@@ -794,9 +948,16 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     BoneWeightThreshold = thresholdProp.floatValue,
                     BoneWeightExpandRadius = expandProp.floatValue,
                 };
-                DecimationMasks.ResolveBoneSlotMask(skin!, probe, out matchedBoneCount, out totalBoneCount, out var missingNames);
-                missingCount = missingNames?.Count ?? 0;
-                hasStats = DecimationMasks.TryMeasureMaskStats(skin!, mesh!, probe, out lockedVerts, out lockedTris);
+                try
+                {
+                    DecimationMasks.ResolveBoneSlotMask(skin!, probe, out matchedBoneCount, out totalBoneCount, out var missingNames);
+                    missingCount = missingNames?.Count ?? 0;
+                    hasStats = DecimationMasks.TryMeasureMaskStats(skin!, mesh!, probe, out lockedVerts, out lockedTris);
+                }
+                catch
+                {
+                    rigError = true;
+                }
             }
 
             line.y += Row;
@@ -842,6 +1003,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 statusMessage = Tr("Bone weight protection requires a SkinnedMeshRenderer.");
             else if (skin != null && !hasBoneWeights)
                 statusMessage = Tr("This mesh has no bone weights.");
+            else if (rigError)
+                statusMessage = Tr("Bone hierarchy cannot be resolved. This mesh is kept unchanged.");
             else if (enabled.boolValue && mode == BoneWeightProtectionMode.Selected && selectedCount == 0)
                 statusMessage = Tr("Select bones or remove this entry. This mesh is kept unchanged.");
             else if (enabled.boolValue && mode == BoneWeightProtectionMode.Selected && missingCount > 0)
@@ -873,35 +1036,39 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             SkinnedMeshRenderer skin,
             List<string> selectedNames)
         {
+            if (!GUI.enabled)
+                return;
             var evt = Event.current;
             if ((evt.type != EventType.DragUpdated && evt.type != EventType.DragPerform) || !dropRect.Contains(evt.mousePosition))
                 return;
 
-            var draggedTransforms = new List<Transform>();
             var refs = DragAndDrop.objectReferences;
-            if (refs != null)
-            {
-                for (var i = 0; i < refs.Length; i++)
-                {
-                    var t = refs[i] as Transform ?? (refs[i] as GameObject)?.transform;
-                    if (t != null) draggedTransforms.Add(t);
-                }
-            }
-            if (draggedTransforms.Count == 0)
+            if (refs == null || refs.Length == 0)
                 return;
 
-            var resolved = new List<(string name, bool needsChildren)>();
+            var draggedTransforms = new List<Transform>(refs.Length);
+            for (var i = 0; i < refs.Length; i++)
+            {
+                var t = refs[i] as Transform ?? (refs[i] as GameObject)?.transform;
+                if (t == null)
+                {
+                    DragAndDrop.visualMode = DragAndDropVisualMode.Rejected;
+                    evt.Use();
+                    return;
+                }
+                draggedTransforms.Add(t);
+            }
+
+            var resolved = new List<(Transform dragged, string name, bool needsChildren)>(draggedTransforms.Count);
             for (var i = 0; i < draggedTransforms.Count; i++)
             {
-                if (DecimationMasks.TryResolveDroppedBone(skin, draggedTransforms[i], out var canonicalName, out var needsChildren))
-                    resolved.Add((canonicalName, needsChildren));
-            }
-
-            if (resolved.Count == 0)
-            {
-                DragAndDrop.visualMode = DragAndDropVisualMode.Rejected;
-                evt.Use();
-                return;
+                if (!DecimationMasks.TryResolveDroppedBone(skin, draggedTransforms[i], out var canonicalName, out var needsChildren))
+                {
+                    DragAndDrop.visualMode = DragAndDropVisualMode.Rejected;
+                    evt.Use();
+                    return;
+                }
+                resolved.Add((draggedTransforms[i], canonicalName, needsChildren));
             }
 
             DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
@@ -909,11 +1076,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             {
                 DragAndDrop.AcceptDrag();
                 var set = new HashSet<string>(selectedNames, StringComparer.Ordinal);
+                var hadExistingSelections = set.Count > 0 && !includeChildrenProp.boolValue;
                 var enableChildren = false;
                 for (var i = 0; i < resolved.Count; i++)
                 {
-                    set.Add(resolved[i].name);
-                    if (resolved[i].needsChildren) enableChildren = true;
+                    if (resolved[i].needsChildren && hadExistingSelections)
+                    {
+                        // Avoid silently broadening previously selected bones by enabling mask-wide IncludeChildBones.
+                        var descendants = DecimationMasks.ResolveDroppedBoneDescendantNames(skin, resolved[i].dragged);
+                        for (var d = 0; d < descendants.Count; d++)
+                            set.Add(descendants[d]);
+                    }
+                    else
+                    {
+                        set.Add(resolved[i].name);
+                        if (resolved[i].needsChildren) enableChildren = true;
+                    }
                 }
                 var ordered = set.OrderBy(n => n, StringComparer.Ordinal).ToList();
                 namesProp.arraySize = ordered.Count;
@@ -922,6 +1100,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 if (enableChildren)
                     includeChildrenProp.boolValue = true;
                 property.serializedObject.ApplyModifiedProperties();
+                BoneWeightScenePicker.NotifyInPlaceMaskEdit(property);
                 DecimationMasks.Clear();
                 SceneView.RepaintAll();
                 UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
@@ -962,7 +1141,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             TryOpenMethod.Invoke(null, new object?[] { texture, renderer, (int?)slot, "meshia.protected-areas" });
         }
 
-        private static Renderer? FindRenderer(SerializedProperty property)
+        internal static Renderer? FindRenderer(SerializedProperty property)
         {
             if (property.serializedObject.targetObject is MeshiaMeshSimplifier single)
                 return single.GetComponent<Renderer>();
@@ -970,7 +1149,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (property.serializedObject.targetObject is MeshiaCascadingAvatarMeshSimplifier cascade)
             {
                 var match = EntryIndexRegex.Match(property.propertyPath);
-                if (match.Success && int.TryParse(match.Groups[1].Value, out var index) && index < cascade.Entries.Count)
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var index) && index >= 0 && index < cascade.Entries.Count)
                     return cascade.Entries[index].GetTargetRenderer(cascade);
             }
 #endif
@@ -1323,7 +1502,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     internal static class DecimationMaskOverlay
     {
         private static Renderer? renderer;
+        private static bool hasRenderer;
         private static Mesh? cachedSource;
+        private static MeshContentFingerprint cachedSourceFingerprint;
         private static ProtectedVertexSelection? cachedSelection;
         private static Mesh? cachedOverlayMesh;
         private static Mesh? cachedBakedMesh;
@@ -1334,12 +1515,24 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             SceneView.duringSceneGui += Draw;
             AssemblyReloadEvents.beforeAssemblyReload += Cleanup;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void OnPlayModeStateChanged(PlayModeStateChange change)
+        {
+            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.EnteredEditMode)
+            {
+                renderer = null;
+                hasRenderer = false;
+                CleanupCache();
+            }
         }
 
         internal static void Toggle(Renderer target)
         {
             renderer = renderer == target ? null : target;
-            if (renderer == null) CleanupCache();
+            hasRenderer = renderer != null;
+            if (!hasRenderer) CleanupCache();
             SceneView.RepaintAll();
         }
 
@@ -1347,12 +1540,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             if (renderer == target) return;
             renderer = target;
+            hasRenderer = renderer != null;
             CleanupCache();
             SceneView.RepaintAll();
         }
 
         private static void Cleanup()
         {
+            renderer = null;
+            hasRenderer = false;
             CleanupCache();
             if (overlayMaterial != null)
             {
@@ -1364,6 +1560,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static void CleanupCache()
         {
             cachedSource = null;
+            cachedSourceFingerprint = default;
             cachedSelection = null;
             if (cachedOverlayMesh != null)
             {
@@ -1393,7 +1590,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private static Mesh? EnsureOverlayMesh(Mesh source, ProtectedVertexSelection selection)
         {
-            if (cachedOverlayMesh != null && ReferenceEquals(cachedSource, source) && Equals(cachedSelection, selection))
+            var fp = MeshContentFingerprint.Compute(source);
+            if (cachedOverlayMesh != null && ReferenceEquals(cachedSource, source) &&
+                cachedSourceFingerprint == fp && Equals(cachedSelection, selection))
                 return cachedOverlayMesh;
 
             CleanupCache();
@@ -1426,6 +1625,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (drawIndices.Count == 0)
             {
                 cachedSource = source;
+                cachedSourceFingerprint = fp;
                 cachedSelection = selection;
                 return null;
             }
@@ -1441,13 +1641,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             cachedOverlayMesh.vertices = source.vertices;
             cachedOverlayMesh.SetTriangles(drawIndices, 0, false);
             cachedSource = source;
+            cachedSourceFingerprint = fp;
             cachedSelection = selection;
             return cachedOverlayMesh;
         }
 
         private static void Draw(SceneView view)
         {
-            if (renderer == null || Event.current.type != EventType.Repaint)
+            if (renderer == null)
+            {
+                if (hasRenderer)
+                {
+                    hasRenderer = false;
+                    CleanupCache();
+                }
+                return;
+            }
+            if (Event.current.type != EventType.Repaint)
                 return;
             var source = RendererUtility.GetMesh(renderer);
             if (source == null)
@@ -1461,6 +1671,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             if (renderer is SkinnedMeshRenderer skin)
             {
+                if (!DecimationMaskDrawer.HasNonSingularScale(skin.transform))
+                    return;
                 cachedBakedMesh ??= new Mesh { name = "MeshiaProtectedAreaBaked", hideFlags = HideFlags.HideAndDontSave };
                 // useScale: true keeps vertices in renderer-local space so localToWorldMatrix does not double-scale.
                 skin.BakeMesh(cachedBakedMesh, true);
@@ -1480,17 +1692,82 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     internal sealed class BoneWeightMaskPickerWindow : EditorWindow
     {
         private const float ItemHeight = 20f;
+        private static BoneWeightMaskPickerWindow? activeWindow;
+
         private UnityEngine.Object? targetObject;
         private string propertyPath = string.Empty;
+        private string expectedArrayPath = string.Empty;
+        private int expectedArraySize = -1;
+        private string expectedMaskFingerprint = string.Empty;
         private SkinnedMeshRenderer? skin;
         private Mesh? mesh;
         private float threshold = DecimationMask.DefaultBoneWeightThreshold;
+        private string lastRigPaletteKey = string.Empty;
         private DecimationMasks.BonePickerItem[] items = Array.Empty<DecimationMasks.BonePickerItem>();
         private string search = string.Empty;
         private bool weightedOnly = true;
         private bool selectedOnly;
         private Vector2 scrollPosition;
+        private Vector2 missingScrollPosition;
         private bool focusSearch;
+
+        internal static void CloseActive()
+        {
+            if (activeWindow != null)
+            {
+                activeWindow.Close();
+                activeWindow = null;
+            }
+        }
+
+        private void OnEnable()
+        {
+            Undo.undoRedoPerformed += OnUndoRedo;
+        }
+
+        private void OnDisable()
+        {
+            Undo.undoRedoPerformed -= OnUndoRedo;
+            if (activeWindow == this)
+                activeWindow = null;
+        }
+
+        private void OnUndoRedo()
+        {
+            Close();
+        }
+
+        internal static bool ValidateBoundMask(
+            SerializedObject serialized,
+            string maskPropertyPath,
+            string arrayPath,
+            int expectedCount,
+            string expectedFingerprint,
+            SkinnedMeshRenderer expectedSkin,
+            Mesh? expectedMesh,
+            out SerializedProperty? maskProp)
+        {
+            maskProp = serialized.FindProperty(maskPropertyPath);
+            if (maskProp == null || DecimationMaskDrawer.FindRenderer(maskProp) != expectedSkin)
+                return false;
+            if (expectedMesh != null && RendererUtility.GetMesh(expectedSkin) != expectedMesh)
+                return false;
+            if (!string.IsNullOrEmpty(arrayPath))
+            {
+                var arrayProp = serialized.FindProperty(arrayPath);
+                if (arrayProp == null || !arrayProp.isArray || arrayProp.arraySize != expectedCount)
+                    return false;
+            }
+            if (!string.IsNullOrEmpty(expectedFingerprint) &&
+                !string.Equals(DecimationMaskDrawer.ComputeMaskIdentityFingerprint(maskProp), expectedFingerprint, StringComparison.Ordinal))
+                return false;
+            var kindProp = maskProp.FindPropertyRelative(nameof(DecimationMask.Kind));
+            var modeProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightMode));
+            if (kindProp == null || (DecimationMaskKind)kindProp.enumValueIndex != DecimationMaskKind.BoneWeights ||
+                modeProp == null || (BoneWeightProtectionMode)modeProp.enumValueIndex != BoneWeightProtectionMode.Selected)
+                return false;
+            return true;
+        }
 
         internal static void Open(
             Rect activatorScreenRect,
@@ -1500,13 +1777,31 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             Mesh mesh,
             float threshold)
         {
+            CloseActive();
+            var arrayPath = DecimationMaskDrawer.GetParentArrayPath(maskPropertyPath);
+            var arraySize = -1;
+            var fingerprint = string.Empty;
+            using (var so = new SerializedObject(targetObject))
+            {
+                so.UpdateIfRequiredOrScript();
+                var arr = string.IsNullOrEmpty(arrayPath) ? null : so.FindProperty(arrayPath);
+                if (arr != null && arr.isArray) arraySize = arr.arraySize;
+                var mp = so.FindProperty(maskPropertyPath);
+                if (mp != null) fingerprint = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(mp);
+            }
+
             var window = CreateInstance<BoneWeightMaskPickerWindow>();
+            activeWindow = window;
             window.titleContent = new GUIContent(Tr("Select Bones"));
             window.targetObject = targetObject;
             window.propertyPath = maskPropertyPath;
+            window.expectedArrayPath = arrayPath;
+            window.expectedArraySize = arraySize;
+            window.expectedMaskFingerprint = fingerprint;
             window.skin = skin;
             window.mesh = mesh;
             window.threshold = threshold;
+            window.lastRigPaletteKey = DecimationMasks.CaptureBoneRig(skin, null, strict: false).PaletteKey;
             window.items = DecimationMasks.GetBonePickerItems(skin, mesh, threshold);
             window.focusSearch = true;
             window.ShowAsDropDown(activatorScreenRect, new Vector2(Mathf.Max(360f, activatorScreenRect.width), 420f));
@@ -1528,20 +1823,29 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             using var serialized = new SerializedObject(targetObject);
             serialized.UpdateIfRequiredOrScript();
-            var maskProp = serialized.FindProperty(propertyPath);
-            if (maskProp == null)
+            if (!ValidateBoundMask(serialized, propertyPath, expectedArrayPath, expectedArraySize, expectedMaskFingerprint, skin, mesh, out var maskProp) ||
+                maskProp == null)
             {
                 Close();
                 return;
             }
             var namesProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneNames));
             var includeChildrenProp = maskProp.FindPropertyRelative(nameof(DecimationMask.IncludeChildBones));
+            var thresholdProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightThreshold));
             if (namesProp == null)
             {
                 Close();
                 return;
             }
             var includeChildren = includeChildrenProp != null && includeChildrenProp.boolValue;
+            var currentThreshold = thresholdProp != null ? thresholdProp.floatValue : threshold;
+            var currentRigKey = DecimationMasks.CaptureBoneRig(skin, null, strict: false).PaletteKey;
+            if (!currentThreshold.Equals(threshold) || !string.Equals(currentRigKey, lastRigPaletteKey, StringComparison.Ordinal))
+            {
+                threshold = currentThreshold;
+                lastRigPaletteKey = currentRigKey;
+                items = DecimationMasks.GetBonePickerItems(skin, mesh, threshold);
+            }
 
             var selected = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < namesProp.arraySize; i++)
@@ -1557,25 +1861,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var missingNames = selected.Where(n => !itemNameSet.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToList();
 
             var coveredByParent = new bool[items.Length];
-            var coveredChildCount = 0;
+            var coveredChildNames = new HashSet<string>(StringComparer.Ordinal);
             if (includeChildren && selected.Count > 0)
             {
                 for (var i = 0; i < items.Length; i++)
                 {
                     var p = items[i].ParentIndex;
-                    while (p >= 0)
+                    var guard = 0;
+                    while (p >= 0 && guard++ < items.Length)
                     {
                         if (selected.Contains(items[p].CanonicalName))
                         {
                             coveredByParent[i] = true;
                             if (!selected.Contains(items[i].CanonicalName))
-                                coveredChildCount++;
+                                coveredChildNames.Add(items[i].CanonicalName);
                             break;
                         }
                         p = items[p].ParentIndex;
                     }
                 }
             }
+            var coveredChildCount = coveredChildNames.Count;
 
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUI.SetNextControlName("MeshiaBoneWeightSearch");
@@ -1614,17 +1920,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (GUILayout.Button(Tr("Select shown"), EditorStyles.miniButton))
             {
                 foreach (var idx in filtered) selected.Add(items[idx].CanonicalName);
-                WriteSelection(serialized, namesProp, selected);
+                WriteSelection(serialized, maskProp, namesProp, selected);
             }
             if (GUILayout.Button(Tr("Clear shown"), EditorStyles.miniButton))
             {
                 foreach (var idx in filtered) selected.Remove(items[idx].CanonicalName);
-                WriteSelection(serialized, namesProp, selected);
+                WriteSelection(serialized, maskProp, namesProp, selected);
             }
             if (GUILayout.Button(Tr("Clear all"), EditorStyles.miniButton))
             {
                 selected.Clear();
-                WriteSelection(serialized, namesProp, selected);
+                WriteSelection(serialized, maskProp, namesProp, selected);
             }
             EditorGUILayout.EndHorizontal();
 
@@ -1641,16 +1947,21 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (missingNames.Count > 0)
             {
                 EditorGUILayout.LabelField(Tr("Missing on mesh"), EditorStyles.boldLabel);
+                var useMissingScroll = missingNames.Count > 3;
+                if (useMissingScroll)
+                    missingScrollPosition = EditorGUILayout.BeginScrollView(missingScrollPosition, GUILayout.MaxHeight(96f));
                 foreach (var missing in missingNames)
                 {
                     EditorGUILayout.BeginHorizontal();
                     if (!EditorGUILayout.ToggleLeft(missing, true))
                     {
                         selected.Remove(missing);
-                        WriteSelection(serialized, namesProp, selected);
+                        WriteSelection(serialized, maskProp, namesProp, selected);
                     }
                     EditorGUILayout.EndHorizontal();
                 }
+                if (useMissingScroll)
+                    EditorGUILayout.EndScrollView();
             }
 
             if (items.Length == 0)
@@ -1678,7 +1989,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 {
                     var visibleDepth = 0;
                     var p = item.ParentIndex;
-                    while (p >= 0)
+                    var depthGuard = 0;
+                    while (p >= 0 && depthGuard++ < items.Length)
                     {
                         if (visibleSet.Contains(p)) visibleDepth++;
                         p = items[p].ParentIndex;
@@ -1693,13 +2005,18 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var tooltip = item.FullPath;
                 if (item.RawName != item.CanonicalName)
                     tooltip += $"\n({item.RawName})";
+                if (item.DuplicateNameCount > 1)
+                    tooltip += "\n" + Format("Matches all {0:N0} bones named '{1}'.", item.DuplicateNameCount, item.CanonicalName);
+                var displayLabel = item.DuplicateNameCount > 1
+                    ? Format("{0} (×{1})", item.CanonicalName, item.DuplicateNameCount)
+                    : item.CanonicalName;
                 var wasSelected = selected.Contains(item.CanonicalName);
-                var isSelected = EditorGUI.ToggleLeft(toggleRect, new GUIContent(item.CanonicalName, tooltip), wasSelected);
+                var isSelected = EditorGUI.ToggleLeft(toggleRect, new GUIContent(displayLabel, tooltip), wasSelected);
                 if (isSelected != wasSelected)
                 {
                     if (isSelected) selected.Add(item.CanonicalName);
                     else selected.Remove(item.CanonicalName);
-                    WriteSelection(serialized, namesProp, selected);
+                    WriteSelection(serialized, maskProp, namesProp, selected);
                 }
 
                 var countLabel = coveredByParent[itemIndex] && !wasSelected
@@ -1711,13 +2028,15 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             GUI.EndScrollView();
         }
 
-        private static void WriteSelection(SerializedObject serialized, SerializedProperty namesProp, HashSet<string> selected)
+        private void WriteSelection(SerializedObject serialized, SerializedProperty maskProp, SerializedProperty namesProp, HashSet<string> selected)
         {
             var ordered = selected.OrderBy(n => n, StringComparer.Ordinal).ToList();
             namesProp.arraySize = ordered.Count;
             for (var i = 0; i < ordered.Count; i++)
                 namesProp.GetArrayElementAtIndex(i).stringValue = ordered[i];
             serialized.ApplyModifiedProperties();
+            expectedMaskFingerprint = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(maskProp);
+            BoneWeightScenePicker.NotifyInPlaceMaskEdit(maskProp);
             DecimationMasks.Clear();
             SceneView.RepaintAll();
             UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
@@ -1727,12 +2046,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     [InitializeOnLoad]
     internal static class BoneWeightScenePicker
     {
+        private static readonly int PickerControlHint = "MeshiaBoneWeightScenePicker".GetHashCode();
+        private static bool isActive;
         private static UnityEngine.Object? targetObject;
         private static string propertyPath = string.Empty;
+        private static string expectedArrayPath = string.Empty;
+        private static int expectedArraySize = -1;
+        private static string expectedMaskFingerprint = string.Empty;
         private static SkinnedMeshRenderer? renderer;
 
         private static Mesh? cachedSourceMesh;
-        private static SourceMeshRevision cachedSourceRevision;
+        private static MeshContentFingerprint cachedSourceFingerprint;
         private static int[] cachedTriangles = Array.Empty<int>();
         private static byte[] cachedBonesPerVertex = Array.Empty<byte>();
         private static BoneWeight1[] cachedAllWeights = Array.Empty<BoneWeight1>();
@@ -1745,9 +2069,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static Material? hoverRemoveMaterial;
         private static GUIStyle? cachedTagStyle;
 
+        private static SceneView? hoveredSceneView;
         private static string? hoveredBoneName;
-        private static bool hoveredBoneIsSelected;
         private static Vector2 lastMousePosition;
+        private static readonly Dictionary<SceneView, bool> SavedWantsMouseMove = new();
 
         private static readonly Color HoverAddColor = new(0.15f, 0.85f, 1f, 0.42f);
         private static readonly Color HoverRemoveColor = new(1f, 0.42f, 0.15f, 0.45f);
@@ -1756,14 +2081,54 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             SceneView.duringSceneGui += OnSceneGUI;
             AssemblyReloadEvents.beforeAssemblyReload += Cleanup;
+            Undo.undoRedoPerformed += OnUndoRedo;
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        private static void OnUndoRedo()
+        {
+            if (isActive) Stop();
+        }
+
+        private static void OnPlayModeStateChanged(PlayModeStateChange change)
+        {
+            if (change == PlayModeStateChange.ExitingEditMode || change == PlayModeStateChange.EnteredEditMode)
+                Stop();
         }
 
         internal static bool IsActiveFor(UnityEngine.Object? target, string path, Renderer? targetRenderer)
-            => target != null &&
+            => isActive &&
+               target != null &&
                renderer != null &&
                targetObject == target &&
                renderer == targetRenderer &&
                string.Equals(propertyPath, path, StringComparison.Ordinal);
+
+        internal static void NotifyInPlaceMaskEdit(SerializedProperty maskProp)
+        {
+            if (!isActive || maskProp == null || targetObject == null) return;
+            if (maskProp.serializedObject.isEditingMultipleObjects) return;
+            if (maskProp.serializedObject.targetObject != targetObject ||
+                !string.Equals(maskProp.propertyPath, propertyPath, StringComparison.Ordinal))
+                return;
+            expectedMaskFingerprint = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(maskProp);
+            ClearHoverMesh();
+        }
+
+        internal static bool ValidateActiveBinding(SerializedObject serialized, out SerializedProperty? maskProp)
+        {
+            maskProp = null;
+            if (!isActive || renderer == null) return false;
+            return BoneWeightMaskPickerWindow.ValidateBoundMask(
+                serialized,
+                propertyPath,
+                expectedArrayPath,
+                expectedArraySize,
+                expectedMaskFingerprint,
+                renderer,
+                expectedMesh: null,
+                out maskProp);
+        }
 
         internal static void Toggle(UnityEngine.Object target, string path, SkinnedMeshRenderer targetRenderer)
         {
@@ -1772,11 +2137,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Stop();
                 return;
             }
+            RestoreWantsMouseMove();
+            var arrayPath = DecimationMaskDrawer.GetParentArrayPath(path);
+            var arraySize = -1;
+            var fingerprint = string.Empty;
+            using (var so = new SerializedObject(target))
+            {
+                so.UpdateIfRequiredOrScript();
+                var arr = string.IsNullOrEmpty(arrayPath) ? null : so.FindProperty(arrayPath);
+                if (arr != null && arr.isArray) arraySize = arr.arraySize;
+                var mp = so.FindProperty(path);
+                if (mp == null) return;
+                fingerprint = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(mp);
+            }
+            isActive = true;
             targetObject = target;
             propertyPath = path;
+            expectedArrayPath = arrayPath;
+            expectedArraySize = arraySize;
+            expectedMaskFingerprint = fingerprint;
             renderer = targetRenderer;
+            hoveredSceneView = null;
             hoveredBoneName = null;
-            hoveredBoneIsSelected = false;
             ClearHoverMesh();
             DecimationMaskOverlay.Show(targetRenderer);
             SceneView.RepaintAll();
@@ -1785,20 +2167,40 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         internal static void StopIfMatching(UnityEngine.Object? target, string path)
         {
-            if (target != null && targetObject == target && string.Equals(propertyPath, path, StringComparison.Ordinal))
+            if (isActive && target != null && targetObject == target && string.Equals(propertyPath, path, StringComparison.Ordinal))
                 Stop();
         }
 
         internal static void Stop()
         {
+            var wasActive = isActive || cachedSourceMesh != null || cachedBakedMesh != null || cachedHoverMesh != null;
+            isActive = false;
             targetObject = null;
             propertyPath = string.Empty;
+            expectedArrayPath = string.Empty;
+            expectedArraySize = -1;
+            expectedMaskFingerprint = string.Empty;
             renderer = null;
+            hoveredSceneView = null;
             hoveredBoneName = null;
-            hoveredBoneIsSelected = false;
+            RestoreWantsMouseMove();
             ClearMeshCaches();
-            SceneView.RepaintAll();
-            UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            if (wasActive)
+            {
+                SceneView.RepaintAll();
+                UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
+            }
+        }
+
+        private static void RestoreWantsMouseMove()
+        {
+            if (SavedWantsMouseMove.Count == 0) return;
+            foreach (var kv in SavedWantsMouseMove)
+            {
+                if (kv.Key != null)
+                    kv.Key.wantsMouseMove = kv.Value;
+            }
+            SavedWantsMouseMove.Clear();
         }
 
         private static void Cleanup()
@@ -1819,7 +2221,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private static void ClearMeshCaches()
         {
             cachedSourceMesh = null;
-            cachedSourceRevision = default;
+            cachedSourceFingerprint = default;
             cachedTriangles = Array.Empty<int>();
             cachedBonesPerVertex = Array.Empty<byte>();
             cachedAllWeights = Array.Empty<BoneWeight1>();
@@ -1831,6 +2233,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             ClearHoverMesh();
         }
+
+        internal static void ClearHoverCache() => ClearHoverMesh();
 
         private static void ClearHoverMesh()
         {
@@ -1859,11 +2263,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private static void EnsureSourceCache(Mesh source)
         {
-            var rev = SourceMeshRevision.Capture(source);
-            if (ReferenceEquals(cachedSourceMesh, source) && cachedSourceRevision == rev)
+            var fp = MeshContentFingerprint.Compute(source);
+            if (ReferenceEquals(cachedSourceMesh, source) && cachedSourceFingerprint == fp)
                 return;
             cachedSourceMesh = source;
-            cachedSourceRevision = rev;
+            cachedSourceFingerprint = fp;
             var tris = new List<int>();
             for (var sub = 0; sub < source.subMeshCount; sub++)
             {
@@ -1928,6 +2332,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (skin == null || source == null || source.vertexCount == 0)
                 return false;
 
+            if (!DecimationMaskDrawer.HasNonSingularScale(skin.transform))
+                return false;
+
             EnsureSourceCache(source);
             if (cachedTriangles.Length < 3 || cachedBonesPerVertex.Length != source.vertexCount)
                 return false;
@@ -1971,7 +2378,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (bestTri < 0)
                 return false;
 
-            var rig = DecimationMasks.CaptureBoneRig(skin, null);
+            var rig = DecimationMasks.CaptureBoneRig(skin, null, strict: false);
             var slotCount = rig.RawBones.Length;
             if (slotCount == 0)
                 return false;
@@ -1995,7 +2402,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     if (bw.weight <= 0f || (uint)bw.boneIndex >= (uint)slotCount) continue;
                     var mapped = rig.MappedBones[bw.boneIndex] ?? rig.RawBones[bw.boneIndex];
                     if (mapped == null) continue;
-                    var name = mapped.name;
+                    var name = DecimationMasks.GetBoneCanonicalName(rig, mapped);
                     boneWeightsByName[name] = boneWeightsByName.TryGetValue(name, out var prev)
                         ? prev + bw.weight * bary
                         : bw.weight * bary;
@@ -2031,7 +2438,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             float threshold,
             float expandRadius)
         {
-            var hoverKey = $"{source.GetInstanceID()}|{boneName}|{includeChildren}|{threshold:R}|{expandRadius:R}";
+            var fp = MeshContentFingerprint.Compute(source);
+            var rigKey = DecimationMasks.CaptureBoneRig(skin, null, strict: false).PaletteKey;
+            var hoverKey = $"{source.GetInstanceID()}|{fp.H1:x16}{fp.H2:x16}|{rigKey}|{boneName}|{includeChildren}|{threshold:R}|{expandRadius:R}";
             if (cachedHoverMesh != null && string.Equals(cachedHoverKey, hoverKey, StringComparison.Ordinal))
                 return cachedHoverMesh;
 
@@ -2111,9 +2520,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         private static void OnSceneGUI(SceneView view)
         {
+            if (!isActive)
+                return;
             if (targetObject == null || renderer == null)
             {
-                if (targetObject != null || renderer != null) Stop();
+                Stop();
                 return;
             }
 
@@ -2123,6 +2534,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Stop();
                 return;
             }
+
+            if (!SavedWantsMouseMove.ContainsKey(view))
+                SavedWantsMouseMove[view] = view.wantsMouseMove;
+            view.wantsMouseMove = true;
 
             var evt = Event.current;
             if (evt.type == EventType.KeyDown && evt.keyCode == KeyCode.Escape)
@@ -2134,22 +2549,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             using var serialized = new SerializedObject(targetObject);
             serialized.UpdateIfRequiredOrScript();
-            var maskProp = serialized.FindProperty(propertyPath);
-            if (maskProp == null)
+            if (!ValidateActiveBinding(serialized, out var maskProp) || maskProp == null)
             {
                 Stop();
                 return;
             }
 
-            var kindProp = maskProp.FindPropertyRelative(nameof(DecimationMask.Kind));
-            var modeProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightMode));
             var namesProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneNames));
             var includeChildrenProp = maskProp.FindPropertyRelative(nameof(DecimationMask.IncludeChildBones));
             var thresholdProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightThreshold));
             var expandProp = maskProp.FindPropertyRelative(nameof(DecimationMask.BoneWeightExpandRadius));
-            if (kindProp == null || (DecimationMaskKind)kindProp.enumValueIndex != DecimationMaskKind.BoneWeights ||
-                modeProp == null || (BoneWeightProtectionMode)modeProp.enumValueIndex != BoneWeightProtectionMode.Selected ||
-                namesProp == null)
+            if (namesProp == null)
             {
                 Stop();
                 return;
@@ -2166,22 +2576,33 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var includeChildren = includeChildrenProp != null && includeChildrenProp.boolValue;
             var threshold = thresholdProp != null ? thresholdProp.floatValue : DecimationMask.DefaultBoneWeightThreshold;
             var expandRadius = expandProp != null ? expandProp.floatValue : 0f;
+            var controlId = GUIUtility.GetControlID(PickerControlHint, FocusType.Passive);
 
             if (evt.type == EventType.Layout && !evt.alt)
             {
-                HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
+                HandleUtility.AddDefaultControl(controlId);
                 return;
             }
 
             if (evt.type == EventType.MouseLeaveWindow)
             {
-                if (hoveredBoneName != null)
+                if (hoveredSceneView == view && hoveredBoneName != null)
                 {
+                    hoveredSceneView = null;
                     hoveredBoneName = null;
-                    hoveredBoneIsSelected = false;
-                    view.Repaint();
+                    SceneView.RepaintAll();
                 }
                 return;
+            }
+
+            if (evt.alt || (evt.type == EventType.MouseDown && evt.button != 0))
+            {
+                if (hoveredSceneView == view && hoveredBoneName != null)
+                {
+                    hoveredSceneView = null;
+                    hoveredBoneName = null;
+                    SceneView.RepaintAll();
+                }
             }
 
             if (evt.type == EventType.MouseMove && !evt.alt)
@@ -2190,19 +2611,20 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var ray = HandleUtility.GUIPointToWorldRay(evt.mousePosition);
                 if (TryPickBoneAtRay(renderer, source, ray, out var pickedBone, out _))
                 {
+                    hoveredSceneView = view;
                     hoveredBoneName = pickedBone;
-                    hoveredBoneIsSelected = selected.Contains(pickedBone);
                 }
-                else
+                else if (hoveredSceneView == view)
                 {
+                    hoveredSceneView = null;
                     hoveredBoneName = null;
-                    hoveredBoneIsSelected = false;
                 }
-                view.Repaint();
+                SceneView.RepaintAll();
                 return;
             }
 
-            if (evt.type == EventType.MouseDown && evt.button == 0 && !evt.alt)
+            if (evt.type == EventType.MouseDown && evt.button == 0 && !evt.alt &&
+                GUIUtility.hotControl == 0 && (HandleUtility.nearestControl == controlId || HandleUtility.nearestControl == 0))
             {
                 lastMousePosition = evt.mousePosition;
                 var ray = HandleUtility.GUIPointToWorldRay(evt.mousePosition);
@@ -2215,9 +2637,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     for (var i = 0; i < ordered.Count; i++)
                         namesProp.GetArrayElementAtIndex(i).stringValue = ordered[i];
                     serialized.ApplyModifiedProperties();
+                    expectedMaskFingerprint = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(maskProp);
                     DecimationMasks.Clear();
+                    hoveredSceneView = view;
                     hoveredBoneName = pickedBone;
-                    hoveredBoneIsSelected = selected.Contains(pickedBone);
                     SceneView.RepaintAll();
                     UnityEditorInternal.InternalEditorUtility.RepaintAllViews();
                 }
@@ -2227,7 +2650,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             if (evt.type == EventType.Repaint)
             {
-                if (!string.IsNullOrEmpty(hoveredBoneName))
+                var showHoverHere = hoveredSceneView == view && !evt.alt && !string.IsNullOrEmpty(hoveredBoneName);
+                var hoverIsSelected = showHoverHere && selected.Contains(hoveredBoneName!);
+                if (showHoverHere && DecimationMaskDrawer.HasNonSingularScale(renderer.transform))
                 {
                     var hoverOverlay = EnsureHoverOverlayMesh(renderer, source, hoveredBoneName!, includeChildren, threshold, expandRadius);
                     if (hoverOverlay != null)
@@ -2237,7 +2662,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                         var bakedVertices = cachedBakedMesh.vertices;
                         if (bakedVertices.Length == hoverOverlay.vertexCount)
                             hoverOverlay.vertices = bakedVertices;
-                        var mat = GetHoverMaterial(hoveredBoneIsSelected);
+                        var mat = GetHoverMaterial(hoverIsSelected);
                         if (mat != null)
                         {
                             mat.SetPass(0);
@@ -2249,21 +2674,37 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 Handles.BeginGUI();
                 try
                 {
+                    var viewWidth = Mathf.Max(120f, view.position.width);
+                    var viewHeight = Mathf.Max(80f, view.position.height - 22f);
                     var banner = Tr("Meshia: Click mesh to add/remove bone weights (Esc to finish)");
                     var bannerStyle = EditorStyles.helpBox;
                     var bannerSize = bannerStyle.CalcSize(new GUIContent(banner));
-                    var bannerRect = new Rect(12f, view.position.height - bannerSize.y - 34f, bannerSize.x + 12f, bannerSize.y + 4f);
+                    var bannerWidth = Mathf.Min(bannerSize.x + 12f, Mathf.Max(80f, viewWidth - 24f));
+                    var bannerHeight = bannerSize.y + 4f;
+                    var bannerRect = new Rect(12f, Mathf.Max(8f, viewHeight - bannerHeight - 12f), bannerWidth, bannerHeight);
                     GUI.Box(bannerRect, banner, bannerStyle);
 
-                    if (!string.IsNullOrEmpty(hoveredBoneName))
+                    if (showHoverHere)
                     {
-                        var tagText = hoveredBoneIsSelected
+                        var tagText = hoverIsSelected
                             ? Format("− {0} (Remove)", hoveredBoneName!)
                             : Format("+ {0} (Add)", hoveredBoneName!);
                         var tagContent = new GUIContent(tagText);
                         cachedTagStyle ??= new GUIStyle(EditorStyles.helpBox) { fontStyle = FontStyle.Bold };
                         var tagSize = cachedTagStyle.CalcSize(tagContent);
-                        var tagRect = new Rect(lastMousePosition.x + 16f, lastMousePosition.y - tagSize.y - 6f, tagSize.x + 10f, tagSize.y + 4f);
+                        var tagWidth = Mathf.Min(tagSize.x + 10f, Mathf.Max(60f, viewWidth - 16f));
+                        var tagHeight = tagSize.y + 4f;
+                        var tagX = lastMousePosition.x + 16f;
+                        if (tagX + tagWidth > viewWidth - 8f)
+                            tagX = lastMousePosition.x - tagWidth - 12f;
+                        tagX = Mathf.Clamp(tagX, 8f, Mathf.Max(8f, viewWidth - tagWidth - 8f));
+                        var tagY = lastMousePosition.y - tagHeight - 6f;
+                        if (tagY < 8f)
+                            tagY = lastMousePosition.y + 18f;
+                        tagY = Mathf.Clamp(tagY, 8f, Mathf.Max(8f, viewHeight - tagHeight - 8f));
+                        var tagRect = new Rect(tagX, tagY, tagWidth, tagHeight);
+                        if (tagRect.Overlaps(bannerRect))
+                            tagRect.y = Mathf.Max(8f, bannerRect.y - tagHeight - 6f);
                         GUI.Box(tagRect, tagContent, cachedTagStyle);
                     }
                 }

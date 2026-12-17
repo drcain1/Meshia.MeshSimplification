@@ -158,6 +158,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             NDMFPreview.DisablePreviewDepth = previousDisablePreviewDepth + 1;
             button.SetEnabled(false);
             button.text = Tr("Analyzing...");
+            SetAnalyzeButtonHighlight(button, false);
             var previousSession = NdmfPlugin.ActiveAnalysisSession;
             var analysisSession = new NdmfPlugin.AnalysisBuildSession(
                 recordFullProfilesForFullDetail: autoAdjust,

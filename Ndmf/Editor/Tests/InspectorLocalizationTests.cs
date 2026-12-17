@@ -1855,6 +1855,128 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 LocalizationProvider.CurrentLocale = locale;
             }
         }
+
+        [Test]
+        public void ShouldRejectStaleEntryIndexEditsInHumanoidBonePicker()
+        {
+            var avatar = new GameObject("StalePickerAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshA = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            meshA.name = "MeshA";
+            meshA.transform.SetParent(avatar.transform);
+            var meshB = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            meshB.name = "MeshB";
+            meshB.transform.SetParent(avatar.transform);
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var cascade = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            try
+            {
+                cascade.RefreshEntries();
+                Assert.AreEqual(2, cascade.Entries.Count);
+                var renderer0 = cascade.Entries[0].RendererObjectReference.Get(cascade)?.GetComponent<Renderer>();
+                var renderer1 = cascade.Entries[1].RendererObjectReference.Get(cascade)?.GetComponent<Renderer>();
+                Assert.IsNotNull(renderer0);
+                Assert.IsNotNull(renderer1);
+                Assert.AreNotSame(renderer0, renderer1);
+
+                var path = "Entries.Array.data[0].PreserveJointTransitionsBones";
+                var headBit = 1ul << (int)HumanBodyBones.Head;
+                var hipsBit = 1ul << (int)HumanBodyBones.Hips;
+                cascade.Entries[0].PreserveJointTransitionsBones = 0ul;
+                cascade.Entries[1].PreserveJointTransitionsBones = 0ul;
+
+                Assert.IsTrue(
+                    Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                        cascade, path, headBit, expectedRenderer: renderer0),
+                    "WriteMask must succeed while entry 0 still targets the bound renderer.");
+                Assert.AreEqual(headBit, cascade.Entries[0].PreserveJointTransitionsBones);
+
+                // Reorder entries so index 0 now points to renderer1 instead of renderer0.
+                var entry0 = cascade.Entries[0];
+                cascade.Entries[0] = cascade.Entries[1];
+                cascade.Entries[1] = entry0;
+
+                Assert.IsFalse(
+                    Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                        cascade, path, hipsBit, expectedRenderer: renderer0),
+                    "WriteMask must refuse to edit a different renderer after entry-list reordering.");
+                Assert.AreEqual(0ul, cascade.Entries[0].PreserveJointTransitionsBones,
+                    "Reordered renderer1 at index 0 must remain untouched.");
+                Assert.AreEqual(headBit, cascade.Entries[1].PreserveJointTransitionsBones,
+                    "Original renderer0 at index 1 must keep its previous mask.");
+            }
+            finally
+            {
+                Undo.ClearUndo(cascade);
+                Object.DestroyImmediate(avatar);
+            }
+        }
+
+        [Test]
+        public void ShouldRejectAmbiguousOrMismatchedMissingRendererEntriesInHumanoidBonePicker()
+        {
+            var avatar = new GameObject("MissingEntryPickerAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(avatar.transform);
+            var cascade = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            var tempMesh = new GameObject("TempMesh", typeof(MeshRenderer));
+            try
+            {
+                var tempRenderer = tempMesh.GetComponent<MeshRenderer>();
+                MeshiaCascadingAvatarMeshSimplifierRendererEntry MakeMissingEntry(string referencePath)
+                {
+                    var e = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(tempRenderer);
+                    e.RendererObjectReference = new nadena.dev.modular_avatar.core.AvatarObjectReference
+                    {
+                        referencePath = referencePath,
+                    };
+                    e.PreserveJointTransitionsBones = 0ul;
+                    return e;
+                }
+
+                var entryA = MakeMissingEntry("MissingMeshA");
+                var entryB = MakeMissingEntry("MissingMeshB");
+                var entryEmpty = MakeMissingEntry(string.Empty);
+                cascade.Entries.Add(entryA);
+                cascade.Entries.Add(entryB);
+                cascade.Entries.Add(entryEmpty);
+
+                var headBit = 1ul << (int)HumanBodyBones.Head;
+                var hipsBit = 1ul << (int)HumanBodyBones.Hips;
+                const string path0 = "Entries.Array.data[0].PreserveJointTransitionsBones";
+                const string path2 = "Entries.Array.data[2].PreserveJointTransitionsBones";
+
+                // Unique missing path succeeds while matched, then rejects after swap.
+                Assert.IsTrue(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    cascade, path0, headBit, expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true));
+                Assert.AreEqual(headBit, cascade.Entries[0].PreserveJointTransitionsBones);
+
+                var tmp = cascade.Entries[0];
+                cascade.Entries[0] = cascade.Entries[1];
+                cascade.Entries[1] = tmp;
+                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    cascade, path0, hipsBit, expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true),
+                    "Swapped missing-renderer entry must be rejected.");
+
+                // Empty missing-renderer path has no usable identity and must fail closed.
+                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    cascade, path2, hipsBit, expectedRenderer: null, expectedRendererPath: string.Empty, checkEntry: true),
+                    "Missing-renderer entry with empty path must fail closed.");
+
+                // Duplicate missing-renderer paths are ambiguous and must fail closed.
+                cascade.Entries.Add(MakeMissingEntry("MissingMeshA"));
+                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    cascade, "Entries.Array.data[1].PreserveJointTransitionsBones", hipsBit,
+                    expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true),
+                    "Ambiguous duplicate missing-renderer paths must fail closed.");
+            }
+            finally
+            {
+                Undo.ClearUndo(cascade);
+                Object.DestroyImmediate(tempMesh);
+                Object.DestroyImmediate(avatar);
+            }
+        }
     }
 }
 #endif

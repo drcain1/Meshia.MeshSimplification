@@ -227,12 +227,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
         protected override void Configure()
         {
-#if ENABLE_MODULAR_AVATAR
             InPhase(BuildPhase.Resolving).Run("Resolve References", context =>
             {
+#if ENABLE_MODULAR_AVATAR
                 foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true)) component.ResolveReferences();
-            });
 #endif
+                DecimationMasks.CaptureBuildBoneSnapshot(context.AvatarRootObject);
+            });
             InPhase(BuildPhase.Optimizing)
                 .BeforePlugin("dev.hai-vr.prefabulous.universal.GenerateTwistBones")
                 .BeforePlugin("com.anatawa12.avatar-optimizer")

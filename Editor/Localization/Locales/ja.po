@@ -1421,3 +1421,21 @@ msgstr "右手の指"
 
 msgid "{0:N0} / {1:N0} selected · {2:N0} shown"
 msgstr "{0:N0} / {1:N0} 件選択 · {2:N0} 件表示"
+
+msgid "Bone hierarchy cannot be resolved. This mesh is kept unchanged."
+msgstr "ボーン階層を解決できません。このメッシュは削減されません。"
+
+msgid "Matches all {0:N0} bones named '{1}'."
+msgstr "「{1}」という名前の全 {0:N0} 個のボーンに一致します。"
+
+msgid "{0} (×{1})"
+msgstr "{0} (×{1})"
+
+msgid "Protect area"
+msgstr "領域を保護"
+
+msgid "Multiple mask modes selected. Choose a Mode above to edit shared settings."
+msgstr "複数の保護方式が選択されています。上の「方式」を選ぶと共通設定を編集できます。"
+
+msgid "Multiple selection modes."
+msgstr "複数の選択方式が混在しています。"

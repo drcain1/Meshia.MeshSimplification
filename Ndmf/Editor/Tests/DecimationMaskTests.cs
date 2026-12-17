@@ -1601,6 +1601,1081 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 DecimationMasks.Clear();
             }
         }
+
+        [TestCase(BoneWeightProtectionMode.Selected, "Skirt_Root", "", true, "Skirt")]
+        [TestCase(BoneWeightProtectionMode.NameFilter, "", "*_Root", true, "Skirt")]
+        [TestCase(BoneWeightProtectionMode.Selected, "Ribbon_01", "", false, "Ribbon")]
+        [TestCase(BoneWeightProtectionMode.Selected, "Outfit_Hips", "", false, "Hips")]
+        public void ShouldPreserveBoneWeightsAcrossNdmfBuildWhenModularAvatarManglesBoneNames(
+            BoneWeightProtectionMode mode,
+            string selectedBone,
+            string filter,
+            bool includeChildren,
+            string expectedRegion)
+        {
+            var avatar = new GameObject("MaBuildParityAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var armature = new GameObject("Armature");
+            var hips = new GameObject("Hips");
+            var bodyGo = new GameObject("BodyMesh", typeof(SkinnedMeshRenderer));
+            var outfit = new GameObject("Outfit");
+            var outfitArmature = new GameObject("Armature");
+            var outfitHips = new GameObject("Outfit_Hips");
+            var skirtRoot = new GameObject("Skirt_Root");
+            var skirt01 = new GameObject("Skirt_01");
+            var ribbon01 = new GameObject("Ribbon_01");
+            var dressGo = new GameObject("DressMesh", typeof(SkinnedMeshRenderer));
+            var dressMesh = CutMeshPreparationTests.Grid();
+            var bodyMesh = CutMeshPreparationTests.Grid();
+            GameObject? built = null;
+            Mesh? builtDressSource = null;
+            Mesh? builtBodySource = null;
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                hips.transform.SetParent(armature.transform, false);
+                bodyGo.transform.SetParent(avatar.transform, false);
+                outfit.transform.SetParent(avatar.transform, false);
+                outfitArmature.transform.SetParent(outfit.transform, false);
+                outfitHips.transform.SetParent(outfitArmature.transform, false);
+                skirtRoot.transform.SetParent(outfitHips.transform, false);
+                skirt01.transform.SetParent(skirtRoot.transform, false);
+                ribbon01.transform.SetParent(outfitHips.transform, false);
+                dressGo.transform.SetParent(outfit.transform, false);
+
+                var merge = outfitArmature.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                merge.mergeTarget.Set(armature);
+                merge.prefix = "Outfit_";
+                merge.mangleNames = true;
+
+                var verts = dressMesh.vertices;
+                var dressWeights = new BoneWeight[verts.Length];
+                var bodyWeights = new BoneWeight[verts.Length];
+                var hipsVerts = 0;
+                var skirtVerts = 0;
+                var ribbonVerts = 0;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    bodyWeights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                    if (verts[i].y < 0.045f)
+                    {
+                        dressWeights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                        hipsVerts++;
+                    }
+                    else if (verts[i].y < 0.095f)
+                    {
+                        dressWeights[i] = new BoneWeight { boneIndex0 = 1, weight0 = 1f };
+                        skirtVerts++;
+                    }
+                    else
+                    {
+                        dressWeights[i] = new BoneWeight { boneIndex0 = 2, weight0 = 1f };
+                        ribbonVerts++;
+                    }
+                }
+                dressMesh.boneWeights = dressWeights;
+                dressMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity };
+                bodyMesh.boneWeights = bodyWeights;
+                bodyMesh.bindposes = new[] { Matrix4x4.identity };
+
+                var dressSkin = dressGo.GetComponent<SkinnedMeshRenderer>();
+                dressSkin.sharedMesh = dressMesh;
+                dressSkin.bones = new[] { outfitHips.transform, skirt01.transform, ribbon01.transform };
+                dressSkin.rootBone = outfitHips.transform;
+
+                var bodySkin = bodyGo.GetComponent<SkinnedMeshRenderer>();
+                bodySkin.sharedMesh = bodyMesh;
+                bodySkin.bones = new[] { hips.transform };
+                bodySkin.rootBone = hips.transform;
+
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = mode,
+                    BoneNames = string.IsNullOrEmpty(selectedBone)
+                        ? new System.Collections.Generic.List<string>()
+                        : new System.Collections.Generic.List<string> { selectedBone },
+                    BoneNameFilter = filter,
+                    IncludeChildBones = includeChildren,
+                    BoneWeightThreshold = 0.05f,
+                };
+
+                var previewSelection = DecimationMasks.Resolve(dressSkin, dressMesh, new[] { mask })!;
+                var expectedCount = expectedRegion == "Skirt"
+                    ? skirtVerts
+                    : expectedRegion == "Ribbon" ? ribbonVerts : hipsVerts;
+                Assert.AreEqual(expectedCount, previewSelection.Count, "Preview selection count mismatch.");
+
+                var simplifier = dressGo.AddComponent<MeshiaMeshSimplifier>();
+                simplifier.options = MeshSimplifierOptions.Default.WithoutProtections();
+                simplifier.target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = dressMesh.triangles.Length / 3 / 2,
+                };
+                simplifier.ProtectedAreas.Add(mask);
+
+                built = Object.Instantiate(avatar);
+                var preBuiltDressSkin = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name == "DressMesh");
+                var preBuiltBodySkin = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name == "BodyMesh");
+                builtDressSource = Object.Instantiate(dressMesh);
+                builtBodySource = Object.Instantiate(bodyMesh);
+                preBuiltDressSkin.sharedMesh = builtDressSource;
+                preBuiltBodySkin.sharedMesh = builtBodySource;
+
+                ProtectedVertexSelection? buildSelection = null;
+                Mesh? buildMeasuredMesh = null;
+                void OnMeasured(
+                    GameObject rootObj,
+                    Renderer r,
+                    Mesh source,
+                    MeshSimplificationTarget target,
+                    MeshSimplifierOptions options,
+                    System.Collections.BitArray? preserveBones,
+                    Mesh simplifiedMesh,
+                    FaQemCountProfile? profile,
+                    ProtectedVertexSelection? protection)
+                {
+                    if (rootObj == built && r.name == "DressMesh")
+                    {
+                        buildSelection = protection;
+                        buildMeasuredMesh = simplifiedMesh;
+                    }
+                }
+
+                NdmfPlugin.MeshMeasured += OnMeasured;
+                try
+                {
+#if ENABLE_NDMF_PLATFORM
+                    nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(built, nadena.dev.ndmf.platform.GenericPlatform.Instance);
+#else
+                    nadena.dev.ndmf.AvatarProcessor.ProcessAvatar(built);
 #endif
+                }
+                finally
+                {
+                    NdmfPlugin.MeshMeasured -= OnMeasured;
+                }
+
+                var builtDressSkin = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name == "DressMesh");
+                var builtBodySkin = built.GetComponentsInChildren<SkinnedMeshRenderer>(true).Single(s => s.name == "BodyMesh");
+
+                // Verify Modular Avatar actually mangled the top-level unmerged clothing bones in the build!
+                var builtSkirtBone = builtDressSkin.bones[1];
+                var builtRibbonBone = builtDressSkin.bones[2];
+                Assert.IsNotNull(builtSkirtBone);
+                Assert.IsNotNull(builtRibbonBone);
+                Assert.IsTrue(builtSkirtBone.parent != null && builtSkirtBone.parent.name.StartsWith("Skirt_Root$", StringComparison.Ordinal),
+                    $"Expected Modular Avatar to mangle Skirt_Root, got '{builtSkirtBone.parent?.name}'.");
+                Assert.IsTrue(builtRibbonBone.name.StartsWith("Ribbon_01$", StringComparison.Ordinal),
+                    $"Expected Modular Avatar to mangle Ribbon_01, got '{builtRibbonBone.name}'.");
+
+                Assert.IsNotNull(buildSelection, "Build must resolve bone-weight protection for DressMesh.");
+                Assert.AreEqual(previewSelection.Count, buildSelection!.Count, "Build protected vertex count must match Preview.");
+                for (var i = 0; i < verts.Length; i++)
+                    Assert.AreEqual(previewSelection[i], buildSelection[i], $"Build vs Preview mismatch at vertex {i}.");
+
+                Assert.IsNotNull(buildMeasuredMesh);
+                Assert.Less(builtDressSkin.sharedMesh.triangles.Length / 3, dressMesh.triangles.Length / 3,
+                    "Unprotected region of DressMesh must still simplify in Build.");
+
+                // Per-renderer merged aliases must not leak from DressMesh onto BodyMesh.
+                if (selectedBone == "Outfit_Hips")
+                {
+                    var bodyLeakMask = new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.BoneWeights,
+                        BoneWeightMode = BoneWeightProtectionMode.Selected,
+                        BoneNames = new System.Collections.Generic.List<string> { "Outfit_Hips" },
+                    };
+                    Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(builtBodySkin, bodyMesh, bodyLeakMask, out _, out _),
+                        "DressMesh merged alias 'Outfit_Hips' must not match BodyMesh.");
+                }
+            }
+            finally
+            {
+                if (built != null) Object.DestroyImmediate(built);
+                Object.DestroyImmediate(avatar);
+                if (builtDressSource != null && !UnityEditor.EditorUtility.IsPersistent(builtDressSource)) Object.DestroyImmediate(builtDressSource);
+                if (builtBodySource != null && !UnityEditor.EditorUtility.IsPersistent(builtBodySource)) Object.DestroyImmediate(builtBodySource);
+                if (!UnityEditor.EditorUtility.IsPersistent(dressMesh)) Object.DestroyImmediate(dressMesh);
+                if (!UnityEditor.EditorUtility.IsPersistent(bodyMesh)) Object.DestroyImmediate(bodyMesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ShouldInvalidateClothingBoneMapOnBoneReparentAndClear()
+        {
+            var avatar = new GameObject("ReparentMapAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var armature = new GameObject("Armature");
+            var branchA = new GameObject("BranchA");
+            var targetXInA = new GameObject("BoneX");
+            var branchB = new GameObject("BranchB");
+            var targetXInB = new GameObject("BoneX");
+            var outfit = new GameObject("Outfit");
+            var outfitArmature = new GameObject("Armature");
+            var outfitBranchA = new GameObject("BranchA");
+            var outfitBranchB = new GameObject("BranchB");
+            var clothBoneX = new GameObject("BoneX");
+            var ctx1 = new nadena.dev.ndmf.preview.ComputeContext("ReparentMapTest1");
+            var ctx2 = new nadena.dev.ndmf.preview.ComputeContext("ReparentMapTest2");
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                branchA.transform.SetParent(armature.transform, false);
+                targetXInA.transform.SetParent(branchA.transform, false);
+                branchB.transform.SetParent(armature.transform, false);
+                targetXInB.transform.SetParent(branchB.transform, false);
+
+                outfit.transform.SetParent(avatar.transform, false);
+                outfitArmature.transform.SetParent(outfit.transform, false);
+                outfitBranchA.transform.SetParent(outfitArmature.transform, false);
+                outfitBranchB.transform.SetParent(outfitArmature.transform, false);
+                clothBoneX.transform.SetParent(outfitBranchA.transform, false);
+
+                var merge = outfitArmature.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                merge.mergeTarget.Set(armature);
+
+                var map1 = AutomaticJointProtection.GetClothingBoneMap(avatar, ctx1);
+                Assert.AreSame(targetXInA.transform, map1[clothBoneX.transform]);
+
+                // Reparent clothBoneX (same name!) from BranchA to BranchB via Editor Undo API (as in Hierarchy drag).
+                UnityEditor.Undo.SetTransformParent(clothBoneX.transform, outfitBranchB.transform, false, "Reparent bone");
+                var deadline = UnityEditor.EditorApplication.timeSinceStartup + 1.0;
+                while (!ctx1.IsInvalidated && UnityEditor.EditorApplication.timeSinceStartup < deadline)
+                {
+                    nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+                    yield return null;
+                }
+                Assert.IsTrue(ctx1.IsInvalidated, "Reparenting a bone under ModularAvatarMergeArmature must invalidate GetClothingBoneMap.");
+
+                var map2 = AutomaticJointProtection.GetClothingBoneMap(avatar, ctx2);
+                Assert.AreSame(targetXInB.transform, map2[clothBoneX.transform],
+                    "Fresh mapping after reparent must match BuildClothingBoneMap.");
+
+                // Explicit DecimationMasks.Clear() must also invalidate cached clothing mappings.
+                DecimationMasks.Clear();
+                nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+                Assert.IsTrue(ctx2.IsInvalidated, "DecimationMasks.Clear() must invalidate AutomaticJointProtection mappings.");
+            }
+            finally
+            {
+                ctx1.Invalidate();
+                ctx2.Invalidate();
+                UnityEditor.Undo.ClearUndo(clothBoneX.transform);
+                Object.DestroyImmediate(avatar);
+                DecimationMasks.Clear();
+            }
+        }
+#endif
+
+        [Test]
+        public void ShouldInvalidateBoneWeightCacheImmediatelyOnInPlaceSetBoneWeights()
+        {
+            var mesh = CutMeshPreparationTests.Grid();
+            var root = new GameObject("InPlaceWeightsRig");
+            var boneA = new GameObject("BoneA");
+            var boneB = new GameObject("BoneB");
+            var meshGo = new GameObject("Skinned", typeof(SkinnedMeshRenderer));
+            try
+            {
+                boneA.transform.SetParent(root.transform, false);
+                boneB.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var n = mesh.vertexCount;
+                var half = n / 2;
+                var bpv = new Unity.Collections.NativeArray<byte>(n, Unity.Collections.Allocator.Temp);
+                var bw = new Unity.Collections.NativeArray<BoneWeight1>(n, Unity.Collections.Allocator.Temp);
+                try
+                {
+                    for (var i = 0; i < n; i++)
+                    {
+                        bpv[i] = 1;
+                        bw[i] = new BoneWeight1 { boneIndex = i < half ? 0 : 1, weight = 1f };
+                    }
+                    mesh.SetBoneWeights(bpv, bw);
+                    mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                    var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                    skin.sharedMesh = mesh;
+                    skin.bones = new[] { boneA.transform, boneB.transform };
+
+                    var mask = new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.BoneWeights,
+                        BoneWeightMode = BoneWeightProtectionMode.Selected,
+                        BoneNames = new System.Collections.Generic.List<string> { "BoneA" },
+                        BoneWeightThreshold = 0.05f,
+                    };
+
+                    var selBefore = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                    Assert.AreEqual(half, selBefore.Count);
+                    Assert.IsTrue(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out var vertsBefore, out _));
+                    Assert.AreEqual(half, vertsBefore);
+
+                    // Mutate bone weights in-place on the exact same Mesh instance without clearing caches or yielding a frame.
+                    var quarter = n / 4;
+                    for (var i = 0; i < n; i++)
+                        bw[i] = new BoneWeight1 { boneIndex = i < quarter ? 0 : 1, weight = 1f };
+                    mesh.SetBoneWeights(bpv, bw);
+
+                    var selAfter = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                    Assert.AreEqual(quarter, selAfter.Count, "Resolve cache must immediately reflect in-place SetBoneWeights changes.");
+                    Assert.IsTrue(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out var vertsAfter, out _));
+                    Assert.AreEqual(quarter, vertsAfter, "TryMeasureMaskStats cache must immediately reflect in-place SetBoneWeights changes.");
+                }
+                finally
+                {
+                    if (bpv.IsCreated) bpv.Dispose();
+                    if (bw.IsCreated) bw.Dispose();
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [TestCase(0f)]
+        [TestCase(1e-7f)]
+        [TestCase(1e-6f)]
+        [TestCase(0.05f)]
+        public void ShouldNeverProtectZeroWeightVerticesForTinyPositiveThresholds(float threshold)
+        {
+            var mesh = CutMeshPreparationTests.Grid();
+            var root = new GameObject("TinyThresholdRig");
+            var boneA = new GameObject("BoneA");
+            var boneB = new GameObject("BoneB");
+            var meshGo = new GameObject("Skinned", typeof(SkinnedMeshRenderer));
+            try
+            {
+                boneA.transform.SetParent(root.transform, false);
+                boneB.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var verts = mesh.vertices;
+                var weights = new BoneWeight[verts.Length];
+                var aCount = 0;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (verts[i].x < 0.05f)
+                    {
+                        weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                        aCount++;
+                    }
+                    else
+                    {
+                        weights[i] = new BoneWeight { boneIndex0 = 1, weight0 = 1f };
+                    }
+                }
+                mesh.boneWeights = weights;
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { boneA.transform, boneB.transform };
+
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "BoneA" },
+                    BoneWeightThreshold = threshold,
+                };
+                var sel = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(aCount, sel.Count,
+                    $"Threshold {threshold:R} must never protect zero-weight vertices.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void ShouldAvoidDelimiterCollisionsInBoneAndBlendShapeSignatures()
+        {
+            var boneNamespaced = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BoneWeights,
+                BoneWeightMode = BoneWeightProtectionMode.Selected,
+                BoneNames = new System.Collections.Generic.List<string> { "Rig:Hips" },
+                BoneNameFilter = "",
+            };
+            var boneSplit = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BoneWeights,
+                BoneWeightMode = BoneWeightProtectionMode.Selected,
+                BoneNames = new System.Collections.Generic.List<string> { "Rig" },
+                BoneNameFilter = "Hips",
+            };
+            Assert.AreNotEqual(DecimationMasks.Configuration(new[] { boneNamespaced }), DecimationMasks.Configuration(new[] { boneSplit }));
+            Assert.AreNotEqual(DecimationMasks.ContentSignature(new[] { boneNamespaced }), DecimationMasks.ContentSignature(new[] { boneSplit }));
+
+            var boneUnitSep = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BoneWeights,
+                BoneWeightMode = BoneWeightProtectionMode.Selected,
+                BoneNames = new System.Collections.Generic.List<string> { "a\u001fb" },
+            };
+            var boneTwoNames = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BoneWeights,
+                BoneWeightMode = BoneWeightProtectionMode.Selected,
+                BoneNames = new System.Collections.Generic.List<string> { "a", "b" },
+            };
+            Assert.AreNotEqual(DecimationMasks.Configuration(new[] { boneUnitSep }), DecimationMasks.Configuration(new[] { boneTwoNames }));
+            Assert.AreNotEqual(DecimationMasks.ContentSignature(new[] { boneUnitSep }), DecimationMasks.ContentSignature(new[] { boneTwoNames }));
+
+            var shapeSemicolon = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BlendShape,
+                BlendShapeMode = BlendShapeProtectionMode.Selected,
+                BlendShapeNames = new System.Collections.Generic.List<string> { "Eye:Blink" },
+                BlendShapeFilter = "",
+            };
+            var shapeSplit = new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.BlendShape,
+                BlendShapeMode = BlendShapeProtectionMode.Selected,
+                BlendShapeNames = new System.Collections.Generic.List<string> { "Eye" },
+                BlendShapeFilter = "Blink",
+            };
+            Assert.AreNotEqual(DecimationMasks.Configuration(new[] { shapeSemicolon }), DecimationMasks.Configuration(new[] { shapeSplit }));
+            Assert.AreNotEqual(DecimationMasks.ContentSignature(new[] { shapeSemicolon }), DecimationMasks.ContentSignature(new[] { shapeSplit }));
+
+#if ENABLE_MODULAR_AVATAR
+            var go = new GameObject("DelimiterFilterPreset", typeof(MeshFilter), typeof(MeshRenderer));
+            try
+            {
+                var entry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(go.GetComponent<Renderer>()) { Enabled = true };
+                entry.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.NameFilter,
+                    BoneNameFilter = " , ; ",
+                });
+                Assert.IsFalse(AvatarProtectionPreset.HasConfiguredProtectedArea(entry),
+                    "Delimiter-only bone filter must not count as configured.");
+
+                entry.ProtectedAreas[0] = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BlendShape,
+                    BlendShapeMode = BlendShapeProtectionMode.NameFilter,
+                    BlendShapeFilter = " , ; ",
+                };
+                Assert.IsFalse(AvatarProtectionPreset.HasConfiguredProtectedArea(entry),
+                    "Delimiter-only blendshape filter must not count as configured.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+#endif
+        }
+
+        [Test]
+        public void ShouldPreserveDuplicateCanonicalBoneNamesAndHierarchyInPickerItems()
+        {
+            var root = new GameObject("DuplicateBoneNamesRig");
+            var armature = new GameObject("Armature");
+            var hairLeft = new GameObject("Hair_Left");
+            var jointLeft = new GameObject("Joint");
+            var tipLeft = new GameObject("Tip_Left");
+            var hairRight = new GameObject("Hair_Right");
+            var jointRight = new GameObject("Joint");
+            var tipRight = new GameObject("Tip_Right");
+            var meshGo = new GameObject("HairMesh", typeof(SkinnedMeshRenderer));
+            var mesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                armature.transform.SetParent(root.transform, false);
+                hairLeft.transform.SetParent(armature.transform, false);
+                jointLeft.transform.SetParent(hairLeft.transform, false);
+                tipLeft.transform.SetParent(jointLeft.transform, false);
+                hairRight.transform.SetParent(armature.transform, false);
+                jointRight.transform.SetParent(hairRight.transform, false);
+                tipRight.transform.SetParent(jointRight.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var n = mesh.vertexCount;
+                var weights = new BoneWeight[n];
+                var c0 = 0; var c1 = 0; var c2 = 0; var c3 = 0;
+                for (var i = 0; i < n; i++)
+                {
+                    if (i < 10) { weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f }; c0++; }
+                    else if (i < 25) { weights[i] = new BoneWeight { boneIndex0 = 1, weight0 = 1f }; c1++; }
+                    else if (i < 50) { weights[i] = new BoneWeight { boneIndex0 = 2, weight0 = 1f }; c2++; }
+                    else { weights[i] = new BoneWeight { boneIndex0 = 3, weight0 = 1f }; c3++; }
+                }
+                mesh.boneWeights = weights;
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                skin.bones = new[] { jointLeft.transform, tipLeft.transform, jointRight.transform, tipRight.transform };
+
+                var items = DecimationMasks.GetBonePickerItems(skin, mesh, DecimationMask.DefaultBoneWeightThreshold);
+                var jointItems = items.Where(i => i.CanonicalName == "Joint").ToArray();
+                Assert.AreEqual(2, jointItems.Length, "Both duplicate-named 'Joint' transforms must be emitted.");
+                Assert.AreEqual(2, jointItems[0].DuplicateNameCount);
+                Assert.AreEqual(2, jointItems[1].DuplicateNameCount);
+
+                var leftJointIdx = Array.FindIndex(items, i => i.Transform == jointLeft.transform);
+                var leftTipIdx = Array.FindIndex(items, i => i.Transform == tipLeft.transform);
+                var rightJointIdx = Array.FindIndex(items, i => i.Transform == jointRight.transform);
+                var rightTipIdx = Array.FindIndex(items, i => i.Transform == tipRight.transform);
+
+                Assert.GreaterOrEqual(leftJointIdx, 0);
+                Assert.GreaterOrEqual(rightJointIdx, 0);
+                Assert.AreEqual(leftJointIdx, items[leftTipIdx].ParentIndex, "Tip_Left must remain a child of Hair_Left/Joint.");
+                Assert.AreEqual(rightJointIdx, items[rightTipIdx].ParentIndex, "Tip_Right must remain a child of Hair_Right/Joint.");
+                Assert.AreEqual(c0, items[leftJointIdx].VertexCount);
+                Assert.AreEqual(c1, items[leftTipIdx].VertexCount);
+                Assert.AreEqual(c2, items[rightJointIdx].VertexCount);
+                Assert.AreEqual(c3, items[rightTipIdx].VertexCount);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void ShouldFailSafeOnWeightedNullBoneOutOfRangeIndexAndCyclicMapping()
+        {
+            var mesh = CutMeshPreparationTests.Grid();
+            var root = new GameObject("FailSafeBoneRig", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var boneA = new GameObject("BoneA");
+            var boneB = new GameObject("BoneB");
+            var meshGo = new GameObject("Skinned", typeof(SkinnedMeshRenderer));
+            try
+            {
+                boneA.transform.SetParent(root.transform, false);
+                boneB.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var n = mesh.vertexCount;
+                var half = n / 2;
+                var bpv = new Unity.Collections.NativeArray<byte>(n, Unity.Collections.Allocator.Temp);
+                var bw = new Unity.Collections.NativeArray<BoneWeight1>(n, Unity.Collections.Allocator.Temp);
+                try
+                {
+                    for (var i = 0; i < n; i++)
+                    {
+                        bpv[i] = 1;
+                        bw[i] = new BoneWeight1 { boneIndex = i < half ? 0 : 2, weight = 1f };
+                    }
+                    mesh.SetBoneWeights(bpv, bw);
+                }
+                finally
+                {
+                    if (bpv.IsCreated) bpv.Dispose();
+                    if (bw.IsCreated) bw.Dispose();
+                }
+                mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity };
+
+                var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = mesh;
+                var mask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "BoneA" },
+                    BoneWeightThreshold = 0.05f,
+                };
+
+                // 1. Unweighted null bone slot (slot 1) is allowed and succeeds cleanly.
+                skin.bones = new Transform[] { boneA.transform, null!, boneB.transform };
+                var selUnweightedNull = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(half, selUnweightedNull.Count, "Unweighted null bone slot must not fail safe.");
+                Assert.IsTrue(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out var okVerts, out _));
+                Assert.AreEqual(half, okVerts);
+
+                // 2. Weighted null bone slot (slot 2 has positive weights) must fail safe.
+                skin.bones = new Transform[] { boneA.transform, boneB.transform, null! };
+                Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out _, out _));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("missing bone slot 2"));
+                var selWeightedNull = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(n, selWeightedNull.Count, "Weighted null bone slot must fail safe by protecting all vertices.");
+
+                // 3. Out-of-range weighted bone index (slot 2 when bones.Length == 1) must fail safe.
+                skin.bones = new[] { boneA.transform };
+                Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out _, out _));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("out-of-range bone index 2"));
+                var selOutOfRange = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(n, selOutOfRange.Count, "Out-of-range bone weight index must fail safe by protecting all vertices.");
+
+#if ENABLE_MODULAR_AVATAR
+                // 4. Cyclic Modular Avatar bone mapping must fail safe instead of falling back silently.
+                skin.bones = new[] { boneA.transform, boneB.transform, boneB.transform };
+                var mergeAB = boneA.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeAB.mergeTarget.Set(boneB);
+                var mergeBA = boneB.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeBA.mergeTarget.Set(boneA);
+                DecimationMasks.Clear();
+
+                Assert.IsFalse(DecimationMasks.TryMeasureMaskStats(skin, mesh, mask, out _, out _));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cyclic Modular Avatar bone mapping"));
+                var selCyclic = DecimationMasks.Resolve(skin, mesh, new[] { mask })!;
+                Assert.AreEqual(n, selCyclic.Count, "Cyclic Modular Avatar bone mapping must fail safe by protecting all vertices.");
+#endif
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+#if ENABLE_MODULAR_AVATAR
+        [Test]
+        public void ShouldFailSafeWhenBuildBoneSnapshotCaptureThrowsOnMalformedMergeArmature()
+        {
+            var avatar = new GameObject("SnapshotFailSafeAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var armature = new GameObject("Armature");
+            var hips = new GameObject("Hips");
+
+            var goodOutfit = new GameObject("GoodOutfit");
+            var goodArm = new GameObject("Armature");
+            var goodHips = new GameObject("Good_Hips");
+            var goodExtra = new GameObject("Good_Extra");
+            var goodGo = new GameObject("GoodDress", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+
+            var brokenOutfit = new GameObject("BrokenOutfit");
+            var brokenArm = new GameObject("Armature");
+            var overlappingBone = new GameObject("ABC");
+            var brokenGo = new GameObject("BrokenDress", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+
+            var goodMesh = CutMeshPreparationTests.Grid();
+            var brokenMesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                hips.transform.SetParent(armature.transform, false);
+
+                goodOutfit.transform.SetParent(avatar.transform, false);
+                goodArm.transform.SetParent(goodOutfit.transform, false);
+                goodHips.transform.SetParent(goodArm.transform, false);
+                goodExtra.transform.SetParent(goodHips.transform, false);
+                goodGo.transform.SetParent(goodOutfit.transform, false);
+
+                brokenOutfit.transform.SetParent(avatar.transform, false);
+                brokenArm.transform.SetParent(brokenOutfit.transform, false);
+                overlappingBone.transform.SetParent(brokenArm.transform, false);
+                brokenGo.transform.SetParent(brokenOutfit.transform, false);
+
+                var goodMerge = goodArm.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                goodMerge.mergeTarget.Set(armature);
+                goodMerge.prefix = "Good_";
+
+                // Overlapping prefix ("AB") + suffix ("BC") on child "ABC" triggers ArgumentOutOfRangeException in MA GetBonesMapping().
+                var brokenMerge = brokenArm.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                brokenMerge.mergeTarget.Set(armature);
+                brokenMerge.prefix = "AB";
+                brokenMerge.suffix = "BC";
+
+                var n = goodMesh.vertexCount;
+                var half = n / 2;
+                var goodWeights = new BoneWeight[n];
+                var brokenWeights = new BoneWeight[n];
+                for (var i = 0; i < n; i++)
+                {
+                    goodWeights[i] = new BoneWeight { boneIndex0 = i < half ? 0 : 1, weight0 = 1f };
+                    brokenWeights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                }
+                goodMesh.boneWeights = goodWeights;
+                goodMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+                brokenMesh.boneWeights = brokenWeights;
+                brokenMesh.bindposes = new[] { Matrix4x4.identity };
+
+                var goodSkin = goodGo.GetComponent<SkinnedMeshRenderer>();
+                goodSkin.sharedMesh = goodMesh;
+                goodSkin.bones = new[] { goodHips.transform, goodExtra.transform };
+                var goodMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "Hips" },
+                };
+                goodGo.GetComponent<MeshiaMeshSimplifier>().ProtectedAreas.Add(goodMask);
+
+                var brokenSkin = brokenGo.GetComponent<SkinnedMeshRenderer>();
+                brokenSkin.sharedMesh = brokenMesh;
+                brokenSkin.bones = new[] { overlappingBone.transform };
+                var brokenMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "ABC" },
+                };
+                brokenGo.GetComponent<MeshiaMeshSimplifier>().ProtectedAreas.Add(brokenMask);
+
+                // Must not throw out of BuildPhase.Resolving!
+                Assert.DoesNotThrow(() => DecimationMasks.CaptureBuildBoneSnapshot(avatar));
+
+                // Unrelated healthy outfit still resolves its exact selection.
+                var goodSel = DecimationMasks.Resolve(goodSkin, goodMesh, new[] { goodMask })!;
+                Assert.AreEqual(half, goodSel.Count, "Healthy outfit must not be blocked by another outfit's MA mapping failure.");
+
+                // Affected outfit fails safe cleanly inside Resolve().
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Failed to resolve Modular Avatar bone mapping"));
+                var brokenSel = DecimationMasks.Resolve(brokenSkin, brokenMesh, new[] { brokenMask })!;
+                Assert.AreEqual(n, brokenSel.Count, "Renderer under failing MergeArmature must fail safe by protecting all vertices.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(goodMesh);
+                Object.DestroyImmediate(brokenMesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void ShouldFailSafeWhenChainedMergeTargetsFailedMergeArmature()
+        {
+            var avatar = new GameObject("ChainedFailedMergeAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var armature = new GameObject("Armature");
+            var hips = new GameObject("Hips");
+
+            // Outfit B has a malformed overlapping prefix+suffix MergeArmature targeting Avatar Armature.
+            var outfitB = new GameObject("OutfitB");
+            var armB = new GameObject("ArmatureB");
+            var boneB = new GameObject("ABC");
+
+            // Outfit A has a valid MergeArmature targeting Outfit B's ArmatureB (chained dependency!).
+            var outfitA = new GameObject("OutfitA");
+            var armA = new GameObject("ArmatureA");
+            var boneA = new GameObject("A_ABC");
+            var dressA = new GameObject("DressA", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+            var meshA = CutMeshPreparationTests.Grid();
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                hips.transform.SetParent(armature.transform, false);
+
+                outfitB.transform.SetParent(avatar.transform, false);
+                armB.transform.SetParent(outfitB.transform, false);
+                boneB.transform.SetParent(armB.transform, false);
+
+                outfitA.transform.SetParent(avatar.transform, false);
+                armA.transform.SetParent(outfitA.transform, false);
+                boneA.transform.SetParent(armA.transform, false);
+                dressA.transform.SetParent(outfitA.transform, false);
+
+                var mergeB = armB.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeB.mergeTarget.Set(armature);
+                mergeB.prefix = "AB";
+                mergeB.suffix = "BC";
+
+                var mergeA = armA.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeA.mergeTarget.Set(armB);
+                mergeA.prefix = "A_";
+
+                var n = meshA.vertexCount;
+                var weights = new BoneWeight[n];
+                for (var i = 0; i < n; i++)
+                    weights[i] = new BoneWeight { boneIndex0 = 0, weight0 = 1f };
+                meshA.boneWeights = weights;
+                meshA.bindposes = new[] { Matrix4x4.identity };
+
+                var skinA = dressA.GetComponent<SkinnedMeshRenderer>();
+                skinA.sharedMesh = meshA;
+                skinA.bones = new[] { boneA.transform };
+
+                var maskA = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "ABC" },
+                };
+                dressA.GetComponent<MeshiaMeshSimplifier>().ProtectedAreas.Add(maskA);
+
+                // Preview (without snapshot) must fail safe on chained dependency into failed MergeArmature.
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Failed to resolve Modular Avatar bone mapping"));
+                var previewSel = DecimationMasks.Resolve(skinA, meshA, new[] { maskA })!;
+                Assert.AreEqual(n, previewSel.Count, "Preview must fail safe when a valid merge chains into a failed MergeArmature.");
+
+                // Build snapshot capture must not throw, and Build Resolve must also fail safe.
+                DecimationMasks.Clear();
+                Assert.DoesNotThrow(() => DecimationMasks.CaptureBuildBoneSnapshot(avatar));
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Failed to resolve Modular Avatar bone mapping"));
+                var buildSel = DecimationMasks.Resolve(skinA, meshA, new[] { maskA })!;
+                Assert.AreEqual(n, buildSel.Count, "Build snapshot must fail safe when a valid merge chains into a failed MergeArmature.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(meshA);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [Test]
+        public void ShouldIsolateCyclicMappingToAffectedRendererInBuildSnapshot()
+        {
+            var avatar = new GameObject("IsolatedCycleAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var goodBoneA = new GameObject("GoodA");
+            var goodBoneB = new GameObject("GoodB");
+            var goodGo = new GameObject("GoodMesh", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+
+            var cyclicA = new GameObject("CyclicA");
+            var cyclicB = new GameObject("CyclicB");
+            var cyclicGo = new GameObject("CyclicMesh", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+
+            var goodMesh = CutMeshPreparationTests.Grid();
+            var cyclicMesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                goodBoneA.transform.SetParent(avatar.transform, false);
+                goodBoneB.transform.SetParent(avatar.transform, false);
+                goodGo.transform.SetParent(avatar.transform, false);
+                cyclicA.transform.SetParent(avatar.transform, false);
+                cyclicB.transform.SetParent(avatar.transform, false);
+                cyclicGo.transform.SetParent(avatar.transform, false);
+
+                var mergeAB = cyclicA.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeAB.mergeTarget.Set(cyclicB);
+                var mergeBA = cyclicB.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                mergeBA.mergeTarget.Set(cyclicA);
+
+                var n = goodMesh.vertexCount;
+                var half = n / 2;
+                var weights = new BoneWeight[n];
+                for (var i = 0; i < n; i++)
+                    weights[i] = new BoneWeight { boneIndex0 = i < half ? 0 : 1, weight0 = 1f };
+                goodMesh.boneWeights = weights;
+                goodMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+                cyclicMesh.boneWeights = weights;
+                cyclicMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                var goodSkin = goodGo.GetComponent<SkinnedMeshRenderer>();
+                goodSkin.sharedMesh = goodMesh;
+                goodSkin.bones = new[] { goodBoneA.transform, goodBoneB.transform };
+                var goodMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "GoodA" },
+                };
+                goodGo.GetComponent<MeshiaMeshSimplifier>().ProtectedAreas.Add(goodMask);
+
+                var cyclicSkin = cyclicGo.GetComponent<SkinnedMeshRenderer>();
+                cyclicSkin.sharedMesh = cyclicMesh;
+                cyclicSkin.bones = new[] { cyclicA.transform, cyclicB.transform };
+                var cyclicMask = new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.BoneWeights,
+                    BoneWeightMode = BoneWeightProtectionMode.Selected,
+                    BoneNames = new System.Collections.Generic.List<string> { "CyclicA" },
+                };
+                cyclicGo.GetComponent<MeshiaMeshSimplifier>().ProtectedAreas.Add(cyclicMask);
+
+                DecimationMasks.CaptureBuildBoneSnapshot(avatar);
+
+                var goodSel = DecimationMasks.Resolve(goodSkin, goodMesh, new[] { goodMask })!;
+                Assert.AreEqual(half, goodSel.Count, "Cyclic mapping on another outfit must not invalidate healthy renderers.");
+
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cyclic Modular Avatar bone mapping"));
+                var cyclicSel = DecimationMasks.Resolve(cyclicSkin, cyclicMesh, new[] { cyclicMask })!;
+                Assert.AreEqual(n, cyclicSel.Count, "Renderer referencing cyclic mapping must fail safe by protecting all vertices.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(goodMesh);
+                Object.DestroyImmediate(cyclicMesh);
+                DecimationMasks.Clear();
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ShouldExcludeDisabledCascadingSimplifierFromPreview()
+        {
+            var avatar = new GameObject("DisabledCascadePreviewAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGo = new GameObject("Surface", typeof(MeshFilter), typeof(MeshRenderer));
+            var settingsGo = new GameObject("Settings");
+            var mesh = CutMeshPreparationTests.Grid();
+            var ctxEnabled = new nadena.dev.ndmf.preview.ComputeContext("EnabledCascadePreview");
+            var ctxDisabled = new nadena.dev.ndmf.preview.ComputeContext("DisabledCascadePreview");
+            try
+            {
+                UnityEditor.Undo.RegisterCreatedObjectUndo(avatar, "Create preview avatar");
+                meshGo.transform.SetParent(avatar.transform, false);
+                settingsGo.transform.SetParent(avatar.transform, false);
+                meshGo.GetComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = meshGo.GetComponent<MeshRenderer>();
+
+                var cascade = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                cascade.RefreshEntries();
+                cascade.Entries[0].Enabled = true;
+                cascade.enabled = true;
+
+                // Wait for NDMF's scene-root cache (AVATAR_ROOTS) to register the newly created avatar root.
+                var preview = new Meshia.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var deadline = UnityEditor.EditorApplication.timeSinceStartup + 1.5;
+                var foundEnabled = false;
+                while (UnityEditor.EditorApplication.timeSinceStartup < deadline)
+                {
+                    yield return null;
+                    nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+                    ctxEnabled.Invalidate();
+                    ctxEnabled = new nadena.dev.ndmf.preview.ComputeContext("EnabledCascadePreview");
+                    var groups = preview.GetTargetGroups(ctxEnabled);
+                    if (groups.Any(g => g.Renderers.Contains(renderer)))
+                    {
+                        foundEnabled = true;
+                        break;
+                    }
+                }
+                Assert.IsTrue(foundEnabled, "Enabled cascading simplifier must include the renderer in preview render groups.");
+
+                cascade.enabled = false;
+                var disabledGroups = preview.GetTargetGroups(ctxDisabled);
+                Assert.IsFalse(disabledGroups.Any(g => g.Renderers.Contains(renderer)),
+                    "Disabled cascading simplifier must not produce preview render groups.");
+            }
+            finally
+            {
+                ctxDisabled.Invalidate();
+                ctxEnabled.Invalidate();
+                UnityEditor.Undo.ClearUndo(avatar);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+#endif
+
+        [Test]
+        public void ShouldInvalidateBonePickersOnProtectedAreasReorderAndRefreshScenePickerWeights()
+        {
+            var root = new GameObject("PickerBindingRig");
+            var boneA = new GameObject("BoneA");
+            var boneB = new GameObject("BoneB");
+            var meshGo = new GameObject("Skinned", typeof(SkinnedMeshRenderer), typeof(MeshiaMeshSimplifier));
+            var mesh = CutMeshPreparationTests.Grid();
+            try
+            {
+                boneA.transform.SetParent(root.transform, false);
+                boneB.transform.SetParent(root.transform, false);
+                meshGo.transform.SetParent(root.transform, false);
+
+                var n = mesh.vertexCount;
+                var bpv = new Unity.Collections.NativeArray<byte>(n, Unity.Collections.Allocator.Temp);
+                var bw = new Unity.Collections.NativeArray<BoneWeight1>(n, Unity.Collections.Allocator.Temp);
+                try
+                {
+                    for (var i = 0; i < n; i++)
+                    {
+                        bpv[i] = 1;
+                        bw[i] = new BoneWeight1 { boneIndex = 0, weight = 1f };
+                    }
+                    mesh.SetBoneWeights(bpv, bw);
+                    mesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+
+                    var skin = meshGo.GetComponent<SkinnedMeshRenderer>();
+                    skin.sharedMesh = mesh;
+                    skin.bones = new[] { boneA.transform, boneB.transform };
+                    skin.rootBone = boneA.transform;
+
+                    var simplifier = meshGo.GetComponent<MeshiaMeshSimplifier>();
+                    simplifier.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.BoneWeights,
+                        BoneWeightMode = BoneWeightProtectionMode.Selected,
+                        BoneNames = new System.Collections.Generic.List<string> { "BoneA" },
+                    });
+                    simplifier.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.BoneWeights,
+                        BoneWeightMode = BoneWeightProtectionMode.Selected,
+                        BoneNames = new System.Collections.Generic.List<string> { "BoneB" },
+                    });
+
+                    const string path0 = "ProtectedAreas.Array.data[0]";
+                    using var so = new UnityEditor.SerializedObject(simplifier);
+                    so.Update();
+                    var mask0Prop = so.FindProperty(path0);
+                    var fingerprint0 = DecimationMaskDrawer.ComputeMaskIdentityFingerprint(mask0Prop);
+
+                    BoneWeightScenePicker.Toggle(simplifier, path0, skin);
+                    Assert.IsTrue(BoneWeightScenePicker.ValidateActiveBinding(so, out _),
+                        "Scene picker binding must be valid before reordering.");
+                    Assert.IsTrue(BoneWeightMaskPickerWindow.ValidateBoundMask(so, path0, "ProtectedAreas", 2, fingerprint0, skin, mesh, out _),
+                        "Dropdown picker binding must be valid before reordering.");
+
+                    // Reorder two identical-kind BoneWeights masks on the SAME renderer!
+                    so.FindProperty("ProtectedAreas").MoveArrayElement(0, 1);
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    so.Update();
+
+                    Assert.IsFalse(BoneWeightScenePicker.ValidateActiveBinding(so, out _),
+                        "Reordering masks on the same renderer must invalidate BoneWeightScenePicker.");
+                    Assert.IsFalse(BoneWeightMaskPickerWindow.ValidateBoundMask(so, path0, "ProtectedAreas", 2, fingerprint0, skin, mesh, out _),
+                        "Reordering masks on the same renderer must invalidate BoneWeightMaskPickerWindow.");
+
+                    // Verify ScenePicker picks BoneA, then immediately picks BoneB after in-place SetBoneWeights, and guards zero scale.
+                    var l2w = meshGo.transform.localToWorldMatrix;
+                    var worldNormal = l2w.MultiplyVector(Vector3.forward).normalized;
+                    var worldTarget = l2w.MultiplyPoint3x4(new Vector3(0.065f, 0.065f, 0f));
+                    var ray = new Ray(worldTarget - worldNormal, worldNormal);
+
+                    Assert.IsTrue(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, ray, out var pickedBefore, out _));
+                    Assert.AreEqual("BoneA", pickedBefore);
+
+                    for (var i = 0; i < n; i++)
+                        bw[i] = new BoneWeight1 { boneIndex = 1, weight = 1f };
+                    mesh.SetBoneWeights(bpv, bw);
+
+                    Assert.IsTrue(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, ray, out var pickedAfter, out _));
+                    Assert.AreEqual("BoneB", pickedAfter, "Scene picker must immediately reflect in-place SetBoneWeights changes.");
+
+                    meshGo.transform.localScale = Vector3.zero;
+                    Assert.IsFalse(BoneWeightScenePicker.TryPickBoneAtRay(skin, mesh, ray, out _, out _),
+                        "Zero-scale renderer must cleanly fail ray picking without NaN/singular inversion.");
+                }
+                finally
+                {
+                    if (bpv.IsCreated) bpv.Dispose();
+                    if (bw.IsCreated) bw.Dispose();
+                }
+            }
+            finally
+            {
+                BoneWeightScenePicker.Stop();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                DecimationMasks.Clear();
+            }
+        }
     }
 }

@@ -1426,3 +1426,21 @@ msgstr "Right Fingers"
 
 msgid "{0:N0} / {1:N0} selected · {2:N0} shown"
 msgstr "{0:N0} / {1:N0} selected · {2:N0} shown"
+
+msgid "Bone hierarchy cannot be resolved. This mesh is kept unchanged."
+msgstr "Bone hierarchy cannot be resolved. This mesh is kept unchanged."
+
+msgid "Matches all {0:N0} bones named '{1}'."
+msgstr "Matches all {0:N0} bones named '{1}'."
+
+msgid "{0} (×{1})"
+msgstr "{0} (×{1})"
+
+msgid "Protect area"
+msgstr "Protect area"
+
+msgid "Multiple mask modes selected. Choose a Mode above to edit shared settings."
+msgstr "Multiple mask modes selected. Choose a Mode above to edit shared settings."
+
+msgid "Multiple selection modes."
+msgstr "Multiple selection modes."

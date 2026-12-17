@@ -17,8 +17,23 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             internal readonly ComputeContext Context = new("Meshia clothing joint mapping");
             internal readonly Dictionary<Transform, Transform> Bones = new();
+            internal readonly Dictionary<Transform, string> FailedMergeRoots = new();
+            internal int Epoch;
         }
         private static readonly ConditionalWeakTable<GameObject, Mapping> Mappings = new();
+        private static readonly List<WeakReference<Mapping>> ActiveMappings = new();
+        private static int MappingEpoch;
+
+        internal static void ClearMappings()
+        {
+            MappingEpoch++;
+            for (var i = ActiveMappings.Count - 1; i >= 0; i--)
+            {
+                if (ActiveMappings[i].TryGetTarget(out var mapping))
+                    mapping.Context.Invalidate();
+                ActiveMappings.RemoveAt(i);
+            }
+        }
 
         internal static Dictionary<Transform, Transform> BuildClothingBoneMap(GameObject? root)
         {
@@ -41,6 +56,38 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             return bones;
         }
 
+        internal static Dictionary<Transform, Transform> BuildClothingBoneMapSafe(
+            GameObject? root,
+            out List<(Transform MergeRoot, string Error)>? failedMerges)
+        {
+            var bones = new Dictionary<Transform, Transform>();
+            failedMerges = null;
+            if (root == null) return bones;
+            var merges = root.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(true);
+            foreach (var merge in merges)
+            {
+                if (merge == null || !merge.enabled) continue;
+                try
+                {
+                    var target = merge.mergeTargetObject;
+                    if (target == null || !target.transform.IsChildOf(root.transform)) continue;
+                    var pairs = merge.GetBonesMapping();
+                    bones[merge.transform] = target.transform;
+                    if (pairs == null) continue;
+                    foreach (var pair in pairs)
+                    {
+                        if (pair.Item1 != null && pair.Item2 != null) bones[pair.Item2] = pair.Item1;
+                    }
+                }
+                catch (Exception error)
+                {
+                    failedMerges ??= new List<(Transform, string)>();
+                    failedMerges.Add((merge.transform, error.Message));
+                }
+            }
+            return bones;
+        }
+
         internal static Transform? ResolveMappedBone(Transform? bone, Dictionary<Transform, Transform> boneMap)
         {
             if (bone == null || boneMap.Count == 0) return bone;
@@ -55,12 +102,33 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         internal static Dictionary<Transform, Transform> GetClothingBoneMap(GameObject? root, ComputeContext? context = null)
+            => GetClothingBoneMap(root, context, out _);
+
+        internal static Dictionary<Transform, Transform> GetClothingBoneMap(
+            GameObject? root,
+            ComputeContext? context,
+            out Dictionary<Transform, string>? failedMergeRoots)
         {
+            failedMergeRoots = null;
             if (root == null) return new Dictionary<Transform, Transform>();
-            if (context == null) return BuildClothingBoneMap(root);
+            if (context == null)
+            {
+                var fresh = BuildClothingBoneMapSafe(root, out var failed);
+                if (failed != null && failed.Count > 0)
+                {
+                    failedMergeRoots = new Dictionary<Transform, string>(failed.Count);
+                    for (var i = 0; i < failed.Count; i++)
+                    {
+                        var (mergeRoot, err) = failed[i];
+                        if (mergeRoot != null && !failedMergeRoots.ContainsKey(mergeRoot))
+                            failedMergeRoots[mergeRoot] = err;
+                    }
+                }
+                return fresh;
+            }
 
             Mapping mapping;
-            if (Mappings.TryGetValue(root, out var cached) && !cached.Context.IsInvalidated)
+            if (Mappings.TryGetValue(root, out var cached) && cached.Epoch == MappingEpoch && !cached.Context.IsInvalidated)
                 mapping = cached;
             else
             {
@@ -69,7 +137,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     stale.Context.Invalidate();
                     Mappings.Remove(root);
                 }
-                mapping = new Mapping();
+                mapping = new Mapping { Epoch = MappingEpoch };
                 var observed = new HashSet<Transform>();
                 var merges = mapping.Context.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(root, true);
                 foreach (var merge in merges)
@@ -77,19 +145,42 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                     mapping.Context.Observe(merge);
                     if (!merge.enabled) continue;
                     var target = merge.mergeTargetObject;
-                    if (target == null || !target.transform.IsChildOf(root.transform)) continue;
+                    if (target == null) continue;
+                    if (!target.transform.IsChildOf(root.transform))
+                    {
+                        mapping.Context.ObservePath(target.transform);
+                        continue;
+                    }
                     foreach (var rig in new[] { merge.gameObject, target })
                         foreach (var bone in mapping.Context.GetComponentsInChildren<Transform>(rig, true))
-                            if (observed.Add(bone)) mapping.Context.Observe(bone, t => t.name);
-                    mapping.Bones[merge.transform] = target.transform;
-                    var pairs = merge.GetBonesMapping();
-                    if (pairs == null) continue;
-                    foreach (var pair in pairs)
-                        if (pair.Item1 != null && pair.Item2 != null) mapping.Bones[pair.Item2] = pair.Item1;
+                            if (observed.Add(bone))
+                            {
+                                mapping.Context.ObservePath(bone);
+                                mapping.Context.Observe(bone.gameObject, g => g.name);
+                                mapping.Context.Observe(bone, t => (t.name, t.parent, t.GetSiblingIndex()));
+                            }
+                    try
+                    {
+                        var pairs = merge.GetBonesMapping();
+                        mapping.Bones[merge.transform] = target.transform;
+                        if (pairs == null) continue;
+                        foreach (var pair in pairs)
+                            if (pair.Item1 != null && pair.Item2 != null) mapping.Bones[pair.Item2] = pair.Item1;
+                    }
+                    catch (Exception error)
+                    {
+                        if (!mapping.FailedMergeRoots.ContainsKey(merge.transform))
+                            mapping.FailedMergeRoots[merge.transform] = error.Message;
+                    }
                 }
                 Mappings.Add(root, mapping);
+                if (ActiveMappings.Count >= 64)
+                    ActiveMappings.RemoveAll(w => !w.TryGetTarget(out _));
+                ActiveMappings.Add(new WeakReference<Mapping>(mapping));
             }
             mapping.Context.Invalidates(context);
+            if (mapping.FailedMergeRoots.Count > 0)
+                failedMergeRoots = mapping.FailedMergeRoots;
             return mapping.Bones;
         }
 

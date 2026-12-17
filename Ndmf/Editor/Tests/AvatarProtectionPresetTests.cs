@@ -1385,6 +1385,61 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void ShouldHighlightAnalyzeBuildButtonWhenUnanalyzedOrStaleAfterPresetClick()
+        {
+            var root = new GameObject("AnalyzeHighlightAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var cloth = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cloth.name = "Jacket";
+            cloth.transform.SetParent(root.transform);
+            var settings = new GameObject("Settings");
+            settings.transform.SetParent(root.transform);
+            var component = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.RefreshEntries();
+            UnityEditor.Editor inspector = null;
+            try
+            {
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                var ui = inspector.CreateInspectorGUI();
+                var analyzeButton = ui.Q<Button>("AnalyzeNdmfBuildButton");
+                Assert.IsNotNull(analyzeButton);
+                Assert.IsTrue(analyzeButton.ClassListContains("analyze-recommended"),
+                    "Analyze Build button must be highlighted when no build analysis exists.");
+
+                var editorType = typeof(MeshiaCascadingAvatarMeshSimplifierEditor);
+                const System.Reflection.BindingFlags nonPublicInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                const System.Reflection.BindingFlags nonPublicStatic = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+                var currentRevision = (int)editorType.GetProperty("CurrentAnalysisRevision", nonPublicStatic).GetValue(null);
+                var captureAllocations = editorType.GetMethod("CaptureAllocations", nonPublicInstance);
+                var snapshot = captureAllocations.Invoke(inspector, null);
+                var resultType = editorType.GetNestedType("BuildAnalysisResult", System.Reflection.BindingFlags.NonPublic);
+                var currentResult = System.Activator.CreateInstance(
+                    resultType,
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
+                    null,
+                    new[] { (object)12, 12, currentRevision, null, snapshot },
+                    null);
+                editorType.GetMethod("StoreBuildAnalysisResult", nonPublicStatic).Invoke(null, new[] { (object)component, currentResult });
+                editorType.GetMethod("RefreshBudgetGuidance", nonPublicInstance).Invoke(inspector, new object[] { ui });
+
+                Assert.IsFalse(analyzeButton.ClassListContains("analyze-recommended"),
+                    "Analyze Build button highlight must clear when the build analysis is up to date.");
+
+                var extremeButton = ui.Q<Button>("ExtremeDefaultsButton");
+                typeof(Clickable).GetMethod("SimulateSingleClick", nonPublicInstance)
+                    .Invoke(extremeButton.clickable, new object[] { null, 0 });
+
+                Assert.IsTrue(analyzeButton.ClassListContains("analyze-recommended"),
+                    "Clicking a preset must re-highlight Analyze Build because the previous analysis is now out of date.");
+            }
+            finally
+            {
+                Undo.ClearUndo(component);
+                if (inspector != null) Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(root);
+            }
+        }
     }
 }
 #endif
