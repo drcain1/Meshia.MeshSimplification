@@ -119,6 +119,35 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.8` fixes an infinite NDMF preview rebuild / "Updating preview"
+flicker loop introduced in `1.3.7` on avatars using Modular Avatar
+`Merge Armature` with NDMF Preview enabled.
+
+- **Stop clearing `AutomaticJointProtection` mappings on unrelated
+  `EditorApplication.hierarchyChanged` (`DecimationMasks.cs`)**: splits
+  `OnHierarchyChanged()` from `DecimationMasks.Clear()` so proxy GameObject
+  churn inside NDMF's hidden preview scene no longer invokes
+  `AutomaticJointProtection.ClearMappings()` and repeatedly invalidates live
+  `MeshiaCascadingAvatarMeshSimplifierPreview` nodes. `AutomaticJointProtection`
+  continues to track real avatar hierarchies via NDMF's `ObjectWatcher` (which
+  ignores preview scenes) and synchronous `MergeSignature` validation, while
+  explicit `Clear()`, `Undo.undoRedoPerformed`, and
+  `EditorApplication.projectChanged` still clear cached mappings.
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and 0
+warnings across both `Meshia_Test` and `Luchika`. Passed **352 / 353**
+`Meshia.MeshSimplification.Ndmf.Editor.Tests` (including new regression test
+`ShouldNotInvalidateClothingBoneMappingOnUnrelatedHierarchyChanges`; the sole
+failure is the pre-existing unfocused-window pixel-click test
+`DecimationMaskTests.ShouldPersistMaskCheckboxClicksAndUndo`), with
+`Meshia.MeshSimplification.Runtime.Tests` unchanged from `1.3.7` (**205 / 205**).
+Live-verified in `Luchika` (`LuchikaScene`) across repeated `SceneView` renders
+with `AutomaticJointProtection.Mappings`'s `ComputeContext` remaining valid and
+0 repeated `ProxyPipeline` rebuilds. `vpm.py release-check` and all **14 / 14**
+distribution tests passed. Hosted Unity CI skips Unity tests when license
+credentials are absent; published archive and VPM feed verification remain
+separate release gates.
+
 Version `1.3.7` adds **Bone weights** mode to **Protected areas** (with a
 searchable hierarchy picker, Hierarchy drag-and-drop, Scene-view eyedropper, and
 Modular Avatar `Merge Armature` parity), replaces the tall 55-checkbox humanoid
