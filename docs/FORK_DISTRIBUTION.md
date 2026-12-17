@@ -119,6 +119,60 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.7` adds **Bone weights** mode to **Protected areas** (with a
+searchable hierarchy picker, Hierarchy drag-and-drop, Scene-view eyedropper, and
+Modular Avatar `Merge Armature` parity), replaces the tall 55-checkbox humanoid
+bone foldouts with a compact searchable grouped picker, and highlights
+**Analyze Build** whenever build analysis is missing or out of date.
+
+- **Bone-weight Protected areas (`DecimationMask.cs`, `DecimationMasks.cs`,
+  `DecimationMaskDrawer.cs`, `AutomaticJointProtection.cs`, `NdmfPlugin.cs`)**:
+  adds `BoneWeights` mode alongside Painted texture, BlendShape, and Material
+  slots. Supports **Selected bones** (searchable hierarchy picker with
+  **Weighted only** filtering, Hierarchy drag-and-drop, and **Pick in Scene**
+  eyedropper with live floating bone feedback) and **Name filter**
+  (comma-separated substrings or `*`/`?` wildcards), **Include child bones**
+  descendant expansion, combined **Min weight** thresholding across matched
+  bones, optional geodesic **Expand area (mm)**, coincident seam vertex
+  protection, fail-safe handling for empty/missing/unresolvable bone selections
+  and malformed skin weights, and Modular Avatar `Merge Armature` parity across
+  Editor preview, Scene overlay, and NDMF builds (via a transactional
+  `BuildPhase.Resolving` bone snapshot with per-merge exception isolation,
+  transitive chained-merge failure checks, and live merge-signature cache
+  validation).
+- **Compact searchable Humanoid bone picker
+  (`MeshiaCascadingAvatarMeshSimplifierEditor.Entries.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierRendererEntryEditor.uxml`)**: replaces the
+  55-checkbox `HumanBodyBones` foldouts for both **Joint Protection Bones** and
+  **Preserve Border Edges Bones** with a single summary row (`Select...` +
+  `Clear`) and a grouped searchable popup (`Torso & Head`, `Arms`, `Legs`,
+  `Left Fingers`, `Right Fingers`) with quick-select presets (`Default joints`,
+  `Hands & fingers`, `Limbs`, `All`, `None`), full Undo/Redo support, and
+  narrow/Japanese layout support.
+- **Analyze Build CTA highlight & preview/mask hardening
+  (`MeshiaCascadingAvatarMeshSimplifierEditor.Guidance.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierEditor.Analysis.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierPreview.cs`, `en.po`, `ja.po`)**: adds a
+  subtle warm-amber border and accent highlight on **Analyze Build** whenever
+  build analysis is missing, out of date (such as after switching protection
+  presets), or failed, staying visually distinct from the active blue preset
+  button; hardens preview active/enabled filtering, synchronous
+  `MeshContentFingerprint` cache invalidation for in-place `SetBoneWeights`
+  edits, and EN/JA localization coverage.
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and 0
+warnings and passed **556 / 557** Meshia EditMode tests in `Meshia_Test`
+(`Meshia.MeshSimplification.Runtime.Tests`: **205 / 205**,
+`Meshia.MeshSimplification.Ndmf.Editor.Tests`: **351 / 352**, 0 skipped; the
+sole failure is the pre-existing unfocused-window pixel-click test
+`DecimationMaskTests.ShouldPersistMaskCheckboxClicksAndUndo` while the Unity
+Editor window is unfocused). Localization checks passed with 0 missing EN/JA
+keys, and live bone-picker verification passed across all 296
+`SkinnedMeshRenderer`s in `Meshia_Test`. `vpm.py release-check` and all
+**14 / 14** distribution tests passed. Hosted Unity CI skips Unity tests when
+license credentials are absent; published archive and VPM feed verification
+remain separate release gates.
+
 Version `1.3.6` fixes false build-analysis and live-preview cache invalidation
 on non-persistent / `HideAndDontSave` scene meshes (such as morph-tool meshes
 like `EreMorphVRChat`), and hardens live preview cache ownership, in-place
