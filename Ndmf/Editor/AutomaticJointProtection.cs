@@ -13,16 +13,102 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
     internal static class AutomaticJointProtection
     {
 #if ENABLE_MODULAR_AVATAR
+        private readonly struct MergeSignature : IEquatable<MergeSignature>
+        {
+            internal readonly nadena.dev.modular_avatar.core.ModularAvatarMergeArmature Merge;
+            internal readonly bool Enabled;
+            internal readonly bool TargetOk;
+            internal readonly GameObject? Target;
+            internal readonly string Prefix;
+            internal readonly string Suffix;
+            internal readonly bool MangleNames;
+
+            private MergeSignature(
+                nadena.dev.modular_avatar.core.ModularAvatarMergeArmature merge,
+                bool enabled,
+                bool targetOk,
+                GameObject? target,
+                string prefix,
+                string suffix,
+                bool mangleNames)
+            {
+                Merge = merge;
+                Enabled = enabled;
+                TargetOk = targetOk;
+                Target = target;
+                Prefix = prefix;
+                Suffix = suffix;
+                MangleNames = mangleNames;
+            }
+
+            internal static MergeSignature Capture(nadena.dev.modular_avatar.core.ModularAvatarMergeArmature merge)
+            {
+                GameObject? target = null;
+                var targetOk = true;
+                if (merge.enabled)
+                {
+                    try
+                    {
+                        target = merge.mergeTargetObject;
+                        if (target == null) target = null;
+                    }
+                    catch { targetOk = false; }
+                }
+                return new MergeSignature(
+                    merge,
+                    merge.enabled,
+                    targetOk,
+                    target,
+                    merge.prefix ?? string.Empty,
+                    merge.suffix ?? string.Empty,
+                    merge.mangleNames);
+            }
+
+            public bool Equals(MergeSignature other) =>
+                ReferenceEquals(Merge, other.Merge) &&
+                Enabled == other.Enabled &&
+                TargetOk == other.TargetOk &&
+                ReferenceEquals(Target, other.Target) &&
+                string.Equals(Prefix, other.Prefix, StringComparison.Ordinal) &&
+                string.Equals(Suffix, other.Suffix, StringComparison.Ordinal) &&
+                MangleNames == other.MangleNames;
+        }
+
         private sealed class Mapping
         {
             internal readonly ComputeContext Context = new("Meshia clothing joint mapping");
             internal readonly Dictionary<Transform, Transform> Bones = new();
             internal readonly Dictionary<Transform, string> FailedMergeRoots = new();
+            internal readonly List<MergeSignature> MergeSignatures = new();
             internal int Epoch;
         }
         private static readonly ConditionalWeakTable<GameObject, Mapping> Mappings = new();
         private static readonly List<WeakReference<Mapping>> ActiveMappings = new();
+        private static readonly List<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature> LiveMergesBuffer = new();
         private static int MappingEpoch;
+
+        private static bool MatchesCurrentMerges(GameObject root, List<MergeSignature> expected)
+        {
+            LiveMergesBuffer.Clear();
+            root.GetComponentsInChildren(true, LiveMergesBuffer);
+            try
+            {
+                var expectedIndex = 0;
+                for (var i = 0; i < LiveMergesBuffer.Count; i++)
+                {
+                    var live = LiveMergesBuffer[i];
+                    if (live == null) continue;
+                    if (expectedIndex >= expected.Count || !expected[expectedIndex].Equals(MergeSignature.Capture(live)))
+                        return false;
+                    expectedIndex++;
+                }
+                return expectedIndex == expected.Count;
+            }
+            finally
+            {
+                LiveMergesBuffer.Clear();
+            }
+        }
 
         internal static void ClearMappings()
         {
@@ -128,8 +214,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             Mapping mapping;
-            if (Mappings.TryGetValue(root, out var cached) && cached.Epoch == MappingEpoch && !cached.Context.IsInvalidated)
+            if (Mappings.TryGetValue(root, out var cached) &&
+                cached.Epoch == MappingEpoch &&
+                !cached.Context.IsInvalidated &&
+                MatchesCurrentMerges(root, cached.MergeSignatures))
+            {
                 mapping = cached;
+            }
             else
             {
                 if (Mappings.TryGetValue(root, out var stale))
@@ -142,25 +233,27 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 var merges = mapping.Context.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>(root, true);
                 foreach (var merge in merges)
                 {
+                    if (merge == null) continue;
+                    mapping.MergeSignatures.Add(MergeSignature.Capture(merge));
                     mapping.Context.Observe(merge);
                     if (!merge.enabled) continue;
-                    var target = merge.mergeTargetObject;
-                    if (target == null) continue;
-                    if (!target.transform.IsChildOf(root.transform))
-                    {
-                        mapping.Context.ObservePath(target.transform);
-                        continue;
-                    }
-                    foreach (var rig in new[] { merge.gameObject, target })
-                        foreach (var bone in mapping.Context.GetComponentsInChildren<Transform>(rig, true))
-                            if (observed.Add(bone))
-                            {
-                                mapping.Context.ObservePath(bone);
-                                mapping.Context.Observe(bone.gameObject, g => g.name);
-                                mapping.Context.Observe(bone, t => (t.name, t.parent, t.GetSiblingIndex()));
-                            }
                     try
                     {
+                        var target = merge.mergeTargetObject;
+                        if (target == null) continue;
+                        if (!target.transform.IsChildOf(root.transform))
+                        {
+                            mapping.Context.ObservePath(target.transform);
+                            continue;
+                        }
+                        foreach (var rig in new[] { merge.gameObject, target })
+                            foreach (var bone in mapping.Context.GetComponentsInChildren<Transform>(rig, true))
+                                if (observed.Add(bone))
+                                {
+                                    mapping.Context.ObservePath(bone);
+                                    mapping.Context.Observe(bone.gameObject, g => g.name);
+                                    mapping.Context.Observe(bone, t => (t.name, t.parent, t.GetSiblingIndex()));
+                                }
                         var pairs = merge.GetBonesMapping();
                         mapping.Bones[merge.transform] = target.transform;
                         if (pairs == null) continue;
