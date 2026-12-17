@@ -2571,6 +2571,57 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        [Test]
+        public void ShouldNotInvalidateClothingBoneMappingOnUnrelatedHierarchyChanges()
+        {
+            var avatar = new GameObject("HierarchyStableAvatar");
+            var armature = new GameObject("Armature");
+            var hips = new GameObject("Hips");
+            var outfit = new GameObject("Outfit");
+            var outfitArm = new GameObject("Armature");
+            var outfitHips = new GameObject("Hips");
+            var previewCtx = new nadena.dev.ndmf.preview.ComputeContext("PreviewStabilityCheck");
+            var unrelatedScene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            try
+            {
+                armature.transform.SetParent(avatar.transform, false);
+                hips.transform.SetParent(armature.transform, false);
+                outfit.transform.SetParent(avatar.transform, false);
+                outfitArm.transform.SetParent(outfit.transform, false);
+                outfitHips.transform.SetParent(outfitArm.transform, false);
+
+                var merge = outfitArm.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature>();
+                merge.mergeTarget.Set(armature);
+
+                var map = AutomaticJointProtection.GetClothingBoneMap(avatar, previewCtx);
+                Assert.IsTrue(map.TryGetValue(outfitHips.transform, out var mapped) && mapped == hips.transform);
+                Assert.IsFalse(previewCtx.IsInvalidated);
+
+                // Simulate NDMF preview proxy creation/destruction firing EditorApplication.hierarchyChanged.
+                var proxy = new GameObject("NDMFPreviewProxy");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(proxy, unrelatedScene);
+                DecimationMasks.OnHierarchyChanged();
+                Object.DestroyImmediate(proxy);
+                DecimationMasks.OnHierarchyChanged();
+                nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+
+                Assert.IsFalse(previewCtx.IsInvalidated,
+                    "EditorApplication.hierarchyChanged from preview proxy churn must not invalidate cached clothing bone mappings or cause an infinite preview rebuild loop.");
+
+                // Explicit DecimationMasks.Clear() (e.g. Undo/Redo or project change) still invalidates mappings.
+                DecimationMasks.Clear();
+                nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+                Assert.IsTrue(previewCtx.IsInvalidated);
+            }
+            finally
+            {
+                previewCtx.Invalidate();
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(unrelatedScene);
+                Object.DestroyImmediate(avatar);
+                DecimationMasks.Clear();
+            }
+        }
 #endif
 
         [Test]

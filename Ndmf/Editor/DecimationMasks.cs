@@ -62,10 +62,28 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         {
             Undo.undoRedoPerformed += Clear;
             EditorApplication.projectChanged += Clear;
-            EditorApplication.hierarchyChanged += Clear;
+            EditorApplication.hierarchyChanged += OnHierarchyChanged;
+        }
+
+        internal static void OnHierarchyChanged()
+        {
+            // NDMF's hidden preview scene fires EditorApplication.hierarchyChanged whenever
+            // proxy GameObjects are created or refreshed. Clearing AutomaticJointProtection
+            // mappings here would invalidate live NDMF preview nodes in an infinite loop;
+            // AutomaticJointProtection tracks real avatar rigs via NDMF's ObjectWatcher
+            // (which ignores preview scenes) plus synchronous MergeSignature checks.
+            ClearMaskCaches();
         }
 
         internal static void Clear()
+        {
+            ClearMaskCaches();
+#if ENABLE_MODULAR_AVATAR
+            AutomaticJointProtection.ClearMappings();
+#endif
+        }
+
+        private static void ClearMaskCaches()
         {
             for (var i = 0; i < Cache.Count; i++)
                 Cache[i].Geometry.Invalidate();
@@ -76,9 +94,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             for (var i = 0; i < MaskStatsCache.Count; i++)
                 MaskStatsCache[i].Geometry.Invalidate();
             MaskStatsCache.Clear();
-#if ENABLE_MODULAR_AVATAR
-            AutomaticJointProtection.ClearMappings();
-#endif
             BoneWeightScenePicker.ClearHoverCache();
         }
 
