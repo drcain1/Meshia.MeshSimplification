@@ -26,7 +26,7 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 
 - **FA-QEM simplification with texture-mapping preservation** to help clothing patterns and shading details survive reduction.
 - **A shared avatar triangle budget**, with automatic allocation based on actual NDMF build measurements and manual control over each mesh.
-- **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, and material slots).
+- **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, material slots, and bone weights).
 - **Support for AAO and Modular Avatar cuts**, plus faster repeated slider edits through reusable FA-QEM previews.
 
 Meshia keeps the existing material assignments and texture images. It changes geometry and can adjust UV coordinates; it does not bake, resize, or compress textures. Skin weights and blendshapes are carried through simplification, but their appearance can change, so check expressions and movement as well as the resting pose.
@@ -101,21 +101,22 @@ Green does not mean every setting is equally strict (for example, **Aggressive**
 
 ### Keeping texture details and shape
 
-#### Protected areas: painted masks, blendshapes & material slots
+#### Protected areas: painted masks, blendshapes, material slots & bone weights
 
-Use **Protected areas** when one mesh contains both an area you want to reduce and an area you want Meshia to leave unchanged, such as a face with tracking blendshapes, a face material slot on a combined body mesh, or a clothing shrink region. Each entry supports **Painted texture**, **BlendShape**, or **Material slots** mode, and multiple entries combine on the same mesh.
+Use **Protected areas** when one mesh contains both an area you want to reduce and an area you want Meshia to leave unchanged, such as a face with tracking blendshapes, a face material slot on a combined body mesh, a clothing shrink region, or specific rigged parts like hair strands, ears, tails, or ribbons. Each entry supports **Painted texture**, **BlendShape**, **Material slots**, or **Bone weights** mode, and multiple entries combine on the same mesh.
 
 1. Use **FA-QEM** and open the mesh's **cogwheel → Protected areas**. Add an entry and choose **Mode**:
    - **Painted texture:** Choose the **Material slot** and assign a mask texture (**Create** and **Edit** use the optional [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor); imported masks also work without it). Paint **white to keep geometry unchanged** and **black to allow reduction**, then **Save** in the painter. Unsaved brush strokes do not affect Meshia's preview or build.
    - **BlendShape:** Choose **All blendshapes**, **Selected blendshapes** (via the searchable picker), or **Name filter** (comma-separated substrings or `*`/`?` wildcards such as `vrc.v_*, Eye*`). Adjust **Move threshold (mm)** (`0.01` default; `0` protects any moved vertex) and optionally **Expand area (mm)** to grow protection along the connected mesh surface around moved vertices across UV seams without jumping air gaps.
    - **Material slots:** Choose one or more **Material slots** (via the searchable picker) to leave those entire submeshes unchanged without creating a mask texture—for example, protecting face/eye material slots while reducing the rest of a shared `Body` mesh.
+   - **Bone weights:** Choose **Selected bones** (via the searchable hierarchy picker, Hierarchy drag-and-drop, or **Pick in Scene** eyedropper) or **Name filter** (comma-separated substrings or `*`/`?` wildcards such as `*Finger*, Hair_*`). Toggle **Include child bones** to cover descendant chains, adjust **Min weight** (combined weight threshold across matched bones), and optionally **Expand area (mm)** along the mesh surface. Works across Modular Avatar `Merge Armature` bone merges.
 2. Check the live locked vertex/triangle count summary and use **Show area** to inspect the protected triangles in the Scene view. Adjust the triangle slider, check expressions and movement, and run **Analyze Build** before uploading.
 
-Painted masks use **UV0** and apply per material slot; triangles touching white paint and coincident seam vertices can expand the protected boundary, overlapping UV islands share the painted selection, and gray paint is a threshold rather than a gradual strength. BlendShape entries inspect all frames of matched blendshapes directly on the mesh, and both BlendShape and Material slots entries also protect coincident seam vertices.
+Painted masks use **UV0** and apply per material slot; triangles touching white paint and coincident seam vertices can expand the protected boundary, overlapping UV islands share the painted selection, and gray paint is a threshold rather than a gradual strength. BlendShape entries inspect all frames of matched blendshapes directly on the mesh, Bone weights entries sum each vertex's weights across matched bones (including Modular Avatar merged bones), and BlendShape, Material slots, and Bone weights entries also protect coincident seam vertices.
 
 **Unprotected areas are not forced to shrink:** border, shape, texture-mapping, and deformation protections can still retain geometry. Protected areas remain active even with Extreme or the gray protection icon; disable the entry to release it. A heavily protected mesh may not reach its target.
 
-Protected areas are supported with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape or material-slot selections, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
+Protected areas are supported with FA-QEM. A nonempty protected area on another algorithm keeps the mesh unchanged. Missing mask data, empty/unmatched blendshape, material-slot, or bone selections, unresolvable bone hierarchies, or (for painted masks) an incompatible upstream UV/vertex/material layout also keeps the mesh unchanged with a Console warning. Protected areas do not prevent another tool from cutting geometry or modifying the result later in the build.
 
 #### Texture mapping
 
@@ -179,7 +180,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 
 - **テクスチャの歪みを抑える FA-QEM**：軽量化した際に UV のずれで服のテクスチャの模様や陰影が崩れるのを抑えます。
 - **アバター全体の三角形数を配分**：NDMF ビルドの実測値を使って自動調整し、メッシュごとの手動調整もできます。
-- **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット）で部分的な保護ができます。
+- **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）で部分的な保護ができます。
 - **AAO・Modular Avatar のカットに対応**：FA-QEM のプレビューでは計算結果を再利用し、繰り返しのスライダー操作を高速化しています。
 
 元のマテリアルの割り当てとテクスチャ画像を使います。形状や UV 座標は変わることがありますが、テクスチャのベイク・縮小・圧縮は行いません。ボーンウェイトやブレンドシェイプも引き継ぎますが、見た目が変わる場合があるため、静止状態だけでなく表情や動きも確認してください。
@@ -254,21 +255,22 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 ### テクスチャの細部と形状を保つ
 
-#### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット
+#### 保護する領域：ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト
 
-**保護する領域** は、フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
+**保護する領域** は、フェイストラッキング用の顔、共有素体メッシュ上の顔マテリアル、衣装の干渉回避シェイプ、あるいは特定の髪束・耳・尻尾・リボンなど、同じメッシュの中で軽量化する部分と変更したくない部分を分けたい場合に使います。項目ごとに **ペイントテクスチャ**、**ブレンドシェイプ**、**マテリアルスロット**、**ボーンウェイト** 方式を選べ、同じメッシュに複数の項目を組み合わせられます。
 
 1. **FA-QEM** を選び、メッシュの **歯車 → 保護する領域** に項目を追加して **方式** を選びます。
    - **ペイントテクスチャ：** **マテリアルスロット** とマスク画像を指定します（**作成** と **編集** には任意の [MaskTextureEditor](https://github.com/nekobako/MaskTextureEditor) を利用でき、導入していなくても用意した画像を指定できます）。**白は変更せず保持、黒は軽量化を許可**する領域です。塗り終えたらペイント画面で **Save** を押してください。未保存の描画は Meshia のプレビューやビルドに反映されません。
    - **ブレンドシェイプ：** **すべてのブレンドシェイプ**、**選択したブレンドシェイプ**（検索付きピッカー）、または **名前フィルター**（カンマ区切りの部分一致や `vrc.v_*, Eye*` のような `*`/`?` ワイルドカード）を選べます。**移動しきい値 (mm)**（初期値 `0.01`、`0` で移動する全頂点を保護）や、必要に応じて **範囲を拡張 (mm)** を指定すると、移動頂点の周囲をメッシュ表面に沿って UV シームをまたいで拡張保護します（離れたパーツへ空間を飛び越えて広がることはありません）。
    - **マテリアルスロット：** 検索付きピッカーで1つ以上の **マテリアルスロット** を選ぶと、マスク画像を作らずにそのサブメッシュ全体を保護できます（共有の `Body` メッシュで顔や目のマテリアルだけを残したい場合などに便利です）。
+   - **ボーンウェイト：** **選択したボーン**（検索付き階層ピッカー、ヒエラルキーからのドラッグ＆ドロップ、または **シーンで選択** スポイト）あるいは **名前フィルター**（カンマ区切りの部分一致や `*Finger*, Hair_*` のような `*`/`?` ワイルドカード）でボーンを指定します。**子ボーンを含める** で配下のボーン階層もまとめて対象にでき、**最小ウェイト**（一致ボーン合計ウェイトの下限）や **範囲を拡張 (mm)** も調整可能です。Modular Avatar の `Merge Armature` によるボーン統合にも対応しています。
 2. 固定される頂点数・三角形数のリアルタイム表示と **領域を表示** で保護される三角形をシーンビュー上で確認し、スライダーで調整します。表情や動きを確認して、アップロード前に **ビルド解析** を実行してください。
 
-ペイントマスクは **UV0** を使い、マテリアルスロットごとに適用されます。白に触れる三角形全体や同じ位置のシーム頂点も保護するため、塗った範囲より境界が広がる場合があります。UV が重なる部分は同時に選択され、灰色はしきい値で判定されます。ブレンドシェイプ保護は一致したシェイプの全フレームを対象にし、ブレンドシェイプ保護・マテリアルスロット保護でも同じ位置のシーム頂点を合わせて保護します。
+ペイントマスクは **UV0** を使い、マテリアルスロットごとに適用されます。白に触れる三角形全体や同じ位置のシーム頂点も保護するため、塗った範囲より境界が広がる場合があります。UV が重なる部分は同時に選択され、灰色はしきい値で判定されます。ブレンドシェイプ保護は一致したシェイプの全フレームを対象にし、ボーンウェイト保護は一致したボーン（Modular Avatar 統合ボーンを含む）の頂点ごとの合計ウェイトで判定します。ブレンドシェイプ保護・マテリアルスロット保護・ボーンウェイト保護でも同じ位置のシーム頂点を合わせて保護します。
 
 **保護対象外にしても必ず削減されるわけではありません。** 境界・形状・テクスチャ・変形の保護は引き続き適用されます。プリセット「強」や灰色の保護アイコンでも、保護する領域の設定は維持されます。解除する場合は該当項目をオフにしてください。保護する範囲が広いと目標数まで減らせない場合があります。
 
-保護する領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ・マテリアルスロットの指定が空・不一致の場合や、ペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
+保護する領域は FA-QEM 向けです。他のアルゴリズムで保護対象がある場合は、そのメッシュを変更しません。マスク画像やブレンドシェイプ・マテリアルスロット・ボーンの指定が空・不一致の場合、ボーン階層を解決できない場合、またはペイントマスクで先行処理により UV・頂点・マテリアル構成が対応しなくなった場合も、メッシュを保持して Console に警告を表示します。他のツールによるカットや後続の変更を防ぐものではありません。
 
 #### テクスチャ
 

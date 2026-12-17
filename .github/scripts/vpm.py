@@ -418,7 +418,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
       </svg>
     </div>
     <h2>Protected Areas<br><span class="ja" lang="ja">保護する領域</span></h2>
-    <p>Lock BlendShape, Material slot, or painted mask regions while reducing everything else.<br><span lang="ja">ブレンドシェイプ・マテリアル・ペイント範囲だけ固定。</span></p>
+    <p>Lock BlendShape, Material slot, Bone weight, or painted mask regions while reducing everything else.<br><span lang="ja">ブレンドシェイプ・マテリアル・ボーンウェイト・ペイント範囲だけ固定。</span></p>
   </div>
   <div class="feat">
     <div class="feat-art" aria-hidden="true">
@@ -443,13 +443,13 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
   <p>The main additions in Meshia Kai are <strong>FA-QEM</strong> (the default),
   <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
   <strong>per-mesh shape, deformation, and protected-area masks</strong>
-  (painted texture, BlendShape, and material slots), and
+  (painted texture, BlendShape, material slots, and bone weights), and
   <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
   Reduce avatar polygon counts while keeping existing textures and materials,
   and fit your triangle budget while respecting each mesh's chosen protections.</p>
   <p class="ja" lang="ja">Meshia 改の主な追加機能は、<strong>FA-QEM</strong>（標準）、
   <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
-  <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット）、
+  <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）、
   <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
   既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、
   各メッシュで選択した保護を維持しながら目標三角形数に近づくよう配分を調整します。</p>
