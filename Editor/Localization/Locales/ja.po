@@ -1554,6 +1554,13 @@ msgstr "非表示の切替対象メッシュ（Meshia未登録）"
 msgid "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion)."
 msgstr "{0}: 元メッシュ {1:N0} 三角形（非表示の切替対象。ビルド分析で最終的な出力を確認します）。"
 
+msgid "Original Meshia"
+msgstr "本家 Meshia"
+
+msgid "[Prefab-owned: old component disabled; open '{0}' to remove]"
+msgstr "[Prefab 内: 旧コンポーネントを無効化済み。削除するには '{0}' を開いてください]"
+
+
 
 
 

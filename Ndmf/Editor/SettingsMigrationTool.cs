@@ -434,7 +434,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             string destinationLabel,
             bool isMeshiaKai1x)
         {
-            var sourceTag = isMeshiaKai1x ? "Meshia Kai 1.x" : "Original Meshia";
+            var sourceTag = isMeshiaKai1x ? "Meshia Kai 1.x" : Tr("Original Meshia");
             if (CanDestroyComponentInCurrentContext(old))
             {
                 Undo.DestroyObjectImmediate(old);
@@ -447,7 +447,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             EditorUtility.SetDirty(old);
             summary.PrefabDisabledCount++;
             var prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(old);
-            summary.Report.AppendLine($"  • {hierarchyPath} ({sourceTag}) → {destinationLabel} [Prefab-owned: old component disabled; open '{prefabPath}' to remove]");
+            var prefabNote = Format("[Prefab-owned: old component disabled; open '{0}' to remove]", prefabPath);
+            summary.Report.AppendLine($"  • {hierarchyPath} ({sourceTag}) → {destinationLabel} {prefabNote}");
             return false;
         }
 

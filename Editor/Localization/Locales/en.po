@@ -1559,6 +1559,13 @@ msgstr "Inactive toggleable meshes (not in Meshia)"
 msgid "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion)."
 msgstr "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion)."
 
+msgid "Original Meshia"
+msgstr "Original Meshia"
+
+msgid "[Prefab-owned: old component disabled; open '{0}' to remove]"
+msgstr "[Prefab-owned: old component disabled; open '{0}' to remove]"
+
+
 
 
 
