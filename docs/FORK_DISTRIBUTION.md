@@ -25,28 +25,33 @@ Starting in 1.4.0, Meshia Kai ships under its own independent package ID (`io.gi
 ## Switching an existing project
 
 1. Back up the complete Unity project, including scenes, prefabs, and Packages.
-   Close Unity before changing packages.
-2. Add the fork feed and install the stable release. Prerelease packages do not
-   need to be enabled for `1.0.0`; that setting is only needed for beta versions.
+2. Add the fork feed (`https://drcain1.github.io/Meshia.MeshSimplification/vpm/index.json`) and install **Meshia Kai** (`io.github.drcain1.meshia-kai`).
 3. Add `https://vpm.anatawa12.com/vpm.json` for the required localization package.
    Avatar integration also needs NDMF; cascading avatar features need Modular
    Avatar. Both are available through `https://vpm.nadena.dev/vpm.json`.
    These integrations remain optional for the core mesh library. LAC and Avatar
    Optimizer remain optional integrations, with no added package dependencies.
-4. Install the fork and confirm that upstream Meshia is removed. If the old copy
-   was installed through a Git URL or a local path, remove that entry through the
-   appropriate package manager while Unity is closed. Check both
-   `Packages/manifest.json` and `Packages/vpm-manifest.json`. Do not leave both IDs,
-   embedded package folders, or an older Assets copy in the same project.
-5. Reopen Unity and verify compilation, component references on scenes/prefabs,
-   inspector styling, and a representative NDMF avatar build. Preserve the backup
-   until those checks pass. Retained GUIDs reduce migration risk but are not proof
-   that every historical component or serialized setting is compatible.
+4. Starting in `1.4.0`, `io.github.drcain1.meshia-kai` uses independent C# namespaces
+   (`MeshiaKai.MeshSimplification.*`), assembly names, and Unity asset GUIDs, so it
+   can be installed **side-by-side** alongside Ram.Type-0's upstream Meshia or
+   legacy Meshia Kai `1.0–1.3.8` (`io.github.drcain1.meshia.mesh-simplification`)
+   without compile or GUID collisions.
+5. Reopen Unity and migrate existing components in place via the Inspector header
+   migration button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`.
+   The migration tool copies settings, renderer references, target counts, protection
+   options, and Protected Areas with full Undo support, and disables/removes the old
+   component so both simplifiers never run on the same avatar at build time.
+6. Verify compilation, migrated components on scenes/prefabs, and a representative
+   NDMF avatar build. Once every avatar in the project has been migrated, you may
+   optionally uninstall the legacy package. Preserve your backup until verification
+   passes.
 
-To return to upstream, close Unity, remove the fork, and install upstream explicitly.
-Fork-only components or settings may not be understood by upstream. Restore the
-backup when needed; do not promise lossless downgrade of fork-created content.
-Packages that depend on upstream's ID must be assessed separately before switching.
+To return to upstream or legacy Meshia Kai `1.3.x`, keep or reinstall that package
+and disable or remove the `MeshiaKai` components. Fork-only settings introduced in
+`1.4.0` are not understood by upstream. Restore the backup when needed; do not
+promise lossless downgrade of fork-created content. Packages that depend on
+upstream's ID can coexist with `io.github.drcain1.meshia-kai` without blocking
+installation.
 
 ## Publication prerequisites
 
@@ -110,6 +115,29 @@ Any additional protection should be an explicit per-mesh choice with clear
 budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
+
+Version `1.4.0` (in progress on `feat/1.4.0`, `package.json` version held at `1.3.8` until release) introduces independent VPM package identity and side-by-side coexistence, non-Read/Write Editor mesh support, role-weighted Auto Adjust budgeting, synchronized seam-group collapse, active rest blendshape awareness, cross-layer proximity deviation caps, sampled bent-pose FA-QEM joint simplification, inactive toggleable renderer discovery hints, and an automated visual regression harness:
+
+- **Automated Visual Regression Harness (`Editor/Tests/VisualRegression/`)**:
+  9 deterministic code-generated synthetic fixtures (split UV seams, mirrored/tiled UV patches, double-walled skirts, nested layers at 0.5/2.0/5.0 mm, skinned bendable tube with active blendshape, small eyelet ring, and open strap tip) with isolated offscreen preview rendering, baseline metrics (`baseline-1.3.8.json`), and automatic exclusion from VPM release archives (`vpm.py`).
+- **Independent Package ID, Side-by-Side Coexistence & Migration Tool (`package.json`, `*.asmdef`, `Ndmf/Editor/SettingsMigrationTool.cs`)**:
+  migrated to `io.github.drcain1.meshia-kai`, `MeshiaKai.*` namespaces/assemblies, and regenerated `.meta` GUIDs (0 collisions against `1.3.8`); removed `legacyPackages` so Meshia Kai coexists cleanly alongside Ram.Type-0 Meshia and legacy Meshia Kai `1.0–1.3.8`; added live Undo-capable `SettingsMigrationTool` and build-time coexistence conflict warnings.
+- **Non-Read/Write Mesh Support in Unity Editor (`Runtime/MeshDataHelpers.cs`, `Editor/EditorMeshSimplifier.cs`)**:
+  uses `MeshUtility.AcquireReadOnlyMeshData` across Editor, NDMF, preview, mask, and AAO estimator paths so meshes imported with `Read/Write Enabled = false` simplify directly with full skinning and blendshape preservation.
+- **Role-Weighted Auto Adjust Budget Distribution (`AvatarProtectionPreset.cs`, `MeasuredMeshBudget.cs`, `OutputEdit.cs`)**:
+  weights triangle budget allocation across detected avatar roles (Face, Hands, Body, Hair, PhysBone clothing, Limb clothing, Clothing, Rigid accessory) with localized priority tooltips in **Find ways to reduce**.
+- **Synchronized Seam-Group Collapse & True-Border Separation (`Runtime/FaQem/FaQemSeamGroups.cs`, `FaQemOptions.AllowWeldedSeamCollapse`)**:
+  collapses coincident split UV/normal seam partners atomically (`PairedWithNext` replay chains) without opening cracks while keeping true open borders protected (P0a `SplitSeamCylinder @15%` SurfRMS -8.1%, `MirroredTiledUvPatch @15%` SurfRMS -13.0%).
+- **Active Non-Zero Rest BlendShape Awareness (`Runtime/ActiveBlendShapeWeights.cs`, `Runtime/FaQemInputs.cs`, `SimplifyJob.FaQem.cs`)**:
+  evaluates Burst displayed-shape quadrics alongside rest quadrics for active non-zero blendshapes on the renderer, with piecewise-linear multi-frame interpolation, name-based remapping across cut meshes, and full cache/preview/build/replay parity (P0a `SkinnedBendableTube` `SlimFit=100% @30%`: `BlendShapeRms` -16.3%, `ActiveBlendShapeNormal` mean px -6.1%). Also converted `FaQemReplayCache.Key` and `AnalysisBuildSession.OutputKey` to immutable reference types to eliminate large struct stack copies.
+- **Cross-Layer Proximity Deviation Caps (`Runtime/PerVertexDeviationLimits.cs`, `Ndmf/Editor/LayerProximityProtection.cs`, `AvoidLayerClipping`)**:
+  computes pure-math world-space inter-layer gaps (zero `GameObject`s, zero `BakeMesh`, works on non-Read/Write meshes) and enforces quantized per-vertex tolerances in `FaQemSurfaceEnvelope` for neighboring active layers within 4 mm (P0a `NestedLayers_0_5mm @30%`: poke-through pixels -82.2% front / -78.6% oblique, `SurfaceRms` -75.0%; `NestedLayers_2_0mm @30%`: `SurfaceRms` -40.9%, 0 poke-through px).
+- **Sampled Bent-Pose QEM (`Runtime/SampledPoseData.cs`, `Ndmf/Editor/HumanoidPoseSampler.cs`, `PoseAwareJointSimplification`)**:
+  samples 2 representative bent humanoid poses via a hidden skeleton mirror (with hierarchy-change suppression, MA `MergeArmature` resolution, and zero-overhead single-bone rigid skip), blending Burst bent-pose quadrics and a bent-pose normal inversion guard (`WillFaQemPoseFlip`) into FA-QEM (P0a `SkinnedBendableTube`: `AvatarInitial @50%/30%/15%` `PoseRms` -59.8% / -64.4% / -59.9% and `BentPoseNormal` px -73.5% / -69.6% / -6.2%; `Conservative` `PoseRms` -23.0% / `BentPoseNormal` -35.7%; `Extreme` `PoseRms` -27% to -43% / `BentPoseNormal` -11% to -52%; bit-exact Burst vs Managed parity).
+- **Selective P6 Polish (`MeshiaCascadingAvatarMeshSimplifierEditor.Guidance.cs`)**:
+  added non-destructive **Inactive toggleable meshes (not in Meshia)** hints in **Find ways to reduce** for inactive renderers referenced by MA `ObjectToggle` or VRCFury (excluding `EditorOnly`, `DeleteDuringUpload`, and unreferenced backups); evaluated and intentionally deferred `RemoveMeshInBox`/`RemoveMeshByMask` pre-cutting (non-closed boundaries risk count drift) and small-part triangle floors (P0a `SmallEyeletRing` already retains 48–72% of eyelet triangles at 50%/30% and 80–228 tris at 15% under FA-QEM inverse-area weighting).
+
+Validation: Unity `2022.3.22f1` with Burst enabled compiled with 0 errors and 0 warnings in `Meshia_Test` (coexisting live alongside legacy `io.github.drcain1.meshia.mesh-simplification` 1.3.8) and passed **601 / 601** EditMode tests across all 3 test assemblies (`MeshiaKai.MeshSimplification.Runtime.Tests`: **226 / 226**, `MeshiaKai.MeshSimplification.Ndmf.Editor.Tests`: **372 / 372**, `MeshiaKai.MeshSimplification.VisualRegression.Tests`: **3 / 3**, 0 skipped). EN/JA localization verified **515 / 515** keys with 0 duplicates and 0 missing entries. `python -m unittest` passed **16 / 16** VPM distribution tests, and `vpm.py release-check` + `vpm.py pack` passed with 0 leaked test/VisualRegression/binary payloads in the packaged VPM ZIP.
 
 Version `1.3.8` fixes an infinite NDMF preview rebuild / "Updating preview"
 flicker loop introduced in `1.3.7` on avatars using Modular Avatar

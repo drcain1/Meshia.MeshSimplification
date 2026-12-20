@@ -41,4 +41,6 @@ MeshSimplifier.Simplify(originalMesh, target, options, simplifiedMesh);
 4~5を繰り返すことで一つのメッシュの複数のLODを生成することができます。
 
 
-[`MeshSimplifier.SimplifyAsync`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_SimplifyAsync_Mesh_MeshiaKai_MeshSimplification_MeshSimplificationTarget_MeshiaKai_MeshSimplification_MeshSimplifierOptions_Mesh_System_Threading_CancellationToken_)の実装や、[テストコード](https://github.com/RamType0/MeshiaKai.MeshSimplification/blob/d2ab9e170db6f7c6bbf693dd205415178a06c857/Runtime/Tests/MeshSimplifierTests.cs#L42)も参考になるでしょう。
+Unity エディター上で Read/Write が無効なメッシュを軽量化する場合は [`EditorMeshSimplifier`](~/api/MeshiaKai.MeshSimplification.Editor.EditorMeshSimplifier.html) を使用してください。FA-QEM の補助入力（有効なブレンドシェイプ・頂点ごとの許容誤差上限・サンプル済み曲げポーズ）は [`FaQemInputs`](~/api/MeshiaKai.MeshSimplification.FaQemInputs.html) で渡せます。
+
+[`MeshSimplifier.SimplifyAsync`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_SimplifyAsync_Mesh_MeshiaKai_MeshSimplification_MeshSimplificationTarget_MeshiaKai_MeshSimplification_MeshSimplifierOptions_Mesh_System_Threading_CancellationToken_)の実装や、[テストコード](https://github.com/RamType0/Meshia.MeshSimplification/blob/d2ab9e170db6f7c6bbf693dd205415178a06c857/Runtime/Tests/MeshSimplifierTests.cs#L42)も参考になるでしょう。

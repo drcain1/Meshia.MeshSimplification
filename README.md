@@ -24,10 +24,10 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 
 ### What this fork adds
 
-- **FA-QEM simplification with texture-mapping preservation** to help clothing patterns and shading details survive reduction.
-- **A shared avatar triangle budget**, with automatic allocation based on actual NDMF build measurements and manual control over each mesh.
+- **FA-QEM simplification with texture-mapping, seam, blendshape, pose, and layer awareness** to preserve clothing patterns, shading details, split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
+- **A shared avatar triangle budget with role-weighted Auto Adjust**, giving faces, hands, bodies, hair, and PhysBone clothing higher priority than rigid accessories based on actual NDMF build measurements, plus manual control over each mesh and non-destructive hints for inactive toggleable meshes.
 - **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, material slots, and bone weights).
-- **Support for AAO and Modular Avatar cuts**, plus faster repeated slider edits through reusable FA-QEM previews.
+- **Non-Read/Write mesh support in Unity Editor**, **AAO and Modular Avatar cut preparation**, fast repeated slider edits through reusable FA-QEM previews, and **side-by-side coexistence** with Ram.Type-0's Meshia and Meshia Kai 1.0–1.3.8 via an independent package ID (`io.github.drcain1.meshia-kai`) and built-in settings migration tool.
 
 Meshia keeps the existing material assignments and texture images. It changes geometry and can adjust UV coordinates; it does not bake, resize, or compress textures. Skin weights and blendshapes are carried through simplification, but their appearance can change, so check expressions and movement as well as the resting pose.
 
@@ -41,7 +41,7 @@ Use **Unity 2022.3 or later**. For VRChat projects, use the editor version suppo
    - [nadena](https://vpm.nadena.dev/vpm.json) for **NDMF** and **Modular Avatar**, used by the avatar workflow below.
 3. Install **Meshia Kai**.
 
-This package replaces upstream Meshia. Keep only one variant installed, and back up an existing project before switching. See the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
+Meshia Kai 1.4+ uses its own package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), and Unity asset GUIDs, so it **coexists cleanly alongside upstream Meshia and legacy Meshia Kai 1.0–1.3.8** while you migrate existing avatars in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Back up an existing project before migrating, and see the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
 
 For Git/UPM installs, install the VPM dependencies separately: Unity Package Manager does not resolve `vpmDependencies`.
 
@@ -77,7 +77,7 @@ Use each row's controls to tune the result:
 
 With **Auto Adjust** on, lowering a slider returns allocation to other unlocked meshes; raising it takes allocation from them. Undo restores the edit and redistribution together. FA-QEM reuses cached simplification sequences across slider edits, preview, and Analyze Build verification passes, though the first edit or a change to cuts or protections may take longer.
 
-**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it stops early once remaining headroom is exhausted, restores the starting allocations, and reports the lowest reachable total. Use **Find ways to reduce** to review the largest contributors, unmapped surviving meshes (with **Add to Meshia** for scene-backed meshes), and protection-floor hints. Turning a protection off is always a separate choice.
+**The budget is a goal, not a guaranteed result.** Analyze Build may run several verification builds. Auto Adjust weights budget reductions by detected mesh role (protecting faces, hands, bodies, hair, and PhysBone clothing more strongly than general clothing and rigid accessories). It respects exclusions, locks, and protections; if automatic fitting cannot reach the target range, it stops early once remaining headroom is exhausted, restores the starting allocations, and reports the lowest reachable total. Use **Find ways to reduce** to review the largest contributors, unmapped surviving meshes or inactive toggleable meshes (with **Add to Meshia** for scene-backed meshes), and protection-floor hints. Turning a protection off is always a separate choice.
 
 ### Presets and protection
 
@@ -132,9 +132,12 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 
 #### Shape and movement
 
-- **Preserve Border Edges** helps keep open edges such as hems, necklines, and hair-card outlines intact. **Lock Coincident Split Vertices** helps prevent cracks at split seams. Both start on.
+- **Preserve Border Edges** helps keep open edges such as hems, necklines, and hair-card outlines intact. **Lock Coincident Split Vertices** helps prevent cracks at split seams. Both start on. Under **FA-QEM Options**, **Allow Synchronized Seam Collapse** lets FA-QEM collapse coincident UV/normal seam partners together without opening cracks while keeping true open borders protected.
 - **Maximum Surface Deviation** limits movement away from the original surface. Start at **0.0005** if a mesh develops holes or dents. Smaller positive values protect more; larger values allow more change. **0 disables this limit.** Values are relative to each mesh's size, so one value will not suit every mesh.
+- **Avoid clipping between layers** (on the cascading avatar component; enabled by default for new components) measures world-space gaps to neighboring active avatar meshes and automatically tightens FA-QEM surface deviation per vertex wherever layers sit within 4 mm, reducing poke-through on tight layered outfits.
+- **Pose-aware joint simplification** (on the cascading avatar component; enabled by default for new components) samples representative bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers, and FA-QEM also accounts for non-zero rest blendshapes active on the renderer.
 - **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
+- **Non-Read/Write meshes** are supported automatically in the Unity Editor and NDMF pipeline without requiring `Read/Write Enabled` on imported FBX assets.
 
 Tighter protection can leave more triangles than requested. Give a sensitive mesh more of the budget and reduce another one instead. Check moving poses: an acceptable resting shape does not prove that a knee, elbow, or expression will deform well.
 
@@ -178,10 +181,10 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 
 ### このフォークの追加機能
 
-- **テクスチャの歪みを抑える FA-QEM**：軽量化した際に UV のずれで服のテクスチャの模様や陰影が崩れるのを抑えます。
-- **アバター全体の三角形数を配分**：NDMF ビルドの実測値を使って自動調整し、メッシュごとの手動調整もできます。
+- **テクスチャ・シーム・ブレンドシェイプ・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
+- **ロール優先度付きのアバター全体予算配分**：NDMF ビルドの実測値を使い、顔・手・素体・髪・揺れもの衣装を剛体アクセサリより優先して自動調整し、メッシュごとの手動調整や非表示の切替対象メッシュの検出ヒントも備えています。
 - **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）で部分的な保護ができます。
-- **AAO・Modular Avatar のカットに対応**：FA-QEM のプレビューでは計算結果を再利用し、繰り返しのスライダー操作を高速化しています。
+- **Read/Write 無効メッシュ対応・AAO/MA カット対応・旧版との共存**：Unity エディター上で `Read/Write` がオフのメッシュをそのまま処理でき、FA-QEM のプレビュー再利用で高速に操作できます。独立したパッケージ ID（`io.github.drcain1.meshia-kai`）と内蔵の設定移行ツールにより、元の Meshia や Meshia 改 1.0–1.3.8 と共存しながら安全に移行できます。
 
 元のマテリアルの割り当てとテクスチャ画像を使います。形状や UV 座標は変わることがありますが、テクスチャのベイク・縮小・圧縮は行いません。ボーンウェイトやブレンドシェイプも引き継ぎますが、見た目が変わる場合があるため、静止状態だけでなく表情や動きも確認してください。
 
@@ -195,7 +198,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
    - [nadena](https://vpm.nadena.dev/vpm.json)：以下のアバター向け手順で使う **NDMF** と **Modular Avatar**。
 3. **Meshia Kai**（Meshia 改）をインストールします。
 
-このパッケージは元の Meshia を置き換えます。両方を同時に導入せず、既存のプロジェクトでは切り替える前にバックアップしてください。詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
+Meshia 改 1.4 以降は独立したパッケージ ID（`io.github.drcain1.meshia-kai`）、名前空間（`MeshiaKai.MeshSimplification.*`）、アセット GUID を使用するため、**元の Meshia や旧 Meshia 改 1.0–1.3.8 と同じプロジェクトに共存**できます。既存アバターの設定はインスペクター上部のボタンまたは `Tools > Meshia Kai > Migrate old settings (selected hierarchy)` から移行してください（ビルド時に新旧両方のコンポーネントを同じアバター上で有効のままにしないでください）。移行前にプロジェクトをバックアップし、詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
 
 Git / UPM から導入する場合、VPM の依存パッケージは別途インストールしてください。Unity Package Manager は `vpmDependencies` を自動解決しません。
 
@@ -231,7 +234,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 **自動調整** がオンの場合、スライダーを下げると他の固定されていないメッシュへ配分を戻し、上げると他のメッシュから配分を移します。「元に戻す」で編集と再配分をまとめて取り消せます。FA-QEM はスライダー操作・プレビュー・ビルド解析の検証パス間で計算結果を再利用しますが、初回やカット・保護設定を変えた後は時間がかかる場合があります。
 
-**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は削減余地が尽きた時点で早期に終了して開始時の配分に戻し、到達可能な最小三角形数を案内します。**削減方法を確認** で三角形数の多いメッシュ、Meshia に未登録のまま残っているメッシュ（シーン上のメッシュは **Meshiaに追加** から追加可能）、保護による削減下限のヒントを確認できます。保護を自動で解除することはありません。
+**目標数まで必ず減らせるわけではありません。** ビルド解析では複数回の検証ビルドを行う場合があります。自動調整はメッシュのロール（顔・手・素体・髪・揺れもの衣装・一般衣装・剛体アクセサリ）に応じた重みで予算を配分します。対象外・固定・保護の設定は維持し、自動調整で目標範囲に届かない場合は削減余地が尽きた時点で早期に終了して開始時の配分に戻し、到達可能な最小三角形数を案内します。**削減方法を確認** で三角形数の多いメッシュ、Meshia に未登録のまま残っているメッシュや非表示の切替対象メッシュ（シーン上のメッシュは **Meshiaに追加** から追加可能）、保護による削減下限のヒントを確認できます。保護を自動で解除することはありません。
 
 ### プリセットと保護
 
@@ -286,9 +289,12 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 #### 形状と動き
 
-- **境界エッジを保持** は、裾・襟ぐり・板状の髪などの開いた境界を保ちます。**同じ位置にある分離頂点の固定** は、分離したシームに亀裂ができるのを抑えます。どちらも初期値はオンです。
+- **境界エッジを保持** は、裾・襟ぐり・板状の髪などの開いた境界を保ちます。**同じ位置にある分離頂点の固定** は、分離したシームに亀裂ができるのを抑えます。どちらも初期値はオンです。**FA-QEM 設定** の **シームの同期折りたたみを有効化** を使うと、真の開放境界を守ったまま UV・法線シームのペアを隙間なく同時に折りたためます。
 - **元の表面からのずれの上限（Maximum Surface Deviation）** は、元の表面からの移動を制限します。穴やへこみができる場合は **0.0005** を目安にしてください。小さい正の値ほど厳しく、大きい値ほど変化を許容します。**0 は制限なし**です。メッシュの大きさに対する比率なので、同じ値がすべてのメッシュに適するわけではありません。
+- **重ね着の貫通を防止**（アバター軽量化コンポーネント設定、新規コンポーネントでは既定オン）は、他の有効なアバターメッシュと 4 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を自動で引き締め、密着した重ね着の貫通を抑えます。
+- **ポーズ考慮の関節軽量化**（アバター軽量化コンポーネント設定、新規コンポーネントでは既定オン）は、肘・膝・手首・股関節・指などを曲げた代表的なヒューマノイドポーズを参照して FA-QEM の辺の折りたたみを誘導します。また、レンダラー上で有効になっている 0 以外のブレンドシェイプ形状も自動で考慮します。
 - **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
+- **Read/Write 無効メッシュ** も、Unity エディターおよび NDMF ビルド上で FBX の `Read/Write` をオンにすることなく自動で処理できます。
 
 保護を強めると、指定した数より多くの三角形が残る場合があります。崩れやすいメッシュには多めに配分し、別のメッシュで削減量を確保してください。静止状態で問題なくても、膝・肘・表情を動かした状態で確認が必要です。
 
@@ -331,7 +337,7 @@ Start from `MeshSimplifierOptions.Default` and provide a separate destination me
 `MeshSimplifierOptions.Default` から設定を作り、出力先には別のメッシュを用意します。レポートで実際の出力数と、目標に到達したか、制約により削減が止まったかを確認できます。
 
 ```csharp
-using Meshia.MeshSimplification;
+using MeshiaKai.MeshSimplification;
 using UnityEngine;
 
 var options = MeshSimplifierOptions.Default;
@@ -349,9 +355,9 @@ Debug.Log($"Triangles: {report.InputTriangleCount} → {report.OutputTriangleCou
           $"result: {report.FaQemTermination}");
 ```
 
-The same target works with `Simplify`, `SimplifyAsync`, and `SimplifyBatch`. Release generated meshes when no longer needed. Avatar-specific automatic protection is resolved by NDMF; direct API callers must configure skinning protection themselves.
+The same target works with `Simplify`, `SimplifyAsync`, and `SimplifyBatch` (and `EditorMeshSimplifier` in the Unity Editor when simplifying non-Read/Write meshes). Optional FA-QEM auxiliary inputs (active blendshape weights, per-vertex deviation limits, and sampled bent-pose matrices) can be passed via `FaQemInputs`. Release generated meshes when no longer needed. Avatar-specific automatic protection is resolved by NDMF; direct API callers must configure skinning protection themselves.
 
-同じターゲットを `Simplify`、`SimplifyAsync`、`SimplifyBatch` に渡せます。生成したメッシュが不要になったら解放してください。アバター向けの自動保護は NDMF が判定するため、API から直接使う場合はスキニング保護を設定する必要があります。
+同じターゲットを `Simplify`、`SimplifyAsync`、`SimplifyBatch`（Unity エディター上で Read/Write 無効メッシュを扱う場合は `EditorMeshSimplifier`）に渡せます。FA-QEM の補助入力（有効なブレンドシェイプ・頂点ごとの許容誤差上限・サンプル済み曲げポーズ）は `FaQemInputs` で渡せます。生成したメッシュが不要になったら解放してください。アバター向けの自動保護は NDMF が判定するため、API から直接使う場合はスキニング保護を設定する必要があります。
 
 ## Credits and license / クレジット・ライセンス
 
