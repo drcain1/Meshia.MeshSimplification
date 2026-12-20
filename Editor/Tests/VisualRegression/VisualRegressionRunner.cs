@@ -132,7 +132,8 @@ namespace MeshiaKai.MeshSimplification.VisualRegression
             FixtureCase fixture,
             float targetRatio,
             MeshSimplifierOptions options,
-            string? reportDir = null)
+            string? reportDir = null,
+            FaQemInputs? faQemInputs = null)
         {
             var sourceTriCount = fixture.PrimaryMesh.triangles.Length / 3;
             var requestedTris = Math.Max(4, Mathf.RoundToInt(sourceTriCount * targetRatio));
@@ -145,7 +146,7 @@ namespace MeshiaKai.MeshSimplification.VisualRegression
             var output = new Mesh { name = fixture.Name + "_Simplified", hideFlags = HideFlags.HideAndDontSave };
             try
             {
-                var report = MeshSimplifier.SimplifyWithReport(fixture.PrimaryMesh, target, options, output);
+                var report = MeshSimplifier.SimplifyWithReport(fixture.PrimaryMesh, target, options, null, output, null, faQemInputs);
 
                 var geom = VisualRegressionMetrics.ComputeGeometryMetrics(
                     fixture.PrimaryMesh,

@@ -2177,7 +2177,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 
                 // Warm-cache miss for target2: TryReuseOutput computes full key once; StoreOutput reuses it without a second pass.
                 Assert.IsFalse(session.TryReuseOutput(source, target2, options, null, null, out var warmMissKey, out _, out _));
-                Assert.IsTrue(warmMissKey.HasValue);
+                Assert.IsNotNull(warmMissKey);
                 session.StoreOutput(source, target2, options, null, null, simplified2, null, warmMissKey);
                 Assert.AreEqual(callsAfterWarmup + 1, session.FullOutputFingerprintCallCount,
                     "Warm-cache miss must compute the blendshape fingerprint exactly once across lookup and store.");
@@ -2669,8 +2669,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             var prevSession = NdmfPlugin.ActiveAnalysisSession;
             FaQemCountProfile recordedProfile = null;
             Mesh generatedOutput = null;
-            Action<GameObject, Renderer, Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray, Mesh, FaQemCountProfile, ProtectedVertexSelection> onMeasured =
-                (_, _, _, _, _, _, simplified, profile, _) =>
+            Action<GameObject, Renderer, Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray, Mesh, FaQemCountProfile, ProtectedVertexSelection, FaQemInputs> onMeasured =
+                (_, _, _, _, _, _, simplified, profile, _, _) =>
                 {
                     generatedOutput = simplified;
                     recordedProfile = profile;

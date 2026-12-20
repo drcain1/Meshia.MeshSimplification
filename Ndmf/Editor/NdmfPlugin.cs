@@ -20,14 +20,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
     {
         // Analysis subscribes only while building its own transient avatar clone.
         internal static event System.Action<GameObject, Renderer, Mesh, MeshSimplificationTarget,
-            MeshSimplifierOptions, BitArray?, Mesh, FaQemCountProfile?, ProtectedVertexSelection?>? MeshMeasured;
+            MeshSimplifierOptions, BitArray?, Mesh, FaQemCountProfile?, ProtectedVertexSelection?, FaQemInputs?>? MeshMeasured;
         internal static AnalysisBuildSession? ActiveAnalysisSession;
 
         // Scoped to one Analyze Build run so verification builds clone unchanged
         // simplified meshes directly (~1 ms) while keeping fresh assets isolated.
         internal sealed class AnalysisBuildSession : IDisposable
         {
-            internal readonly struct OutputKey : IEquatable<OutputKey>
+            internal sealed class OutputKey : IEquatable<OutputKey>
             {
                 private readonly MeshContentFingerprint fullHash;
                 private readonly MeshSimplificationTarget target;
@@ -37,21 +37,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 internal OutputKey(
                     MeshContentFingerprint fullHash,
                     MeshSimplificationTarget target,
-                    MeshSimplifierOptions options,
+                    in MeshSimplifierOptions options,
                     BitArray? preserveBones,
-                    ProtectedVertexSelection? protection)
+                    ProtectedVertexSelection? protection,
+                    FaQemInputs? faQemInputs = null)
                 {
                     this.fullHash = fullHash;
                     this.target = target;
-                    replayKey = new FaQemReplayCache.Key(fullHash, options, preserveBones, protection);
+                    replayKey = new FaQemReplayCache.Key(fullHash, in options, preserveBones, protection, faQemInputs);
                     hash = HashCode.Combine(fullHash, target.Kind, target.Value, replayKey);
                 }
 
-                public bool Equals(OutputKey other)
-                    => hash == other.hash &&
-                       fullHash == other.fullHash &&
-                       target.Equals(other.target) &&
-                       replayKey.Equals(other.replayKey);
+                public bool Equals(OutputKey? other)
+                    => ReferenceEquals(this, other) ||
+                       (other != null &&
+                        hash == other.hash &&
+                        fullHash == other.fullHash &&
+                        target.Equals(other.target) &&
+                        replayKey.Equals(other.replayKey));
 
                 public override bool Equals(object? obj) => obj is OutputKey other && Equals(other);
                 public override int GetHashCode() => hash;
@@ -92,30 +95,32 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Mesh source,
                 MeshContentFingerprint geometryHash,
                 MeshSimplificationTarget target,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 out Mesh clonedOutput,
-                out FaQemCountProfile? profile)
-                => TryReuseOutput(source, geometryHash, target, options, preserveBones, protection,
-                    out _, out clonedOutput, out profile);
+                out FaQemCountProfile? profile,
+                FaQemInputs? faQemInputs = null)
+                => TryReuseOutput(source, geometryHash, target, in options, preserveBones, protection,
+                    out _, out clonedOutput, out profile, faQemInputs);
 
             internal bool TryReuseOutput(
                 Mesh source,
                 MeshContentFingerprint geometryHash,
                 MeshSimplificationTarget target,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 out OutputKey? computedKey,
                 out Mesh clonedOutput,
-                out FaQemCountProfile? profile)
+                out FaQemCountProfile? profile,
+                FaQemInputs? faQemInputs = null)
             {
                 computedKey = null;
                 clonedOutput = null!;
                 profile = null;
                 if (disposed || !CacheOutputs || outputs.Count == 0) return false;
-                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs);
                 computedKey = key;
                 if (!outputs.TryGetValue(key, out var cached) || cached.Mesh == null) return false;
                 clonedOutput = UnityEngine.Object.Instantiate(cached.Mesh);
@@ -128,40 +133,43 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal bool TryReuseOutput(
                 Mesh source,
                 MeshSimplificationTarget target,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 out OutputKey? computedKey,
                 out Mesh clonedOutput,
-                out FaQemCountProfile? profile)
-                => TryReuseOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, options, preserveBones, protection,
-                    out computedKey, out clonedOutput, out profile);
+                out FaQemCountProfile? profile,
+                FaQemInputs? faQemInputs = null)
+                => TryReuseOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, in options, preserveBones, protection,
+                    out computedKey, out clonedOutput, out profile, faQemInputs);
 
             internal void StoreOutput(
                 Mesh source,
                 MeshSimplificationTarget target,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 Mesh simplified,
                 FaQemCountProfile? profile,
-                OutputKey? precomputedKey = null)
-                => StoreOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, options, preserveBones, protection,
-                    simplified, profile, precomputedKey);
+                OutputKey? precomputedKey = null,
+                FaQemInputs? faQemInputs = null)
+                => StoreOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, in options, preserveBones, protection,
+                    simplified, profile, precomputedKey, faQemInputs);
 
             internal void StoreOutput(
                 Mesh source,
                 MeshContentFingerprint geometryHash,
                 MeshSimplificationTarget target,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
                 ProtectedVertexSelection? protection,
                 Mesh simplified,
                 FaQemCountProfile? profile,
-                OutputKey? precomputedKey = null)
+                OutputKey? precomputedKey = null,
+                FaQemInputs? faQemInputs = null)
             {
                 if (disposed || !CacheOutputs || simplified == null) return;
-                var key = precomputedKey ?? new OutputKey(ResolveFullHash(source, geometryHash), target, options, preserveBones, protection);
+                var key = precomputedKey ?? new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs);
                 if (outputs.TryGetValue(key, out var existing) && existing.Mesh != null)
                     UnityEngine.Object.DestroyImmediate(existing.Mesh);
                 var template = UnityEngine.Object.Instantiate(simplified);
@@ -187,6 +195,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal readonly Renderer Renderer;
             internal readonly Mesh Source;
             internal readonly ProtectedVertexSelection? Protection;
+            internal FaQemInputs? FaQemInputs;
             internal readonly Mesh OriginalSource;
             internal readonly CutMeshPreparation Prepared;
             internal readonly MeshSimplificationTarget Target;
@@ -205,6 +214,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     Protection = DecimationMasks.Resolve(renderer, Source, protectedAreas);
                     Target = DecimationMasks.SupportedTarget(target, Source, Protection);
+                    FaQemInputs = Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                        ? MeshSimplification.FaQemInputs.FromActiveBlendShapes(ActiveBlendShapeWeights.FromRenderer(renderer, Source))
+                        : null;
                     Simplified = new Mesh();
                 }
                 catch
@@ -354,10 +366,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     if (batch.Count != 0)
                     {
                         var protections = works.ConvertAll(w => w.Protection);
+                        var faQemInputs = works.ConvertAll(w => w.FaQemInputs);
                         if (MeshMeasured == null)
                         {
                             // Normal builds retain their existing direct simplification path.
-                            MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true);
+                            MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true, faQemInputs: faQemInputs);
                         }
                         else
                         {
@@ -382,7 +395,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     {
                                         var w = works[idx];
                                         if (session!.TryReuseOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
-                                            out var computedKey, out var cloned, out var cachedProfile))
+                                            out var computedKey, out var cloned, out var cachedProfile, w.FaQemInputs))
                                         {
                                             w.ReplaceSimplified(cloned);
                                             return (true, cachedProfile);
@@ -396,9 +409,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     {
                                         var w = works[idx];
                                         session!.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
-                                            w.Simplified, profile, lookupKeys![idx]);
+                                            w.Simplified, profile, lookupKeys![idx], w.FaQemInputs);
                                     },
-                                useMeshUtility: true);
+                                useMeshUtility: true,
+                                faQemInputs: faQemInputs);
                             for (var i = 0; i < works.Count; i++) works[i].CountProfile = profiles[i];
                         }
                     }
@@ -609,7 +623,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static void Commit(BuildContext context, Work work)
         {
             MeshMeasured?.Invoke(context.AvatarRootObject, work.Renderer, work.Source,
-                work.Target, work.Options, work.PreserveBones, work.Simplified, work.CountProfile, work.Protection);
+                work.Target, work.Options, work.PreserveBones, work.Simplified, work.CountProfile, work.Protection, work.FaQemInputs);
             if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                 work.Simplified.GetTriangleCount() > work.Target.Value + 1)
                 Debug.LogWarning(MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.Format(

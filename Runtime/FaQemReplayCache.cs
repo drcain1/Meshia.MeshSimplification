@@ -321,24 +321,30 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        internal readonly struct Key : IEquatable<Key>
+        internal sealed class Key : IEquatable<Key>
         {
             internal readonly MeshContentFingerprint MeshHash;
             internal readonly MeshSimplifierOptions Options;
             private readonly int preserveHash;
             private readonly uint[]? preserveWords;
             private readonly ProtectedVertexSelection? protection;
+            private readonly FaQemInputs? faQemInputs;
+            private readonly ulong activeBlendShapeDeltaHash;
             private readonly int cachedHash;
 
             internal Key(
                 MeshContentFingerprint meshHash,
-                MeshSimplifierOptions options,
+                in MeshSimplifierOptions options,
                 BitArray? preserveBones,
-                ProtectedVertexSelection? protection)
+                ProtectedVertexSelection? protection,
+                FaQemInputs? faQemInputs = null,
+                ulong activeBlendShapeDeltaHash = 0UL)
             {
                 MeshHash = meshHash;
                 Options = options;
                 this.protection = protection;
+                this.faQemInputs = FaQemInputs.Normalize(faQemInputs);
+                this.activeBlendShapeDeltaHash = this.faQemInputs?.ActiveBlendShapes != null ? activeBlendShapeDeltaHash : 0UL;
 
                 // PreserveBorderEdgesBoneIndices is never read when PreserveBorderEdges or
                 // AllowUnsafeGeometry is true, and otherwise only IsSet(bone) is tested
@@ -379,16 +385,20 @@ namespace MeshiaKai.MeshSimplification
                     }
                 }
 
-                cachedHash = HashCode.Combine(meshHash, options, preserveHash, protection);
+                cachedHash = HashCode.Combine(meshHash, options, preserveHash, protection, this.faQemInputs, this.activeBlendShapeDeltaHash);
             }
 
-            public bool Equals(Key other)
+            public bool Equals(Key? other)
             {
-                if (cachedHash != other.cachedHash ||
+                if (ReferenceEquals(this, other)) return true;
+                if (other == null ||
+                    cachedHash != other.cachedHash ||
                     MeshHash != other.MeshHash ||
                     preserveHash != other.preserveHash ||
+                    activeBlendShapeDeltaHash != other.activeBlendShapeDeltaHash ||
                     !Options.Equals(other.Options) ||
-                    !Equals(protection, other.protection))
+                    !Equals(protection, other.protection) ||
+                    !Equals(faQemInputs, other.faQemInputs))
                 {
                     return false;
                 }
@@ -413,7 +423,7 @@ namespace MeshiaKai.MeshSimplification
         private static readonly LinkedList<(Key Key, Entry Value)> Lru = new();
         private static long s_totalBytes;
 
-        internal static bool TryGet(in Key key, out Entry entry)
+        internal static bool TryGet(Key key, out Entry entry)
         {
             lock (Gate)
             {
@@ -432,7 +442,7 @@ namespace MeshiaKai.MeshSimplification
             return false;
         }
 
-        internal static void Store(in Key key, FaQemReplayStep[] steps, FaQemCountProfile counts)
+        internal static void Store(Key key, FaQemReplayStep[] steps, FaQemCountProfile counts)
         {
             var entry = new Entry(steps, counts);
             if (entry.EstimatedBytes > MaxBytes) return;

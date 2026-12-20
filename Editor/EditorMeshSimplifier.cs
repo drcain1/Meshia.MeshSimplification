@@ -25,8 +25,9 @@ namespace MeshiaKai.MeshSimplification.Editor
             MeshSimplifierOptions options,
             BitArray? preserveBorderEdgesBoneIndices,
             Mesh destination,
-            ProtectedVertexSelection? protection = null)
-            => MeshSimplifier.SimplifyWithReportInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true);
+            ProtectedVertexSelection? protection = null,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.SimplifyWithReportInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true, faQemInputs: faQemInputs);
 
         /// <summary>Simplifies a mesh in the Unity Editor and returns a diagnostic report.</summary>
         public static MeshSimplificationReport SimplifyWithReport(
@@ -35,8 +36,9 @@ namespace MeshiaKai.MeshSimplification.Editor
             MeshSimplifierOptions options,
             Mesh destination,
             BitArray? preserveBorderEdgesBoneIndices = null,
-            ProtectedVertexSelection? protection = null)
-            => MeshSimplifier.SimplifyWithReportInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true);
+            ProtectedVertexSelection? protection = null,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.SimplifyWithReportInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true, faQemInputs: faQemInputs);
 
         /// <summary>Simplifies a mesh in the Unity Editor and returns its FA-QEM collapse history.</summary>
         public static FaQemHistory SimplifyWithHistory(
@@ -45,8 +47,9 @@ namespace MeshiaKai.MeshSimplification.Editor
             MeshSimplifierOptions options,
             Mesh destination,
             BitArray? preserveBorderEdgesBoneIndices = null,
-            ProtectedVertexSelection? protection = null)
-            => MeshSimplifier.SimplifyWithHistoryInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true);
+            ProtectedVertexSelection? protection = null,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.SimplifyWithHistoryInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true, faQemInputs: faQemInputs);
 
         /// <summary>Asynchronously simplifies a mesh in the Unity Editor, including non-Read/Write meshes.</summary>
         public static Task SimplifyAsync(
@@ -56,8 +59,9 @@ namespace MeshiaKai.MeshSimplification.Editor
             Mesh destination,
             BitArray? preserveBorderEdgesBoneIndices = null,
             ProtectedVertexSelection? protection = null,
-            CancellationToken cancellationToken = default)
-            => MeshSimplifier.SimplifyAsyncInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true, cancellationToken);
+            CancellationToken cancellationToken = default,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.SimplifyAsyncInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: true, cancellationToken, faQemInputs);
 
         /// <summary>Simplifies a batch of meshes in parallel in the Unity Editor, including non-Read/Write meshes.</summary>
         public static void SimplifyBatch(
@@ -72,8 +76,9 @@ namespace MeshiaKai.MeshSimplification.Editor
         public static void SimplifyBatch(
             IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters,
             IList<FaQemCountProfile?>? countProfiles = null,
-            IReadOnlyList<ProtectedVertexSelection?>? protections = null)
-            => MeshSimplifier.SimplifyBatchInternal(parameters, countProfiles, protections, useMeshUtility: true);
+            IReadOnlyList<ProtectedVertexSelection?>? protections = null,
+            IReadOnlyList<FaQemInputs?>? faQemInputs = null)
+            => MeshSimplifier.SimplifyBatchInternal(parameters, countProfiles, protections, useMeshUtility: true, faQemInputs: faQemInputs);
 
         /// <summary>Measures an FA-QEM count profile in the Unity Editor, including non-Read/Write meshes.</summary>
         public static FaQemCountProfile MeasureFaQemCounts(
@@ -81,8 +86,9 @@ namespace MeshiaKai.MeshSimplification.Editor
             int minimumTarget,
             MeshSimplifierOptions options,
             BitArray? preserveBones = null,
-            ProtectedVertexSelection? protection = null)
-            => MeshSimplifier.MeasureFaQemCounts(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true);
+            ProtectedVertexSelection? protection = null,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.MeasureFaQemCounts(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true, faQemInputs: faQemInputs);
 
         /// <summary>Asynchronously measures an FA-QEM count profile in the Unity Editor, including non-Read/Write meshes.</summary>
         public static Task<FaQemCountProfile> MeasureFaQemCountsAsync(
@@ -91,7 +97,8 @@ namespace MeshiaKai.MeshSimplification.Editor
             MeshSimplifierOptions options,
             BitArray? preserveBones = null,
             ProtectedVertexSelection? protection = null,
-            CancellationToken cancellationToken = default)
-            => MeshSimplifier.MeasureFaQemCountsAsync(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true, cancellationToken);
+            CancellationToken cancellationToken = default,
+            FaQemInputs? faQemInputs = null)
+            => MeshSimplifier.MeasureFaQemCountsAsync(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true, cancellationToken, faQemInputs);
     }
 }

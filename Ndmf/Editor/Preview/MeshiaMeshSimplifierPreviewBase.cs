@@ -121,6 +121,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 for (var i = 0; i < pairs.Length; i++)
                 {
                     var (original, proxy) = pairs[i];
+                    if (original is SkinnedMeshRenderer skinnedOriginal)
+                        context.Observe(skinnedOriginal, r => ActiveBlendShapeWeights.FromRenderer(r), (a, b) => Equals(a, b));
                     var selected = IncludesRenderer(context, group, original);
                     var (target, options, bones) = selected ? QueryTarget(context, group, original, proxy)
                         : (new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
@@ -161,7 +163,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     setting.Protection = DecimationMasks.Resolve(renderers[i], prepared.Inputs[i].Mesh, QueryMasks(context, group, renderers[i]), context);
                     setting.Target = DecimationMasks.SupportedTarget(setting.Target, prepared.Inputs[i].Mesh, setting.Protection);
                     if (setting.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                    {
                         setting.Options = CutOverlapProtection.ApplyResolved(setting.Options, prepared.Protections[i]);
+                        setting.FaQemInputs = FaQemInputs.FromActiveBlendShapes(
+                            ActiveBlendShapeWeights.FromRenderer(pairs[i].Item2, prepared.Inputs[i].Mesh));
+                    }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&
                         previous.Outputs.TryGetValue(renderers[i], out var cached))
@@ -199,7 +205,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         else
                         {
                             await MeshSimplifier.SimplifyAsyncInternal(prepared.Inputs[i].Mesh, setting.Target,
-                                setting.Options, setting.Bones, output.Mesh, setting.Protection, useMeshUtility: true, cancellation.Token);
+                                setting.Options, setting.Bones, output.Mesh, setting.Protection, useMeshUtility: true, cancellation.Token, setting.FaQemInputs);
                         }
                     }
                 }
@@ -298,15 +304,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal readonly bool Selected;
             internal MeshSimplificationTarget Target;
             internal ProtectedVertexSelection? Protection;
+            internal FaQemInputs? FaQemInputs;
             internal MeshSimplifierOptions Options;
             internal readonly BitArray? Bones;
             internal Settings(bool selected, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? bones)
             {
-                Selected = selected; Target = target; Options = options; Protection = null;
+                Selected = selected; Target = target; Options = options; Protection = null; FaQemInputs = null;
                 Bones = bones == null ? null : (BitArray)bones.Clone();
             }
             internal bool Same(Settings other) => Selected == other.Selected && Target == other.Target && SameOptions(other);
-            internal bool SameOptions(Settings other) => Equals(Protection, other.Protection) && Options == other.Options && (Bones == null ? other.Bones == null : other.Bones != null &&
+            internal bool SameOptions(Settings other) => Equals(Protection, other.Protection) && Equals(FaQemInputs, other.FaQemInputs) && Options == other.Options && (Bones == null ? other.Bones == null : other.Bones != null &&
                     Bones.Cast<bool>().SequenceEqual(other.Bones.Cast<bool>()));
         }
 
@@ -422,7 +429,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 var inputMesh = Inputs[index].Mesh;
                 if (inputMesh == null || replayCancellation.IsCancellationRequested)
                     return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
-                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true);
+                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs);
                 replays[index] = (settings, task);
                 return task;
             }

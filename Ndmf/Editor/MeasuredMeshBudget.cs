@@ -192,7 +192,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private FaQemCountProfile? countProfile;
         private readonly Func<FaQemCountProfile>? measureProfile;
         private readonly Func<Task<FaQemCountProfile>>? measureProfileAsync;
-        private readonly (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest;
+        private readonly (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)? batchProfileRequest;
         private Task<FaQemCountProfile>? pendingProfile;
         private int pendingMeasurements;
         private bool disposed;
@@ -213,7 +213,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             FaQemCountProfile? countProfile = null, Func<FaQemCountProfile>? measureProfile = null,
             Func<Task<FaQemCountProfile>>? measureProfileAsync = null,
             SourceVertexRanges cutOverlapVertexRanges = default, bool cutPrepared = false,
-            (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)? batchProfileRequest = null,
+            (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)? batchProfileRequest = null,
             bool allowsProtectedFloorFitting = false,
             int rendererInstanceId = 0, int sourceMeshInstanceId = 0, string? rendererReferencePath = null,
             SourceMeshRevision sourceMeshRevision = default, (ulong H1, ulong H2)? sourceMeshFingerprint = null)
@@ -270,11 +270,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                (countProfile == null || Math.Max(0, requested) < countProfile.MinimumTarget);
 
         internal bool TryGetBatchProfileRequest(
-            out (Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection) request)
+            out (Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs) request)
         {
             if (!disposed && batchProfileRequest is { } spec && spec.Source != null)
             {
-                request = (spec.Source, 0, spec.Options, spec.Bones, spec.Protection);
+                request = (spec.Source, 0, spec.Options, spec.Bones, spec.Protection, spec.Inputs);
                 return true;
             }
             request = default;
@@ -585,7 +585,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Func<bool>? cancel)
         {
             var pendingMeshes = new List<MeasuredMeshResponse>();
-            var requests = new List<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection)>();
+            var requests = new List<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)>();
             for (var i = 0; i < meshes.Count; i++)
             {
                 var mesh = meshes[i];

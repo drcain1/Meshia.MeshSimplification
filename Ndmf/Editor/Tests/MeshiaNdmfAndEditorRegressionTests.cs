@@ -306,6 +306,123 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 LocalizationProvider.CurrentLocale = locale;
             }
         }
+
+        [Test]
+        public void NdmfBuild_UsesActiveBlendShapesAndInvalidatesAnalysisSessionCache()
+        {
+            const int cols = 16;
+            const int rows = 10;
+            var vertCols = cols + 1;
+            var vertRows = rows + 1;
+            var verts = new Vector3[vertCols * vertRows];
+            var deltas = new Vector3[verts.Length];
+            var tris = new int[cols * rows * 6];
+            for (var r = 0; r < vertRows; r++)
+            {
+                var y = (float)r / rows - 0.5f;
+                for (var c = 0; c < vertCols; c++)
+                {
+                    var x = ((float)c / cols - 0.5f) * 2f;
+                    var idx = r * vertCols + c;
+                    verts[idx] = new Vector3(x, y, 0f);
+                    if (x > 0f)
+                        deltas[idx] = new Vector3(0f, 0f, 0.22f * Mathf.Sin(x * Mathf.PI * 2f) * Mathf.Cos(y * Mathf.PI));
+                }
+            }
+            var t = 0;
+            for (var r = 0; r < rows; r++)
+            {
+                for (var c = 0; c < cols; c++)
+                {
+                    var a = r * vertCols + c;
+                    var b = a + 1;
+                    var d = a + vertCols;
+                    var e = d + 1;
+                    tris[t++] = a; tris[t++] = d; tris[t++] = b;
+                    tris[t++] = b; tris[t++] = d; tris[t++] = e;
+                }
+            }
+
+            var source = new Mesh { name = "ActiveBlendShapeNdmfSource" };
+            source.vertices = verts;
+            source.triangles = tris;
+            source.RecalculateNormals();
+            source.RecalculateBounds();
+            source.AddBlendShapeFrame("CurvedRight", 100f, deltas, null, null);
+
+            var avatarOff = new GameObject("AvatarOff", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var avatarOn = new GameObject("AvatarOn", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var prevSession = NdmfPlugin.ActiveAnalysisSession;
+            FaQemInputs? capturedInputsOff = null;
+            FaQemInputs? capturedInputsOn = null;
+            Action<GameObject, Renderer, Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray?, Mesh, FaQemCountProfile?, ProtectedVertexSelection?, FaQemInputs?> onMeasured =
+                (root, _, _, _, _, _, _, _, _, inputs) =>
+                {
+                    if (root == avatarOff) capturedInputsOff = inputs;
+                    else if (root == avatarOn) capturedInputsOn = inputs;
+                };
+            try
+            {
+                SkinnedMeshRenderer SetupAvatar(GameObject root, float weight)
+                {
+                    var go = new GameObject("Body");
+                    go.transform.SetParent(root.transform, false);
+                    var smr = go.AddComponent<SkinnedMeshRenderer>();
+                    smr.sharedMesh = source;
+                    smr.SetBlendShapeWeight(0, weight);
+                    var comp = go.AddComponent<MeshiaMeshSimplifier>();
+                    comp.target = new MeshSimplificationTarget
+                    {
+                        Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                        Value = 110,
+                    };
+                    var opts = MeshSimplifierOptions.Default;
+                    opts.FaQem.MaxSurfaceDeviation = 0f;
+                    opts.FaQem.ExperimentalUvEnabled = false;
+                    comp.options = opts;
+                    return smr;
+                }
+
+                var smrOff = SetupAvatar(avatarOff, 0f);
+                var smrOn = SetupAvatar(avatarOn, 100f);
+
+                using var session = new NdmfPlugin.AnalysisBuildSession(recordFullProfilesForFullDetail: false, cacheOutputs: true);
+                NdmfPlugin.ActiveAnalysisSession = session;
+                NdmfPlugin.MeshMeasured += onMeasured;
+                var simplifyMethod = typeof(NdmfPlugin).GetMethod("Simplify", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+
+                simplifyMethod.Invoke(null, new object[] { new nadena.dev.ndmf.BuildContext(avatarOff, null, false) });
+                simplifyMethod.Invoke(null, new object[] { new nadena.dev.ndmf.BuildContext(avatarOn, null, false) });
+
+                Assert.IsNull(capturedInputsOff);
+                Assert.IsNotNull(capturedInputsOn?.ActiveBlendShapes);
+                Assert.AreEqual(1, capturedInputsOn!.ActiveBlendShapes!.Count);
+                Assert.AreEqual(100f, capturedInputsOn.ActiveBlendShapes[0].Weight, 1e-4f);
+
+                var offVerts = smrOff.sharedMesh!.vertices;
+                var onVerts = smrOn.sharedMesh!.vertices;
+                var offRight = offVerts.Count(v => v.x > 0.05f);
+                var onRight = onVerts.Count(v => v.x > 0.05f);
+                Assert.That(onRight, Is.GreaterThan(offRight),
+                    $"Active blendshape NDMF build must not reuse the weight-0 AnalysisBuildSession cache and must preserve more vertices on the curved half ({onRight} vs {offRight}).");
+            }
+            finally
+            {
+                NdmfPlugin.MeshMeasured -= onMeasured;
+                NdmfPlugin.ActiveAnalysisSession = prevSession;
+                foreach (var root in new[] { avatarOff, avatarOn })
+                {
+                    if (root == null) continue;
+                    foreach (var smr in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                    {
+                        if (smr.sharedMesh != null && smr.sharedMesh != source && !EditorUtility.IsPersistent(smr.sharedMesh))
+                            Object.DestroyImmediate(smr.sharedMesh);
+                    }
+                    Object.DestroyImmediate(root);
+                }
+                Object.DestroyImmediate(source);
+            }
+        }
     }
 }
 #endif

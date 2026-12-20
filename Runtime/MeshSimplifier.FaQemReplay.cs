@@ -24,16 +24,18 @@ namespace MeshiaKai.MeshSimplification
         {
             private readonly Mesh source;
             private readonly ProtectedVertexSelection? protection;
+            private readonly FaQemInputs? faQemInputs;
             private readonly MeshSimplifierOptions options;
             private readonly BitArray? bones;
             private readonly FaQemReplayStep[] steps;
             private readonly bool useMeshUtility;
             internal readonly FaQemCountProfile Counts;
 
-            internal FaQemReplay(Mesh source, MeshSimplifierOptions options, BitArray? bones, FaQemReplayStep[] steps, FaQemCountProfile counts, ProtectedVertexSelection? protection, bool useMeshUtility = false)
+            internal FaQemReplay(Mesh source, MeshSimplifierOptions options, BitArray? bones, FaQemReplayStep[] steps, FaQemCountProfile counts, ProtectedVertexSelection? protection, bool useMeshUtility = false, FaQemInputs? faQemInputs = null)
             {
                 this.source = source;
                 this.protection = protection;
+                this.faQemInputs = FaQemInputs.Normalize(faQemInputs);
                 this.options = options;
                 this.bones = bones;
                 this.steps = steps;
@@ -47,31 +49,34 @@ namespace MeshiaKai.MeshSimplification
                 => SimplifyAsync(source, new MeshSimplificationTarget
                 {
                     Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = target
-                }, options, bones, destination, steps, cancellationToken, protection, useMeshUtility);
+                }, options, bones, destination, steps, cancellationToken, protection, useMeshUtility, faQemInputs);
         }
 
         internal static async Task<FaQemReplay> PrepareFaQemReplayAsync(Mesh source,
             MeshSimplifierOptions options, BitArray? bones = null, ProtectedVertexSelection? protection = null,
-            CancellationToken cancellationToken = default, bool useMeshUtility = false)
+            CancellationToken cancellationToken = default, bool useMeshUtility = false, FaQemInputs? faQemInputs = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var preserved = bones == null ? null : (BitArray)bones.Clone();
             var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 0 };
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, source.vertexCount);
-            var key = new FaQemReplayCache.Key(MeshContentFingerprint.Compute(source, useMeshUtility), options, preserved, protection);
-            if (FaQemReplayCache.TryGet(in key, out var cached))
+            var normalizedInputs = FaQemInputs.Normalize(faQemInputs);
+            normalizedInputs?.Validate(target, source);
+            var deltaHash = ActiveBlendShapeWeights.ComputeDeltaContentHash(source, normalizedInputs?.ActiveBlendShapes);
+            var key = new FaQemReplayCache.Key(MeshContentFingerprint.Compute(source, useMeshUtility), in options, preserved, protection, normalizedInputs, deltaHash);
+            if (FaQemReplayCache.TryGet(key, out var cached))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return new FaQemReplay(source, options, preserved, cached.Steps, cached.Counts, protection, useMeshUtility);
+                return new FaQemReplay(source, options, preserved, cached.Steps, cached.Counts, protection, useMeshUtility, normalizedInputs);
             }
-            using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection, useMeshUtility);
+            using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection, useMeshUtility, normalizedInputs);
             while (!measurement.Pending.IsCompleted) await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             var steps = measurement.CompleteReplay();
             var counts = measurement.Complete();
-            FaQemReplayCache.Store(in key, steps, counts);
-            return new FaQemReplay(source, options, preserved, steps, counts, protection, useMeshUtility);
+            FaQemReplayCache.Store(key, steps, counts);
+            return new FaQemReplay(source, options, preserved, steps, counts, protection, useMeshUtility, normalizedInputs);
         }
     }
 }

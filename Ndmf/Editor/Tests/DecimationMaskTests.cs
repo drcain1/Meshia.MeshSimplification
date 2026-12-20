@@ -1734,7 +1734,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     System.Collections.BitArray? preserveBones,
                     Mesh simplifiedMesh,
                     FaQemCountProfile? profile,
-                    ProtectedVertexSelection? protection)
+                    ProtectedVertexSelection? protection,
+                    FaQemInputs? _)
                 {
                     if (rootObj == built && r.name == "DressMesh")
                     {
