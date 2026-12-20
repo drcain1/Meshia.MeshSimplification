@@ -1541,5 +1541,12 @@ msgstr "Allow Synchronized Seam Collapse"
 msgid "Collapses split UV and normal seams together with their partners while keeping seams closed and protecting true open borders. Requires Lock Coincident Split Vertices."
 msgstr "Collapses split UV and normal seams together with their partners while keeping seams closed and protecting true open borders. Requires Lock Coincident Split Vertices."
 
+msgid "Avoid clipping between layers"
+msgstr "Avoid clipping between layers"
+
+msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
+msgstr "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
+
+
 
 

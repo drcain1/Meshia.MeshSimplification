@@ -44,6 +44,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf
         public List<MeshiaCascadingAvatarMeshSimplifierRendererEntry> Entries = new();
         public int TargetTriangleCount = 70000;
         public bool AutoAdjustEnabled = true;
+        /// <summary>Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm.</summary>
+        public bool AvoidLayerClipping;
         /// <summary>Signed allowance from complete builds: positive reserves budget, negative restores headroom. Never relaxes geometry protection.</summary>
         [HideInInspector] public int BuildTriangleReserve;
 

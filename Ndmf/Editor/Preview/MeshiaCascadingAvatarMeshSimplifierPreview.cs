@@ -190,6 +190,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     .Where(r => r is MeshRenderer or SkinnedMeshRenderer &&
                         !context.Observe(r.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g)) &&
                         RendererUtility.GetMesh(r) is { } m && m.GetTriangleCount() > 0).ToArray();
+                var hasLayerProximity = components.Any(c => context.Observe(c, x => x != null && x.AvoidLayerClipping));
                 var hasCuts = false;
                 foreach (var renderer in renderers)
                 {
@@ -203,7 +204,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         break;
                     }
                 }
-                if (hasCuts)
+                if (hasCuts || hasLayerProximity)
                 {
 #if ENABLE_NDMF_EXPLICIT_RENDER_GROUP_EQUALITY
                     groups.Add(RenderGroup.For(renderers).WithData((components[0], -1),
@@ -247,6 +248,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 
         protected override bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original)
             => group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>().Item2 >= 0 || FindGroupedTarget(context, original).Item2 >= 0;
+
+        protected override bool UsesLayerProximity(ComputeContext context, RenderGroup group)
+        {
+            var (component, _) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+            if (component == null) return false;
+            var root = context.GetAvatarRoot(component.gameObject);
+            if (root == null) return context.Observe(component, c => c != null && c.AvoidLayerClipping);
+            foreach (var c in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
+            {
+                if (context.ActiveAndEnabled(c) && context.Observe(c, x => x != null && x.AvoidLayerClipping))
+                    return true;
+            }
+            return false;
+        }
+
+        protected override bool UsesLayerProximityForRenderer(ComputeContext context, RenderGroup group, Renderer original)
+        {
+            var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+            if (index < 0) (component, index) = FindGroupedTarget(context, original);
+            if (component == null || index < 0 || index >= component.Entries.Count) return false;
+            return context.Observe(component, c => c != null && c.AvoidLayerClipping) &&
+                   !component.Entries[index].DisableProtections;
+        }
 
         protected override IReadOnlyList<DecimationMask>? QueryMasks(ComputeContext context, RenderGroup group, Renderer original)
         {

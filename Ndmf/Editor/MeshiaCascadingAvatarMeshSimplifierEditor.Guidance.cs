@@ -135,6 +135,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AddInt(Target.TargetTriangleCount);
             AddInt(Target.BuildTriangleReserve);
             AddInt(Target.AutoAdjustEnabled ? 1 : 0);
+            AddInt(Target.AvoidLayerClipping ? 1 : 0);
             AddInt(AreCalculationDetailsVisible(root) ? 1 : 0);
             AddInt(root.Q<Foldout>("BudgetBreakdown")?.value == true ? 1 : 0);
             AddInt(MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() ? 1 : 0);
@@ -545,7 +546,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 if (entry.Enabled)
                 {
-                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation, renderer);
+                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation, renderer, Target.AvoidLayerClipping);
                     if (!string.IsNullOrEmpty(hint)) text += " " + hint;
                 }
                 if (entry.Fixed) text += Tr(" Fixed for Auto Adjust.");
@@ -712,7 +713,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             int measuredOutput,
             bool hasLooserPeerDeviation,
-            Renderer? renderer = null)
+            Renderer? renderer = null,
+            bool avoidLayerClipping = false)
         {
             if (entry == null || !entry.Enabled) return string.Empty;
             var parts = new List<string>();
@@ -728,6 +730,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     if (isFaQem && (entry.Options.SkinningProtection.PreserveJointTransitions ||
                         entry.Options.SkinningProtection.Policy != SkinningProtectionPolicy.Off))
                         limiters.Add(Tr("Skinning / joint protection"));
+                    if (isFaQem && avoidLayerClipping)
+                        limiters.Add(Tr("Avoid clipping between layers"));
                     if (isFaQem && dev > 0f && dev <= 0.0015f)
                     {
                         limiters.Add(AvatarProtectionPreset.TryGetWorldBoundsDiagonal(renderer, out var worldDiag)

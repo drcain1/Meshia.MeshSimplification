@@ -1,0 +1,355 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Unity.Collections;
+using Unity.Mathematics;
+using UnityEngine;
+
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
+{
+    /// <summary>
+    /// Computes per-vertex world-space proximity caps between tightly layered avatar renderers
+    /// (e.g., body under a tight top, tights under boots) and converts them into quantized normalized
+    /// <see cref="PerVertexDeviationLimits"/> enforced by FA-QEM's <c>FaQemSurfaceEnvelope</c>.
+    /// </summary>
+    internal static class LayerProximityProtection
+    {
+        /// <summary>World-space search radius (meters) within which neighboring layers tighten deviation limits.</summary>
+        internal const float DefaultSearchDistance = 0.004f;
+
+        /// <summary>Fraction of the inter-layer gap allowed per layer (0.25 leaves a 50% margin when both layers simplify).</summary>
+        internal const float DefaultGapRatio = 0.25f;
+
+        /// <summary>Minimum allowed world-space surface deviation (meters) for touching/nearly-touching vertices.</summary>
+        internal const float DefaultMinDeviationMeters = 0.0001f;
+
+        /// <summary>World-space gap quantization bucket (0.05 mm) to avoid floating-point cache churn.</summary>
+        internal const float WorldGapQuantizationMeters = 0.00005f;
+
+        /// <summary>Skip huge backdrop/floor triangles whose AABB extent exceeds this length (meters).</summary>
+        private const float MaxObstacleTriangleExtentMeters = 2.0f;
+
+        private sealed class LayerSurface
+        {
+            internal readonly Vector3[] Positions;
+            internal readonly float WorldDiagonal;
+            internal readonly Vector3 TargetMin;
+            internal readonly Vector3 TargetMax;
+            internal readonly bool HasValidTargetBounds;
+            internal readonly bool IsActiveObstacle;
+            internal readonly int[] ObstacleTriangles;
+            internal readonly Vector3 ObstacleMin;
+            internal readonly Vector3 ObstacleMax;
+            internal readonly bool HasObstacle;
+            private CutOverlapProtection.Tree? tree;
+
+            internal CutOverlapProtection.Tree Tree => tree ??= new CutOverlapProtection.Tree(Positions, ObstacleTriangles);
+
+            internal LayerSurface(Vector3[] positions, int[]? rawTriangles, bool isActiveObstacle)
+            {
+                Positions = positions;
+                IsActiveObstacle = isActiveObstacle;
+
+                var tMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                var tMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                var anyFinite = false;
+                for (var i = 0; i < positions.Length; i++)
+                {
+                    var p = positions[i];
+                    if (!IsFinite(p)) continue;
+                    anyFinite = true;
+                    if (p.x < tMin.x) tMin.x = p.x;
+                    if (p.y < tMin.y) tMin.y = p.y;
+                    if (p.z < tMin.z) tMin.z = p.z;
+                    if (p.x > tMax.x) tMax.x = p.x;
+                    if (p.y > tMax.y) tMax.y = p.y;
+                    if (p.z > tMax.z) tMax.z = p.z;
+                }
+                HasValidTargetBounds = anyFinite;
+                TargetMin = tMin;
+                TargetMax = tMax;
+                WorldDiagonal = anyFinite ? Vector3.Distance(tMin, tMax) : 0f;
+
+                if (!isActiveObstacle || rawTriangles == null || rawTriangles.Length < 3)
+                {
+                    ObstacleTriangles = Array.Empty<int>();
+                    HasObstacle = false;
+                    return;
+                }
+
+                var kept = new List<int>(rawTriangles.Length);
+                var oMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                var oMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                for (var i = 0; i + 2 < rawTriangles.Length; i += 3)
+                {
+                    int i0 = rawTriangles[i], i1 = rawTriangles[i + 1], i2 = rawTriangles[i + 2];
+                    if ((uint)i0 >= (uint)positions.Length || (uint)i1 >= (uint)positions.Length || (uint)i2 >= (uint)positions.Length)
+                        continue;
+                    var a = positions[i0];
+                    var b = positions[i1];
+                    var c = positions[i2];
+                    if (!IsFinite(a) || !IsFinite(b) || !IsFinite(c)) continue;
+
+                    var minX = MathF.Min(a.x, MathF.Min(b.x, c.x));
+                    var maxX = MathF.Max(a.x, MathF.Max(b.x, c.x));
+                    var minY = MathF.Min(a.y, MathF.Min(b.y, c.y));
+                    var maxY = MathF.Max(a.y, MathF.Max(b.y, c.y));
+                    var minZ = MathF.Min(a.z, MathF.Min(b.z, c.z));
+                    var maxZ = MathF.Max(a.z, MathF.Max(b.z, c.z));
+                    if (maxX - minX > MaxObstacleTriangleExtentMeters ||
+                        maxY - minY > MaxObstacleTriangleExtentMeters ||
+                        maxZ - minZ > MaxObstacleTriangleExtentMeters)
+                    {
+                        continue;
+                    }
+                    if (Vector3.Cross(b - a, c - a).sqrMagnitude <= 1e-16f) continue;
+
+                    kept.Add(i0);
+                    kept.Add(i1);
+                    kept.Add(i2);
+                    if (minX < oMin.x) oMin.x = minX;
+                    if (minY < oMin.y) oMin.y = minY;
+                    if (minZ < oMin.z) oMin.z = minZ;
+                    if (maxX > oMax.x) oMax.x = maxX;
+                    if (maxY > oMax.y) oMax.y = maxY;
+                    if (maxZ > oMax.z) oMax.z = maxZ;
+                }
+
+                ObstacleTriangles = kept.Count > 0 ? kept.ToArray() : Array.Empty<int>();
+                HasObstacle = ObstacleTriangles.Length >= 3;
+                ObstacleMin = oMin;
+                ObstacleMax = oMax;
+            }
+
+            internal bool ObstacleOverlaps(Vector3 min, Vector3 max, float pad)
+            {
+                if (!HasObstacle) return false;
+                return ObstacleMin.x <= max.x + pad && ObstacleMax.x >= min.x - pad &&
+                       ObstacleMin.y <= max.y + pad && ObstacleMax.y >= min.y - pad &&
+                       ObstacleMin.z <= max.z + pad && ObstacleMax.z >= min.z - pad;
+            }
+
+            internal float ObstacleBoundsSqrDistance(Vector3 p)
+            {
+                var dx = p.x < ObstacleMin.x ? ObstacleMin.x - p.x : (p.x > ObstacleMax.x ? p.x - ObstacleMax.x : 0f);
+                var dy = p.y < ObstacleMin.y ? ObstacleMin.y - p.y : (p.y > ObstacleMax.y ? p.y - ObstacleMax.y : 0f);
+                var dz = p.z < ObstacleMin.z ? ObstacleMin.z - p.z : (p.z > ObstacleMax.z ? p.z - ObstacleMax.z : 0f);
+                return dx * dx + dy * dy + dz * dz;
+            }
+        }
+
+        /// <summary>
+        /// Computes world-space vertex positions directly from mesh buffers, active blendshapes,
+        /// and bone skinning matrices — creating no temporary GameObjects or BakeMesh calls and
+        /// triggering no <c>EditorApplication.hierarchyChanged</c> events.
+        /// Works identically on non-Read/Write imported meshes.
+        /// </summary>
+        internal static Vector3[] ComputeWorldPositions(Renderer renderer, Mesh input)
+        {
+            var vertices = MeshDataHelpers.ReadVerticesEditor(input);
+            if (vertices.Length == 0) return vertices;
+
+            if (renderer is SkinnedMeshRenderer skinned)
+            {
+                var activeShapes = ActiveBlendShapeWeights.FromRenderer(skinned, input);
+                if (activeShapes != null && !activeShapes.IsEmpty)
+                {
+                    using var deltas = new NativeList<float3>(Allocator.Temp);
+                    activeShapes.FillCombinedDeltas(input, deltas);
+                    if (deltas.Length == vertices.Length)
+                    {
+                        for (var i = 0; i < vertices.Length; i++)
+                        {
+                            var d = deltas[i];
+                            vertices[i] += new Vector3(d.x, d.y, d.z);
+                        }
+                    }
+                }
+
+                if (input.bindposeCount > 0)
+                {
+                    var bones = skinned.bones;
+                    var bindposes = input.bindposes;
+                    using var bonesPerVertex = input.GetBonesPerVertex();
+                    using var boneWeights = input.GetAllBoneWeights();
+                    if (bones != null && bones.Length > 0 && bindposes.Length > 0 && bonesPerVertex.Length == vertices.Length)
+                    {
+                        var skinMatrices = new Matrix4x4[bindposes.Length];
+                        var validBone = new bool[bindposes.Length];
+                        var maxShared = Math.Min(bones.Length, bindposes.Length);
+                        for (var b = 0; b < maxShared; b++)
+                        {
+                            var bone = bones[b];
+                            if (bone == null) continue;
+                            skinMatrices[b] = bone.localToWorldMatrix * bindposes[b];
+                            validBone[b] = true;
+                        }
+
+                        var fallback = skinned.localToWorldMatrix;
+                        var world = new Vector3[vertices.Length];
+                        var offset = 0;
+                        for (var v = 0; v < vertices.Length; v++)
+                        {
+                            var count = bonesPerVertex[v];
+                            var p = vertices[v];
+                            var acc = Vector3.zero;
+                            var weightSum = 0f;
+                            for (var k = 0; k < count; k++)
+                            {
+                                var bw = boneWeights[offset++];
+                                var w = bw.weight;
+                                var bi = bw.boneIndex;
+                                if (w <= 0f || (uint)bi >= (uint)validBone.Length || !validBone[bi]) continue;
+                                acc += skinMatrices[bi].MultiplyPoint3x4(p) * w;
+                                weightSum += w;
+                            }
+                            if (weightSum > 1e-6f)
+                            {
+                                world[v] = MathF.Abs(weightSum - 1f) > 1e-4f ? acc / weightSum : acc;
+                            }
+                            else
+                            {
+                                world[v] = fallback.MultiplyPoint3x4(p);
+                            }
+                        }
+                        return world;
+                    }
+                }
+            }
+
+            var matrix = renderer.localToWorldMatrix;
+            for (var i = 0; i < vertices.Length; i++)
+                vertices[i] = matrix.MultiplyPoint3x4(vertices[i]);
+            return vertices;
+        }
+
+        /// <summary>
+        /// Computes quantized per-vertex normalized deviation caps for each requested renderer against all
+        /// active enabled non-EditorOnly sibling renderers within <paramref name="searchDistance"/>.
+        /// </summary>
+        internal static PerVertexDeviationLimits?[] Calculate(
+            IReadOnlyList<Renderer> renderers,
+            IReadOnlyList<Mesh> inputs,
+            IReadOnlyList<bool>? computeForIndex = null,
+            IReadOnlyList<bool>? isActiveObstacleOverride = null,
+            float searchDistance = DefaultSearchDistance,
+            float gapRatio = DefaultGapRatio,
+            float minDeviationMeters = DefaultMinDeviationMeters)
+        {
+            var count = inputs.Count;
+            var results = new PerVertexDeviationLimits?[count];
+            if (count < 2 || searchDistance <= 0f) return results;
+
+            var anyRequested = false;
+            for (var i = 0; i < count; i++)
+            {
+                if (computeForIndex == null || computeForIndex[i]) { anyRequested = true; break; }
+            }
+            if (!anyRequested) return results;
+
+            var surfaces = new LayerSurface?[count];
+            var activeObstacleCount = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var renderer = renderers[i];
+                var input = inputs[i];
+                if (renderer == null || input == null || input.vertexCount == 0) continue;
+                var wantCompute = computeForIndex == null || computeForIndex[i];
+                var isActiveObstacle = isActiveObstacleOverride != null
+                    ? isActiveObstacleOverride[i]
+                    : renderer.gameObject.activeInHierarchy &&
+                      renderer.enabled &&
+                      !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject);
+                if (!wantCompute && !isActiveObstacle) continue;
+
+                var positions = ComputeWorldPositions(renderer, input);
+                var tris = isActiveObstacle ? MeshDataHelpers.ReadAllTrianglesEditor(input) : null;
+                var surface = new LayerSurface(positions, tris, isActiveObstacle);
+                surfaces[i] = surface;
+                if (surface.HasObstacle) activeObstacleCount++;
+            }
+
+            if (activeObstacleCount == 0) return results;
+
+            var searchDistanceSq = searchDistance * searchDistance;
+            var overlappingObstacles = new List<LayerSurface>(activeObstacleCount);
+            for (var i = 0; i < count; i++)
+            {
+                if (computeForIndex != null && !computeForIndex[i]) continue;
+                var target = surfaces[i];
+                if (target == null || !target.HasValidTargetBounds || target.WorldDiagonal <= 1e-6f) continue;
+
+                overlappingObstacles.Clear();
+                for (var j = 0; j < count; j++)
+                {
+                    if (j == i) continue;
+                    var other = surfaces[j];
+                    if (other != null && other.ObstacleOverlaps(target.TargetMin, target.TargetMax, searchDistance))
+                        overlappingObstacles.Add(other);
+                }
+                if (overlappingObstacles.Count == 0) continue;
+
+                // Ensure all obstacle BVHs are built on the main thread before parallel read-only queries.
+                var obstacles = new LayerSurface[overlappingObstacles.Count];
+                var trees = new CutOverlapProtection.Tree[overlappingObstacles.Count];
+                for (var k = 0; k < overlappingObstacles.Count; k++)
+                {
+                    obstacles[k] = overlappingObstacles[k];
+                    trees[k] = obstacles[k].Tree;
+                }
+
+                var positions = target.Positions;
+                var invWorldDiag = 1f / target.WorldDiagonal;
+                var limits = new float[positions.Length];
+
+                void EvaluateVertex(int v)
+                {
+                    var p = positions[v];
+                    if (!IsFinite(p))
+                    {
+                        limits[v] = float.PositiveInfinity;
+                        return;
+                    }
+                    var bestSq = searchDistanceSq;
+                    var found = false;
+                    for (var k = 0; k < obstacles.Length; k++)
+                    {
+                        if (obstacles[k].ObstacleBoundsSqrDistance(p) > bestSq) continue;
+                        var dSq = trees[k].FindMinDistanceSq(p, bestSq);
+                        if (dSq < bestSq || (!found && dSq <= bestSq))
+                        {
+                            bestSq = dSq;
+                            found = true;
+                        }
+                    }
+                    if (!found)
+                    {
+                        limits[v] = float.PositiveInfinity;
+                        return;
+                    }
+                    var gap = MathF.Sqrt(MathF.Max(0f, bestSq));
+                    var quantizedGap = MathF.Floor(gap / WorldGapQuantizationMeters) * WorldGapQuantizationMeters;
+                    var allowedMeters = MathF.Max(quantizedGap * gapRatio, minDeviationMeters);
+                    limits[v] = allowedMeters * invWorldDiag;
+                }
+
+                if (positions.Length >= 512)
+                {
+                    Parallel.For(0, positions.Length, EvaluateVertex);
+                }
+                else
+                {
+                    for (var v = 0; v < positions.Length; v++) EvaluateVertex(v);
+                }
+
+                results[i] = PerVertexDeviationLimits.FromNormalizedLimits(limits);
+            }
+
+            return results;
+        }
+
+        private static bool IsFinite(Vector3 p)
+            => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
+    }
+}

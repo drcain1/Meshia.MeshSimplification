@@ -567,6 +567,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var dstSo = new SerializedObject(dst);
             CopySinglePropertyIfPresent(srcSo, dstSo, "TargetTriangleCount");
             CopySinglePropertyIfPresent(srcSo, dstSo, "AutoAdjustEnabled");
+            CopySinglePropertyIfPresent(srcSo, dstSo, "AvoidLayerClipping");
 
             var srcEntries = srcSo.FindProperty("Entries");
             var dstEntries = dstSo.FindProperty("Entries");

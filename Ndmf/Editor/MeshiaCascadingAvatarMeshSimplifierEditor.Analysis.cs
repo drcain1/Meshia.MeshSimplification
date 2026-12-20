@@ -386,7 +386,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 ? (sourceCopy, options, bones, protection, faQemInputs) : null,
                             allowsProtectedFloorFitting: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                 !entry.DisableProtections && !options.AllowUnsafeGeometry &&
-                                options.FaQem.Effective.MaxSurfaceDeviation > 0f,
+                                (options.FaQem.Effective.MaxSurfaceDeviation > 0f || (faQemInputs?.PerVertexDeviationLimits?.HasAnyLimit ?? false)),
                             rendererInstanceId: liveRendererId, sourceMeshInstanceId: liveSourceId, rendererReferencePath: liveRefPath,
                             sourceMeshRevision: liveSourceRevision, sourceMeshFingerprint: liveSourceFingerprint);
                     }

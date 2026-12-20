@@ -1536,5 +1536,12 @@ msgstr "シームの同期折りたたみを有効化"
 msgid "Collapses split UV and normal seams together with their partners while keeping seams closed and protecting true open borders. Requires Lock Coincident Split Vertices."
 msgstr "分割された UV・法線シームのペアを同時に折りたたむことで、シームの隙間を防ぎつつ真の開放境界を保護します。「同一座標の分割頂点を固定」が有効なときに機能します。"
 
+msgid "Avoid clipping between layers"
+msgstr "重ね着の貫通を防止"
+
+msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
+msgstr "他の有効なアバターメッシュと 4 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を引き締め、密着した重ね着の貫通を抑えます。"
+
+
 
 

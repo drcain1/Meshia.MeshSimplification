@@ -747,10 +747,34 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return result;
             }
 
+            internal float FindMinDistanceSq(Vector3 point, float maxDistanceSq)
+            {
+                if (root == null) return float.PositiveInfinity;
+                var best = maxDistanceSq;
+                var result = -1;
+                Search(root, point, ref best, ref result);
+                return result >= 0 ? best : float.PositiveInfinity;
+            }
+
             private void Search(Node? n, Vector3 p, ref float best, ref int result)
             {
                 if (n == null || n.Bounds.SqrDistance(p) > best) return;
-                if (n.Left != null) { Search(n.Left, p, ref best, ref result); Search(n.Right, p, ref best, ref result); return; }
+                if (n.Left != null)
+                {
+                    var dLeft = n.Left.Bounds.SqrDistance(p);
+                    var dRight = n.Right!.Bounds.SqrDistance(p);
+                    if (dLeft <= dRight)
+                    {
+                        if (dLeft <= best) Search(n.Left, p, ref best, ref result);
+                        if (dRight <= best) Search(n.Right, p, ref best, ref result);
+                    }
+                    else
+                    {
+                        if (dRight <= best) Search(n.Right, p, ref best, ref result);
+                        if (dLeft <= best) Search(n.Left, p, ref best, ref result);
+                    }
+                    return;
+                }
                 for (var i = n.Start; i < n.Start + n.Count; i++)
                 {
                     var t = order[i];

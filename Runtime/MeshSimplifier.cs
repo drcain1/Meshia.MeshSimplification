@@ -73,6 +73,7 @@ namespace MeshiaKai.MeshSimplification
         MeshSimplifierOptions Options;
         NativeList<byte> ProtectedVertices;
         NativeList<float3> ActiveBlendShapeDeltas;
+        NativeList<float> VertexMaxDeviation;
 
         AllocatorManager.AllocatorHandle Allocator;
         const int MaxUvLoopDissolvePasses = 16;
@@ -91,10 +92,17 @@ namespace MeshiaKai.MeshSimplification
         void SetFaQemInputs(Mesh source, MeshSimplificationTarget target, FaQemInputs? faQemInputs)
         {
             ActiveBlendShapeDeltas.Clear();
+            VertexMaxDeviation.Clear();
             if (ReplayFaQem || target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount) return;
             var active = faQemInputs?.ActiveBlendShapes;
             if (active != null && !active.IsEmpty)
                 active.FillCombinedDeltas(source, ActiveBlendShapeDeltas);
+            var limits = faQemInputs?.PerVertexDeviationLimits;
+            if (limits != null && limits.HasAnyLimit)
+            {
+                VertexMaxDeviation.ResizeUninitialized(limits.Length);
+                for (var i = 0; i < limits.Length; i++) VertexMaxDeviation[i] = limits[i];
+            }
         }
 
         static void ValidateFaQemTarget(MeshSimplificationTarget target, MeshSimplifierOptions options)
@@ -947,6 +955,7 @@ namespace MeshiaKai.MeshSimplification
             Options = default;
             ProtectedVertices = new(allocator);
             ActiveBlendShapeDeltas = new(allocator);
+            VertexMaxDeviation = new(allocator);
 
             Allocator = allocator;
 
@@ -1277,6 +1286,7 @@ namespace MeshiaKai.MeshSimplification
                 Options = Options,
                 ProtectedVertices = ProtectedVertices.AsArray(),
                 ActiveBlendShapeDeltas = ActiveBlendShapeDeltas.AsArray(),
+                VertexMaxDeviation = VertexMaxDeviation.AsArray(),
                 VertexMerges = VertexMerges,
                 FaQemCollapseHistory = FaQemCollapseHistory,
                 FaQemAffectedFaces = FaQemAffectedFaces,
@@ -1388,6 +1398,7 @@ namespace MeshiaKai.MeshSimplification
                 FaQemReplaySteps.Dispose(inputDeps),
                 ProtectedVertices.Dispose(inputDeps),
                 ActiveBlendShapeDeltas.Dispose(inputDeps),
+                VertexMaxDeviation.Dispose(inputDeps),
                 BlenderTraceLineage.IsCreated ? BlenderTraceLineage.Dispose(inputDeps) : inputDeps,
                 BlenderTraceRecords.IsCreated ? BlenderTraceRecords.Dispose(inputDeps) : inputDeps,
                 BlenderTraceState.IsCreated ? BlenderTraceState.Dispose(inputDeps) : inputDeps,
@@ -1435,6 +1446,7 @@ namespace MeshiaKai.MeshSimplification
             FaQemReplaySteps.Dispose();
             ProtectedVertices.Dispose();
             ActiveBlendShapeDeltas.Dispose();
+            VertexMaxDeviation.Dispose();
             if (BlenderTraceLineage.IsCreated) BlenderTraceLineage.Dispose();
             if (BlenderTraceRecords.IsCreated) BlenderTraceRecords.Dispose();
             if (BlenderTraceState.IsCreated) BlenderTraceState.Dispose();

@@ -10,6 +10,7 @@
             <ui:Button text="Extreme" name="ExtremeDefaultsButton" tooltip="Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo." style="flex-grow: 1; flex-basis: 0;" />
         </ui:VisualElement>
         <ui:Label name="PresetSummaryLabel" style="white-space: normal; display: none; font-size: 11px; margin-top: 2px; margin-bottom: 2px;" />
+        <ui:Toggle label="Avoid clipping between layers" tooltip="Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits." binding-path="AvoidLayerClipping" name="AvoidLayerClippingToggle" />
         <ui:GroupBox style="flex-direction: row;">
             <ui:IntegerField label="Requested Triangle Budget" tooltip="An allocation goal, not a hard cap. Protection can stop reduction above the requested budget." value="70000" name="TargetTriangleCountField" binding-path="TargetTriangleCount" />
             <ui:DropdownField name="TargetTriangleCountPresetDropdownField" />

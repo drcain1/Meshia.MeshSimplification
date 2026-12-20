@@ -757,6 +757,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             var go = new GameObject("Meshia Kai Avatar Mesh Simplifier");
             var component = go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AvoidLayerClipping = true;
             if (Selection.activeGameObject != null)
             {
                 go.transform.SetParent(Selection.activeGameObject.transform, false);

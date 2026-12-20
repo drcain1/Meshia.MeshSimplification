@@ -142,15 +142,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         : SourceMeshRevision.ComputeContentFingerprint(originals[i]);
                 }
 
-                // Targets only change the stopping count. Cuts and overlap regions
-                // remain valid until their observations, upstream geometry or pose change.
+                // Targets only change the stopping count. Cuts, layer proximity and overlap regions
+                // remain valid until their observations, upstream geometry, visibility or pose change.
+                var usesLayerProximity = UsesLayerProximity(context, group);
+                var activeObstacles = usesLayerProximity
+                    ? renderers.Select(r => r != null && r.gameObject.activeInHierarchy && r.enabled && !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject)).ToArray()
+                    : Array.Empty<bool>();
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
                 if (previous != null && changes == 0 &&
                     previous.Inputs.CanReuse(renderers, originals, originalRevisions, originalFingerprints,
-                        proxyRevisions, proxyFingerprints, supportsCuts, poses))
+                        proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles))
                     prepared = previous.Inputs.Retain();
                 else prepared = new Prepared(pairs, originals, originalRevisions, originalFingerprints,
-                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses);
+                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
@@ -165,8 +169,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     if (setting.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
                     {
                         setting.Options = CutOverlapProtection.ApplyResolved(setting.Options, prepared.Protections[i]);
-                        setting.FaQemInputs = FaQemInputs.FromActiveBlendShapes(
-                            ActiveBlendShapeWeights.FromRenderer(pairs[i].Item2, prepared.Inputs[i].Mesh));
+                        var activeShapes = ActiveBlendShapeWeights.FromRenderer(pairs[i].Item2, prepared.Inputs[i].Mesh);
+                        var layerLimits = usesLayerProximity &&
+                            !setting.Options.AllowUnsafeGeometry &&
+                            UsesLayerProximityForRenderer(context, group, renderers[i]) &&
+                            prepared.LayerDeviationLimits != null && i < prepared.LayerDeviationLimits.Length
+                            ? prepared.LayerDeviationLimits[i]
+                            : null;
+                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits));
                     }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&
@@ -278,6 +288,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
         }
 
         protected virtual bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original) => true;
+        protected virtual bool UsesLayerProximity(ComputeContext context, RenderGroup group) => false;
+        protected virtual bool UsesLayerProximityForRenderer(ComputeContext context, RenderGroup group, Renderer original) => false;
         protected delegate IDisposable? SliderMeasurementPublisher(object owner, FaQemCountProfile? profile,
             Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced);
         protected virtual SliderMeasurementPublisher? CaptureMeasurementPublisher(
@@ -343,6 +355,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal readonly ComputeContext Context = new("Meshia prepared cut geometry");
             internal readonly List<CutMeshPreparation> Inputs = new();
             internal readonly CutOverlapProtection.Protection[] Protections;
+            internal readonly PerVertexDeviationLimits?[]? LayerDeviationLimits;
             internal readonly Mesh[] Originals;
             internal readonly SourceMeshRevision[] OriginalRevisions;
             internal readonly (ulong H1, ulong H2)?[] OriginalFingerprints;
@@ -351,17 +364,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             private readonly Renderer[] renderers;
             private readonly bool[] supportsCuts;
             private readonly Pose[] poses;
+            private readonly bool usesLayerProximity;
+            private readonly bool[] activeObstacles;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
                 (ulong H1, ulong H2)?[] originalFingerprints,
                 SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
-                bool[] supports, Settings[] settings, Pose[] poses)
+                bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles)
             {
                 Originals = originals; OriginalRevisions = originalRevisions; OriginalFingerprints = originalFingerprints;
                 this.proxyRevisions = proxyRevisions; this.proxyFingerprints = proxyFingerprints;
                 supportsCuts = supports; this.poses = poses;
+                this.usesLayerProximity = usesLayerProximity;
+                this.activeObstacles = activeObstacles;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
                 {
@@ -374,13 +391,31 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     {
                         var original = pairs[i].Item1;
                         Context.Observe(original); Context.Observe(originals[i]);
+                        if (usesLayerProximity)
+                        {
+                            Context.Observe(original.gameObject, g => g != null && g.activeInHierarchy);
+                            Context.Observe(original, r => r != null && r.enabled);
+                        }
                         ObserveParents(original.transform);
                         if (original is SkinnedMeshRenderer skin)
                             foreach (var bone in skin.bones) if (bone != null) ObserveParents(bone);
                         Inputs.Add(CutMeshPreparation.Prepare(original, originals[i], settings[i].Target, settings[i].Options, Context));
                     }
-                    Protections = CutOverlapProtection.CalculateResolved(pairs.Select(p => p.Item2).ToArray(),
-                        Inputs.Select(p => p.Mesh).ToArray(), originals);
+                    var proxyRenderers = pairs.Select(p => p.Item2).ToArray();
+                    var inputMeshes = Inputs.Select(p => p.Mesh).ToArray();
+                    Protections = CutOverlapProtection.CalculateResolved(proxyRenderers, inputMeshes, originals);
+                    if (usesLayerProximity && pairs.Length > 1)
+                    {
+                        var computeMask = new bool[pairs.Length];
+                        for (var i = 0; i < pairs.Length; i++)
+                        {
+                            computeMask[i] = settings[i].Selected &&
+                                !settings[i].Options.AllowUnsafeGeometry &&
+                                settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
+                        }
+                        LayerDeviationLimits = LayerProximityProtection.Calculate(
+                            proxyRenderers, inputMeshes, computeMask, activeObstacles);
+                    }
                 }
                 catch { Dispose(); throw; }
             }
@@ -396,8 +431,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals,
                 SourceMeshRevision[] currentOriginalRevisions, (ulong H1, ulong H2)?[] currentOriginalFingerprints,
                 SourceMeshRevision[] currentProxyRevisions, (ulong H1, ulong H2)?[] currentProxyFingerprints,
-                bool[] supports, Pose[] currentPoses) =>
-                !Context.IsInvalidated && renderers.SequenceEqual(currentRenderers) &&
+                bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles) =>
+                !Context.IsInvalidated && usesLayerProximity == currentUsesLayerProximity &&
+                activeObstacles.SequenceEqual(currentActiveObstacles) &&
+                renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&
                 FingerprintsEqual(OriginalFingerprints, currentOriginalFingerprints) &&
                 proxyRevisions.SequenceEqual(currentProxyRevisions) &&

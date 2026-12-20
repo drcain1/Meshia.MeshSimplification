@@ -196,6 +196,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal readonly Mesh Source;
             internal readonly ProtectedVertexSelection? Protection;
             internal FaQemInputs? FaQemInputs;
+            internal readonly bool AvoidLayerClipping;
             internal readonly Mesh OriginalSource;
             internal readonly CutMeshPreparation Prepared;
             internal readonly MeshSimplificationTarget Target;
@@ -204,10 +205,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal Mesh Simplified;
             internal bool Retained;
             internal FaQemCountProfile? CountProfile;
-            internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null)
+            internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null, bool avoidLayerClipping = false)
             {
                 options = VisibilityCutProtection.Resolve(renderer, options);
                 Renderer = renderer; OriginalSource = source; Options = options; PreserveBones = preserveBones;
+                AvoidLayerClipping = avoidLayerClipping;
                 Prepared = CutMeshPreparation.Prepare(renderer, source, target, options);
                 Source = Prepared.Mesh;
                 try
@@ -307,7 +309,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var target = entry.CreateTarget(source.GetTriangleCount());
                             var (options, preserveBones) = ResolveCascadingEntryOptions(
                                 context.AvatarRootObject, component, entry, cachedAutoProtected: autoProtectedRenderers);
-                            var work = new Work(renderer, source, target, options, preserveBones, entry.ProtectedAreas);
+                            var work = new Work(renderer, source, target, options, preserveBones, entry.ProtectedAreas,
+                                avoidLayerClipping: component.AvoidLayerClipping && !entry.DisableProtections);
                             works.Add(work);
                         }
                     }
@@ -354,6 +357,35 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                     indexByRenderer.TryGetValue(work.Renderer, out var index))
                                     work.Options = CutOverlapProtection.ApplyResolved(work.Options, masks[index]);
+                            }
+                            var anyLayerProximity = false;
+                            var layerComputeMask = new bool[renderers.Count];
+                            foreach (var work in works)
+                            {
+                                if (work.AvoidLayerClipping &&
+                                    !work.Options.AllowUnsafeGeometry &&
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                    indexByRenderer.TryGetValue(work.Renderer, out var index))
+                                {
+                                    layerComputeMask[index] = true;
+                                    anyLayerProximity = true;
+                                }
+                            }
+                            if (anyLayerProximity)
+                            {
+                                var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask);
+                                foreach (var work in works)
+                                {
+                                    if (work.AvoidLayerClipping &&
+                                        !work.Options.AllowUnsafeGeometry &&
+                                        work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                        indexByRenderer.TryGetValue(work.Renderer, out var index) &&
+                                        proximityLimits[index] is { HasAnyLimit: true } limits)
+                                    {
+                                        work.FaQemInputs = FaQemInputs.Normalize(
+                                            (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(limits));
+                                    }
+                                }
                             }
                         }
                         finally { foreach (var prepared in extra) prepared.Dispose(); }
