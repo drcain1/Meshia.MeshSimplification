@@ -1530,4 +1530,11 @@ msgstr "剛体アクセサリー"
 msgid "Protected"
 msgstr "保護対象"
 
+msgid "Allow Synchronized Seam Collapse"
+msgstr "シームの同期折りたたみを有効化"
+
+msgid "Collapses split UV and normal seams together with their partners while keeping seams closed and protecting true open borders. Requires Lock Coincident Split Vertices."
+msgstr "分割された UV・法線シームのペアを同時に折りたたむことで、シームの隙間を防ぎつつ真の開放境界を保護します。「同一座標の分割頂点を固定」が有効なときに機能します。"
+
+
 

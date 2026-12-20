@@ -39,6 +39,11 @@ namespace MeshiaKai.MeshSimplification
         public bool UseInverseAreaWeighting;
         /// <summary>Protects coincident vertex records from separating, including records with matching attributes.</summary>
         public bool PreserveAttributeSeams;
+        /// <summary>
+        /// When <see cref="PreserveAttributeSeams"/> is enabled, collapses split UV/normal seam partners
+        /// together as synchronized groups while keeping seams closed and protecting true open borders.
+        /// </summary>
+        public bool AllowWeldedSeamCollapse;
         /// <summary>Minimum dot product of a surviving face's normals before and after a collapse.</summary>
         [Range(0, 1)] public float MinNormalDot;
         /// <summary>Maximum sampled distance from the original surface, as a fraction of the mesh bounds diagonal. Zero disables this guard.</summary>
@@ -80,7 +85,8 @@ namespace MeshiaKai.MeshSimplification
             return a.PlaneAreaWeight == b.PlaneAreaWeight && a.BoundaryWeight == b.BoundaryWeight &&
                    a.NormalWeight == b.NormalWeight && a.AreaWeight == b.AreaWeight &&
                    a.UseInverseAreaWeighting == b.UseInverseAreaWeighting &&
-                   a.PreserveAttributeSeams == b.PreserveAttributeSeams && a.MinNormalDot == b.MinNormalDot &&
+                   a.PreserveAttributeSeams == b.PreserveAttributeSeams &&
+                   a.AllowWeldedSeamCollapse == b.AllowWeldedSeamCollapse && a.MinNormalDot == b.MinNormalDot &&
                    a.MaxSurfaceDeviation == b.MaxSurfaceDeviation && a.ExperimentalUvWeight == b.ExperimentalUvWeight &&
                    a.ExperimentalUvEnabled == b.ExperimentalUvEnabled && a.ExperimentalJointUv == b.ExperimentalJointUv;
         }
@@ -91,7 +97,8 @@ namespace MeshiaKai.MeshSimplification
         public override readonly int GetHashCode()
         {
             var a = Effective;
-            return HashCode.Combine(HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight),
+            return HashCode.Combine(
+                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse),
                 a.UseInverseAreaWeighting, a.PreserveAttributeSeams, a.MinNormalDot, a.MaxSurfaceDeviation, a.ExperimentalUvWeight, a.ExperimentalUvEnabled, a.ExperimentalJointUv);
         }
     }
