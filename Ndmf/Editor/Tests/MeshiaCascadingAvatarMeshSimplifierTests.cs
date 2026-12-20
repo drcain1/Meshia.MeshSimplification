@@ -294,6 +294,68 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousPreviewDepth;
             }
         }
+
+        [Test]
+        public void ShouldDiscoverInactiveMaToggleableRenderersWithoutMutatingComponentOrIncludingBackups()
+        {
+            var avatar = new GameObject("InactiveToggleDiscoveryTest", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            try
+            {
+                var activeShirt = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                activeShirt.name = "ActiveShirt";
+                activeShirt.transform.SetParent(avatar.transform, false);
+
+                var toggleOutfitRoot = new GameObject("ToggleJacketRoot");
+                toggleOutfitRoot.transform.SetParent(avatar.transform, false);
+                var toggleJacket = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                toggleJacket.name = "ToggleJacket";
+                toggleJacket.transform.SetParent(toggleOutfitRoot.transform, false);
+                toggleOutfitRoot.SetActive(false);
+
+                var editorOnlyToggled = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                editorOnlyToggled.name = "EditorOnlyToggled";
+                editorOnlyToggled.tag = "EditorOnly";
+                editorOnlyToggled.transform.SetParent(avatar.transform, false);
+                editorOnlyToggled.SetActive(false);
+
+                var unusedBackup = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                unusedBackup.name = "UnusedBackup";
+                unusedBackup.transform.SetParent(avatar.transform, false);
+                unusedBackup.SetActive(false);
+
+                var toggleHost = new GameObject("ToggleHost");
+                toggleHost.transform.SetParent(avatar.transform, false);
+                var maToggle = toggleHost.AddComponent<nadena.dev.modular_avatar.core.ModularAvatarObjectToggle>();
+                var jacketRef = new nadena.dev.modular_avatar.core.AvatarObjectReference();
+                jacketRef.Set(toggleOutfitRoot);
+                var editorOnlyRef = new nadena.dev.modular_avatar.core.AvatarObjectReference();
+                editorOnlyRef.Set(editorOnlyToggled);
+                maToggle.Objects = new System.Collections.Generic.List<nadena.dev.modular_avatar.core.ToggledObject>
+                {
+                    new() { Object = jacketRef, Active = true },
+                    new() { Object = editorOnlyRef, Active = true },
+                };
+
+                var settings = new GameObject("Settings");
+                settings.transform.SetParent(avatar.transform, false);
+                var comp = settings.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                comp.RefreshEntries();
+                Assert.AreEqual(1, comp.Entries.Count, "RefreshEntries must only auto-register active renderers.");
+
+                var exclude = new System.Collections.Generic.HashSet<Renderer> { activeShirt.GetComponent<Renderer>() };
+                var discovered = MeshiaCascadingAvatarMeshSimplifierEditor.DiscoverInactiveToggleableRenderers(comp, exclude);
+
+                Assert.AreEqual(1, discovered.Count,
+                    "Discovery hint must surface only the inactive MA ObjectToggle mesh, skipping active, EditorOnly, and unreferenced backup meshes.");
+                Assert.AreSame(toggleJacket.GetComponent<Renderer>(), discovered[0].Renderer);
+                Assert.Greater(discovered[0].TriangleCount, 0);
+                Assert.AreEqual(1, comp.Entries.Count, "Discovery hint must remain strictly non-destructive.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+            }
+        }
     }
 }
 

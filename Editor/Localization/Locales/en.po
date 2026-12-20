@@ -1553,6 +1553,13 @@ msgstr "Pose-aware joint simplification"
 msgid "Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers."
 msgstr "Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers."
 
+msgid "Inactive toggleable meshes (not in Meshia)"
+msgstr "Inactive toggleable meshes (not in Meshia)"
+
+msgid "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion)."
+msgstr "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion)."
+
+
 
 
 

@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Pool;
 using UnityEditor;
+using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf.runtime;
 using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
 using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
@@ -582,16 +583,26 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
             }
 
+            var excludeFromInactiveHints = new HashSet<Renderer>(
+                Target.Entries.Select(e => e.GetTargetRenderer(Target)).Where(r => r != null)!);
+            foreach (var unmappedRow in unmappedRows)
+            {
+                if (unmappedRow.sceneRenderer != null) excludeFromInactiveHints.Add(unmappedRow.sceneRenderer);
+            }
+            var inactiveToggleableRows = DiscoverInactiveToggleableRenderers(Target, excludeFromInactiveHints);
+
             var ordered = rows.OrderBy(row => row.group).ThenByDescending(row => row.count).ThenBy(row => row.index).ToList();
             var container = root.Q<VisualElement>("BudgetMeshRows");
             // Preserve focus and scroll position on repaints when the data has not changed.
             var signature = CurrentLocale + "|" +
                 string.Join("|", ordered.Select(row => row.index + ":" + row.renderer.GetInstanceID() + ":" + row.group + ":" + row.text)) +
-                "||" + string.Join("|", unmappedRows.Select(u => u.item.AvatarRelativePath + ":" + (u.sceneRenderer != null ? u.sceneRenderer.GetInstanceID() : 0) + ":" + u.text));
+                "||" + string.Join("|", unmappedRows.Select(u => u.item.AvatarRelativePath + ":" + (u.sceneRenderer != null ? u.sceneRenderer.GetInstanceID() : 0) + ":" + u.text)) +
+                "||" + string.Join("|", inactiveToggleableRows.Select(h => h.Renderer.GetInstanceID() + ":" + h.TriangleCount));
             if (container.userData is string previous && previous == signature) return;
             container.userData = signature;
             container.Clear();
-            if (ordered.Count == 0 && unmappedRows.Count == 0) container.Add(new Label(Tr("No eligible meshes in this component.")));
+            if (ordered.Count == 0 && unmappedRows.Count == 0 && inactiveToggleableRows.Count == 0)
+                container.Add(new Label(Tr("No eligible meshes in this component.")));
             var lastGroup = -1;
             foreach (var row in ordered)
             {
@@ -627,6 +638,137 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     container.Add(item);
                 }
             }
+            if (inactiveToggleableRows.Count > 0)
+            {
+                container.Add(new Label(Tr("Inactive toggleable meshes (not in Meshia)"))
+                    { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 8 } });
+                foreach (var hint in inactiveToggleableRows)
+                {
+                    var item = new VisualElement { name = "InactiveToggleableMeshRow" };
+                    var rowText = Format(
+                        "{0}: {1:N0} source triangles (inactive toggleable; Analyze Build verifies final inclusion).",
+                        hint.Renderer.name,
+                        hint.TriangleCount);
+                    item.Add(new Label(rowText) { style = { whiteSpace = WhiteSpace.Normal } });
+                    var addTarget = hint.Renderer;
+                    item.Add(new Button(() => AddUnmappedRendererToMeshia(root, addTarget)) { text = Tr("Add to Meshia") });
+                    container.Add(item);
+                }
+            }
+        }
+
+        internal static List<(Renderer Renderer, int TriangleCount)> DiscoverInactiveToggleableRenderers(
+            MeshiaCascadingAvatarMeshSimplifier component,
+            ISet<Renderer>? exclude = null)
+        {
+            var discovered = new List<(Renderer Renderer, int TriangleCount)>();
+            if (component == null) return discovered;
+            var scopeOrigin = component.transform.parent;
+            if (scopeOrigin == null) return discovered;
+            var avatarRoot = RuntimeUtil.FindAvatarInParents(component.transform)?.gameObject ?? scopeOrigin.gameObject;
+
+            var otherScopeOrigins = new HashSet<Transform>();
+            foreach (var childSimplifier in scopeOrigin.gameObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
+            {
+                if (childSimplifier != component && childSimplifier.transform.parent != null && childSimplifier.transform.parent != scopeOrigin)
+                    otherScopeOrigins.Add(childSimplifier.transform.parent);
+            }
+
+            // Collect roots explicitly referenced by active or inactive Modular Avatar ObjectToggle components.
+            var toggleableRoots = new HashSet<Transform>();
+            foreach (var toggle in avatarRoot.GetComponentsInChildren<ModularAvatarObjectToggle>(true))
+            {
+                if (toggle == null || RendererUtility.IsEditorOnlyInHierarchy(toggle.gameObject)) continue;
+                if (toggle.Objects == null) continue;
+                foreach (var entry in toggle.Objects)
+                {
+                    var targetGo = entry.Object?.Get(toggle);
+                    if (targetGo != null) toggleableRoots.Add(targetGo.transform);
+                }
+            }
+
+            foreach (var renderer in scopeOrigin.gameObject.GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer == null || renderer is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                if (renderer.gameObject.activeInHierarchy) continue;
+                if (exclude != null && exclude.Contains(renderer)) continue;
+                if (!MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsValidTarget(renderer)) continue;
+                if (RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject)) continue;
+
+                if (otherScopeOrigins.Count > 0)
+                {
+                    var ownedByOther = false;
+                    for (var cur = renderer.transform; cur != null && cur != scopeOrigin; cur = cur.parent)
+                    {
+                        if (otherScopeOrigins.Contains(cur)) { ownedByOther = true; break; }
+                    }
+                    if (ownedByOther) continue;
+                }
+
+                if (HasDeleteDuringUploadInHierarchy(renderer.transform, avatarRoot.transform)) continue;
+
+                var isToggleable = false;
+                for (var cur = renderer.transform; cur != null && cur != avatarRoot.transform; cur = cur.parent)
+                {
+                    if (toggleableRoots.Contains(cur) || HasVrcFuryToggleOrOverlayComponent(cur.gameObject))
+                    {
+                        isToggleable = true;
+                        break;
+                    }
+                }
+                if (!isToggleable) continue;
+
+                var mesh = RendererUtility.GetMesh(renderer);
+                var triCount = mesh != null ? mesh.GetTriangleCount() : 0;
+                if (triCount > 0) discovered.Add((renderer, triCount));
+            }
+
+            discovered.Sort((a, b) =>
+            {
+                var cmp = b.TriangleCount.CompareTo(a.TriangleCount);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Renderer.name, b.Renderer.name);
+            });
+            return discovered;
+        }
+
+        private static bool HasDeleteDuringUploadInHierarchy(Transform leaf, Transform stopAt)
+        {
+            for (var cur = leaf; cur != null; cur = cur.parent)
+            {
+                var components = cur.GetComponents<Component>();
+                for (var i = 0; i < components.Length; i++)
+                {
+                    var comp = components[i];
+                    if (comp == null) continue;
+                    var typeName = comp.GetType().Name;
+                    if (typeName.IndexOf("DeleteDuringUpload", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        typeName.IndexOf("RemoveFromUpload", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+                if (cur == stopAt) break;
+            }
+            return false;
+        }
+
+        private static bool HasVrcFuryToggleOrOverlayComponent(GameObject go)
+        {
+            var components = go.GetComponents<Component>();
+            for (var i = 0; i < components.Length; i++)
+            {
+                var comp = components[i];
+                if (comp == null) continue;
+                var fullName = comp.GetType().FullName;
+                if (string.IsNullOrEmpty(fullName)) continue;
+                if ((fullName!.StartsWith("VF.", StringComparison.Ordinal) ||
+                     fullName.StartsWith("VRCFury", StringComparison.Ordinal)) &&
+                    fullName.IndexOf("DeleteDuringUpload", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void RefreshPresetFeedback(VisualElement root, AllocationSnapshot currentAllocations)
