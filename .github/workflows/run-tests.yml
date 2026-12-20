@@ -18,7 +18,7 @@ on:
 
 env:
  PROJECT_PATH: .ci-unity
- PACKAGE_PATH: .ci-unity/Packages/io.github.drcain1.meshia.mesh-simplification
+ PACKAGE_PATH: .ci-unity/Packages/io.github.drcain1.meshia-kai
  UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
  UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
  UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
@@ -98,7 +98,7 @@ jobs:
                 "com.unity.test-framework.performance": "3.0.3",
                 "com.unity.testtools.codecoverage": "1.2.6"
               },
-              "testables": ["io.github.drcain1.meshia.mesh-simplification"]
+              "testables": ["io.github.drcain1.meshia-kai"]
             }
 
      - name: Copy tracked package files into the test project
@@ -145,7 +145,7 @@ jobs:
          artifactsPath: ${{ matrix.testMode }}-artifacts
          githubToken: ${{ github.token }}
          checkName: ${{ matrix.testMode }} on ${{ matrix.unityVersion }}${{ matrix.vpmPackages[0] != null && ' with VPM packages ' || '' }}${{ join(matrix.vpmPackages, ', ') }} Test Results
-         coverageOptions: 'generateAdditionalMetrics;generateHtmlReport;generateBadgeReport;assemblyFilters:+Meshia.MeshSimplification.*'
+         coverageOptions: 'generateAdditionalMetrics;generateHtmlReport;generateBadgeReport;assemblyFilters:+MeshiaKai.MeshSimplification.*'
          projectPath: ${{ env.PROJECT_PATH }}
 
      - uses: actions/upload-artifact@v4

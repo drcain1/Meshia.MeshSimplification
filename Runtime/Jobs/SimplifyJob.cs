@@ -8,7 +8,7 @@ using Unity.Mathematics;
 using Unity.Mathematics.Geometry;
 using Unity.Profiling;
 using UnityEngine;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [BurstCompile(DisableSafetyChecks = true, OptimizeFor = OptimizeFor.Performance)]
     partial struct SimplifyJob : IJob

@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public class FaQemUvResearchIntegrationTests
     {

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public class MeshSimplifierFaIntegrationTests
     {

@@ -3,7 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using nadena.dev.ndmf.preview;
 using NUnit.Framework;
 using UnityEditor;
@@ -12,7 +12,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class CutMeshPreparationTests
     {
@@ -34,7 +34,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             // Ensure the optional integration is registered even if InitializeOnLoad
             // has not run yet in the test runner's fresh domain.
             var adapter = AppDomain.CurrentDomain.GetAssemblies()
-                .Select(a => a.GetType("Meshia.MeshSimplification.Ndmf.Editor.Aao.AaoCutPreparation")).FirstOrDefault(t => t != null);
+                .Select(a => a.GetType("MeshiaKai.MeshSimplification.Ndmf.Editor.Aao.AaoCutPreparation")).FirstOrDefault(t => t != null);
             if (adapter == null) Assert.Ignore("AAO version does not support cut preparation.");
             adapter.GetMethod("Register", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, null);
         }

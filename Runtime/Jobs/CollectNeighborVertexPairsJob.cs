@@ -5,7 +5,7 @@ using Unity.Jobs;
 using Unity.Mathematics;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [BurstCompile]
     struct CollectNeighborVertexPairsJob : IJobParallelForDefer

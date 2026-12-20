@@ -5,7 +5,7 @@ using System.Linq;
 using nadena.dev.ndmf.preview;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     internal static class VisibilityCutProtection
     {

@@ -37,7 +37,28 @@ class DistributionTests(unittest.TestCase):
         vpm.add_release(self.listing, self.release, self.settings, lambda _: data)
         manifest = self.listing["packages"][self.manifest["name"]]["versions"][self.manifest["version"]]
         self.assertEqual(manifest["zipSHA256"], hashlib.sha256(data).hexdigest())
-        self.assertIn(vpm.UPSTREAM, manifest["legacyPackages"])
+        self.assertNotIn(vpm.UPSTREAM, manifest.get("legacyPackages", []))
+
+    def test_independent_package_rejects_upstream_legacy_packages(self):
+        manifest = dict(self.manifest, legacyPackages=[vpm.UPSTREAM])
+        with self.assertRaisesRegex(ValueError, "legacyPackages"):
+            vpm.validate(manifest, self.settings)
+
+    def test_legacy_fork_release_remains_in_vpm_listing_alongside_new_package(self):
+        legacy_id = self.settings["legacyPackageId"]
+        legacy_manifest = dict(self.manifest, name=legacy_id, version="1.3.8", legacyPackages=[vpm.UPSTREAM])
+        legacy_name = f"{legacy_id}-1.3.8.zip"
+        legacy_release = {
+            "draft": False,
+            "prerelease": False,
+            "tag_name": "fork-v1.3.8",
+            "assets": [
+                {"name": legacy_name, "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v1.3.8/{legacy_name}'},
+                {"name": f"{legacy_id}-1.3.8-source.zip", "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v1.3.8/{legacy_id}-1.3.8-source.zip'},
+            ],
+        }
+        vpm.add_release(self.listing, legacy_release, self.settings, lambda _: self.archive(legacy_manifest))
+        self.assertIn("1.3.8", self.listing["packages"][legacy_id]["versions"])
 
     def test_drafts_and_inherited_releases_never_download(self):
         def fail(_):
@@ -135,7 +156,7 @@ class DistributionTests(unittest.TestCase):
             self.assertIn('href="#uninstall"', page)
             self.assertIn(self.manifest["name"], page)
             self.assertIn(vpm.UPSTREAM, page)
-            self.assertIn("アンインストール・元の Meshia に戻す手順", page)
+            self.assertIn("移行とアンインストール", page)
             self.assertIn("<svg", page)
         self.assertEqual(
             vpm._latest_stable_version({"packages": {"p": {"versions": {"1.2.2": {}, "1.3.0-beta.9": {}, "1.3.0": {}}}}}),

@@ -1,3 +1,3 @@
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Meshia.MeshSimplification.Ndmf.Editor")]
+[assembly: InternalsVisibleTo("MeshiaKai.MeshSimplification.Ndmf.Editor")]

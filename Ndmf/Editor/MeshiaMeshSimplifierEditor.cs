@@ -4,11 +4,11 @@ using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
-using Meshia.MeshSimplification.Editor;
-using Meshia.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
 using nadena.dev.ndmf.runtime;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     [CustomEditor(typeof(MeshiaMeshSimplifier))]
     [CanEditMultipleObjects]
@@ -22,7 +22,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (visualTreeAsset == null)
             {
                 visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                    AssetDatabase.GUIDToAssetPath("8132ade07e7e2b14dba6ea4ee4ef0867"));
+                    AssetDatabase.GUIDToAssetPath("60089fab465f9555b83693628a90b16b"));
             }
             if (visualTreeAsset == null)
             {

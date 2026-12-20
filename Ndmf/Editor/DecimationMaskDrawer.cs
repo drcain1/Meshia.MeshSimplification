@@ -7,13 +7,13 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     [CustomPropertyDrawer(typeof(DecimationMask))]
     internal sealed class DecimationMaskDrawer : PropertyDrawer

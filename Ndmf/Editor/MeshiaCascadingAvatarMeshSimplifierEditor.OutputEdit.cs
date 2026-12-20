@@ -5,10 +5,10 @@ using System;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
     {

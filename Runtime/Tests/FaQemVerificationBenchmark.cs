@@ -4,7 +4,7 @@ using System.Linq;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     /// <summary>Explicit editor benchmark; excluded from automatic test discovery.</summary>
     public static class FaQemVerificationBenchmark

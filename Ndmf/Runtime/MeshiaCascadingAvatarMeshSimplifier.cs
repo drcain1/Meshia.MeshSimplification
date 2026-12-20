@@ -13,7 +13,7 @@ using System.Collections;
 using Unity.Mathematics;
 using Unity.Collections;
 
-namespace Meshia.MeshSimplification.Ndmf
+namespace MeshiaKai.MeshSimplification.Ndmf
 {
     /// <summary>
     /// Selects the collapse policy used by the cascading avatar simplifier.
@@ -35,7 +35,7 @@ namespace Meshia.MeshSimplification.Ndmf
         FaQem,
     }
 
-    [AddComponentMenu("Meshia Mesh Simplification/Meshia Cascading Avatar Mesh Simplifier")]
+    [AddComponentMenu("Meshia Kai/Meshia Kai Cascading Avatar Mesh Simplifier")]
     public class MeshiaCascadingAvatarMeshSimplifier : MonoBehaviour
 #if ENABLE_VRCHAT_BASE
     , VRC.SDKBase.IEditorOnly

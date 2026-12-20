@@ -1,4 +1,4 @@
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Explains completion of a feature-aware simplification attempt.</summary>
     public enum FaQemStopReason

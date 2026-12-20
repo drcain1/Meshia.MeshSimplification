@@ -1,14 +1,14 @@
 #if ENABLE_MODULAR_AVATAR
 using System.Collections;
 using System.Linq;
-using Meshia.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Editor.Localization;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class InspectorLocalizationTests
     {
@@ -1502,7 +1502,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 var jointMask = component.Entries[0].PreserveJointTransitionsBones;
                 var borderMask = component.Entries[0].PreserveBorderEdgesBones;
                 Undo.IncrementCurrentGroup();
-                Assert.IsTrue(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                Assert.IsTrue(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                     component,
                     "Entries.Array.data[0].PreserveJointTransitionsBones",
                     jointMask | (1ul << (int)HumanBodyBones.Hips)));
@@ -1825,7 +1825,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 LocalizationProvider.CurrentLocale = "en";
                 var seen = new System.Collections.Generic.HashSet<HumanBodyBones>();
                 var combinedMask = 0ul;
-                foreach (var group in Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.Groups)
+                foreach (var group in MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.Groups)
                 {
                     Assert.IsNotEmpty(group.Label);
                     Assert.IsNotEmpty(group.Bones);
@@ -1840,15 +1840,15 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 }
 
                 Assert.AreEqual((int)HumanBodyBones.LastBone, seen.Count, "Picker groups must cover every HumanBodyBones value.");
-                Assert.AreEqual(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask, combinedMask);
-                Assert.AreEqual("None (select bones...)", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(0ul));
-                Assert.AreEqual("Default joints (42)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
-                Assert.AreEqual("Hands & fingers (32)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones));
-                Assert.AreEqual("Limbs (10)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.LimbBonesMask));
-                Assert.AreEqual("All humanoid bones (55)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask));
-                Assert.AreEqual("Select bones (1)...", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(1ul << (int)HumanBodyBones.Hips));
-                Assert.AreEqual("Hips", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(1ul << (int)HumanBodyBones.Hips));
-                StringAssert.Contains("more)", Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
+                Assert.AreEqual(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask, combinedMask);
+                Assert.AreEqual("None (select bones...)", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(0ul));
+                Assert.AreEqual("Default joints (42)...", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
+                Assert.AreEqual("Hands & fingers (32)...", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones));
+                Assert.AreEqual("Limbs (10)...", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.LimbBonesMask));
+                Assert.AreEqual("All humanoid bones (55)...", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.AllValidBonesMask));
+                Assert.AreEqual("Select bones (1)...", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatSummary(1ul << (int)HumanBodyBones.Hips));
+                Assert.AreEqual("Hips", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(1ul << (int)HumanBodyBones.Hips));
+                StringAssert.Contains("more)", MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.FormatTooltip(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones));
             }
             finally
             {
@@ -1886,7 +1886,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 cascade.Entries[1].PreserveJointTransitionsBones = 0ul;
 
                 Assert.IsTrue(
-                    Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                         cascade, path, headBit, expectedRenderer: renderer0),
                     "WriteMask must succeed while entry 0 still targets the bound renderer.");
                 Assert.AreEqual(headBit, cascade.Entries[0].PreserveJointTransitionsBones);
@@ -1897,7 +1897,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 cascade.Entries[1] = entry0;
 
                 Assert.IsFalse(
-                    Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                    MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                         cascade, path, hipsBit, expectedRenderer: renderer0),
                     "WriteMask must refuse to edit a different renderer after entry-list reordering.");
                 Assert.AreEqual(0ul, cascade.Entries[0].PreserveJointTransitionsBones,
@@ -1947,25 +1947,25 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 const string path2 = "Entries.Array.data[2].PreserveJointTransitionsBones";
 
                 // Unique missing path succeeds while matched, then rejects after swap.
-                Assert.IsTrue(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                Assert.IsTrue(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                     cascade, path0, headBit, expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true));
                 Assert.AreEqual(headBit, cascade.Entries[0].PreserveJointTransitionsBones);
 
                 var tmp = cascade.Entries[0];
                 cascade.Entries[0] = cascade.Entries[1];
                 cascade.Entries[1] = tmp;
-                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                Assert.IsFalse(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                     cascade, path0, hipsBit, expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true),
                     "Swapped missing-renderer entry must be rejected.");
 
                 // Empty missing-renderer path has no usable identity and must fail closed.
-                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                Assert.IsFalse(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                     cascade, path2, hipsBit, expectedRenderer: null, expectedRendererPath: string.Empty, checkEntry: true),
                     "Missing-renderer entry with empty path must fail closed.");
 
                 // Duplicate missing-renderer paths are ambiguous and must fail closed.
                 cascade.Entries.Add(MakeMissingEntry("MissingMeshA"));
-                Assert.IsFalse(Meshia.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
+                Assert.IsFalse(MeshiaKai.MeshSimplification.Ndmf.Editor.HumanoidBoneMaskPickerWindow.WriteMask(
                     cascade, "Entries.Array.data[1].PreserveJointTransitionsBones", hipsBit,
                     expectedRenderer: null, expectedRendererPath: "MissingMeshA", checkEntry: true),
                     "Ambiguous duplicate missing-renderer paths must fail closed.");

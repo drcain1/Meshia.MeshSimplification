@@ -4,7 +4,7 @@ using Unity.Burst.CompilerServices;
 using Unity.Collections;
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     // Immutable source surface in normalized coordinates. The balanced BVH
     // keeps optional envelope checks local even on large input meshes.

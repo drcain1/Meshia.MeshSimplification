@@ -2,13 +2,13 @@
 using System;
 using System.Linq;
 using System.Reflection;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class GeometryOnlyNdmfTests
     {

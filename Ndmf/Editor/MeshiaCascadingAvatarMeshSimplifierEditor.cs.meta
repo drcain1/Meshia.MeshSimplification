@@ -1,14 +1,14 @@
 fileFormatVersion: 2
-guid: e48fc8f3a5ab1aa459308c32de13a65c
+guid: 5adb2b181a38cedc54c293bac955dff1
 MonoImporter:
   externalObjects: {}
   serializedVersion: 2
   defaultReferences:
-  - editorVisualTreeAsset: {fileID: 9197481963319205126, guid: 3152adf210475e149955bf3e826b403d,
+  - editorVisualTreeAsset: {fileID: 9197481963319205126, guid: 8f81ff79ca9c807bfc38849c86fb96da,
       type: 3}
-  - entryEditorVisualTreeAsset: {fileID: 9197481963319205126, guid: 89f639b7d364db64283afa25c01d1ae3,
+  - entryEditorVisualTreeAsset: {fileID: 9197481963319205126, guid: f578712a53012067ebdbbb60603246f4,
       type: 3}
-  - brandLogoTexture: {fileID: 2800000, guid: 15e0baabf04bc2b4d8542fe4289b423e, type: 3}
+  - brandLogoTexture: {fileID: 2800000, guid: 6d3af34f2a41837fb8fc92a22e2d57d8, type: 3}
   executionOrder: 0
   icon: {instanceID: 0}
   userData: 

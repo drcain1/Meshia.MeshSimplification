@@ -1,11 +1,11 @@
 {
-    "name": "Meshia.MeshSimplification.Ndmf.Editor.Tests",
-    "rootNamespace": "Meshia.MeshSimplification.Ndmf.Tests",
+    "name": "MeshiaKai.MeshSimplification.Ndmf.Editor.Tests",
+    "rootNamespace": "MeshiaKai.MeshSimplification.Ndmf.Tests",
     "references": [
-        "Meshia.MeshSimplification.Runtime",
-        "Meshia.MeshSimplification.Editor",
-        "Meshia.MeshSimplification.Ndmf.Runtime",
-        "Meshia.MeshSimplification.Ndmf.Editor",
+        "MeshiaKai.MeshSimplification.Runtime",
+        "MeshiaKai.MeshSimplification.Editor",
+        "MeshiaKai.MeshSimplification.Ndmf.Runtime",
+        "MeshiaKai.MeshSimplification.Ndmf.Editor",
         "Unity.Mathematics",
         "Unity.Collections",
         "nadena.dev.ndmf",

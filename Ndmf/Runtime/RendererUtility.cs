@@ -3,7 +3,7 @@
 using System;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf
+namespace MeshiaKai.MeshSimplification.Ndmf
 {
     public class RendererUtility
     {

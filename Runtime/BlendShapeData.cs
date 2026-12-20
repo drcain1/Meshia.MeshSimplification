@@ -5,7 +5,7 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
 using UnityEngine;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     public struct BlendShapeData : IDisposable
     {

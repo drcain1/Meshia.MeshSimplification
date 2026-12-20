@@ -5,7 +5,7 @@ using Unity.Collections;
 using Unity.Mathematics;
 using Unity.Collections.LowLevel.Unsafe;
 using System.Runtime.CompilerServices;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [Serializable]
     public struct MeshSimplifierOptions : IEquatable<MeshSimplifierOptions>

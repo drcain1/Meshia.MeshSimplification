@@ -14,7 +14,7 @@ using UnityEngine;
 using UnityEngine.Pool;
 using UnityEngine.Rendering;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     public partial struct MeshSimplifier : INativeDisposable
     {
@@ -751,7 +751,7 @@ namespace Meshia.MeshSimplification
             Mesh.ApplyAndDisposeWritableMeshData(simplifiedMeshDataArray, destination, MeshUpdateFlags.DontValidateIndices);
             CopyBoundsAndBindposes(mesh, destination);
 
-            // https://github.com/RamType0/Meshia.MeshSimplification/issues/23
+            // https://github.com/RamType0/MeshiaKai.MeshSimplification/issues/23
             // Setting blend shapes on a mesh with no vertices possibly causes crash.
             if (destination.vertexCount != 0)
             {
@@ -793,7 +793,7 @@ namespace Meshia.MeshSimplification
                 var destination = destinations[i];
                 var simplifiedBlendShapes = simplifiedBlendShapesList[i];
                 CopyBoundsAndBindposes(mesh, destination);
-                // https://github.com/RamType0/Meshia.MeshSimplification/issues/23
+                // https://github.com/RamType0/MeshiaKai.MeshSimplification/issues/23
                 // Setting blend shapes on a mesh with no vertices possibly causes crash.
                 if (destination.vertexCount != 0)
                 {

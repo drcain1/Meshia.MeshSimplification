@@ -4,6 +4,7 @@
   "author": "DrCain",
   "url": "https://drcain1.github.io/Meshia.MeshSimplification/vpm/index.json",
   "repository": "drcain1/Meshia.MeshSimplification",
-  "packageId": "io.github.drcain1.meshia.mesh-simplification",
+  "packageId": "io.github.drcain1.meshia-kai",
+  "legacyPackageId": "io.github.drcain1.meshia.mesh-simplification",
   "distributionReady": true
 }

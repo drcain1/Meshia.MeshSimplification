@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Accepted collapses and stable output identifiers for successive surface correspondence.</summary>
     public sealed class FaQemHistory

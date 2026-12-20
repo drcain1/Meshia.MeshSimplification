@@ -10,7 +10,7 @@ that the project has been abandoned.
 | Item | Fork |
 | --- | --- |
 | Display name | Meshia Kai |
-| Package ID | `io.github.drcain1.meshia.mesh-simplification` |
+| Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.8: `io.github.drcain1.meshia.mesh-simplification`) |
 | Listing ID | `io.github.drcain1.meshia.repository` |
 | First stable version | `1.0.0` |
 | Release tags | `fork-v<package version>` |
@@ -20,15 +20,7 @@ Versions belong to this fork and do not compete with upstream's `3.x` sequence.
 The feed only accepts ZIPs bearing the fork package ID, with matching fork tags
 and manifest versions. Normally, published versions remain available. The initial beta was withdrawn because it packaged the superseded baking implementation and private benchmark assumptions; use beta.2 or later.
 
-C# namespaces, assembly names, component types, and existing Unity asset GUIDs
-are intentionally retained to support existing references during replacement.
-**The two variants cannot be installed together.** This is a replacement package,
-not a side-by-side implementation. `legacyPackages` declares upstream's package
-for removal when installing the fork through a supporting VPM client. This does
-not redirect packages which explicitly depend on upstream's ID, prevent a later
-reinstallation of upstream, or repair manually duplicated files under Assets.
-Review the client's proposed changes before applying them. Do not add upstream
-as a dependency or publish fork versions under upstream's package ID.
+Starting in 1.4.0, Meshia Kai ships under its own independent package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), assembly names, and Unity asset GUIDs, with `legacyPackages` removed. **It coexists cleanly alongside Ram.Type-0's original Meshia and legacy Meshia Kai 1.0–1.3.8** while you migrate components in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Do not add upstream as a dependency or publish fork versions under upstream's package ID.
 
 ## Switching an existing project
 

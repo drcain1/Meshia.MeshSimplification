@@ -1,6 +1,6 @@
 using System.Collections;
-using Meshia.MeshSimplification.Editor;
-using Meshia.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public class EditorLocalizationTests
     {

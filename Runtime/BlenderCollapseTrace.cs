@@ -2,7 +2,7 @@
 using System;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Diagnostic record for an accepted Blender collapse whose lineage intersects selected input vertices.</summary>
     [Serializable]

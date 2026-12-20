@@ -6,7 +6,7 @@ using System.Runtime.CompilerServices;
 using Unity.Collections;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     // Source-space masks are copied into options, so cached count profiles and
     // asynchronous trials never refer to an already-disposed preparation buffer.

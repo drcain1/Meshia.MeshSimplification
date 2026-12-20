@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Triangle counts along one unchanged FA-QEM collapse sequence.</summary>
     /// <remarks>Valid only for the exact source mesh and resolved options used to record it.</remarks>

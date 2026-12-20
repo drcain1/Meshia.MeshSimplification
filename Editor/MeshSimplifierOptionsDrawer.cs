@@ -1,11 +1,11 @@
 #nullable enable
 using System;
-using Meshia.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Editor.Localization;
 using UnityEditor;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
-namespace Meshia.MeshSimplification.Editor
+namespace MeshiaKai.MeshSimplification.Editor
 {
     [CustomPropertyDrawer(typeof(MeshSimplifierOptions))]
     public class MeshSimplifierOptionsDrawer : PropertyDrawer
@@ -25,7 +25,7 @@ namespace Meshia.MeshSimplification.Editor
 
         public override VisualElement CreatePropertyGUI(SerializedProperty property)
         {
-            var visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(AssetDatabase.GUIDToAssetPath("29eaabb0631cacc44913c34b86fc38f0"));
+            var visualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(AssetDatabase.GUIDToAssetPath("b08a74ee48079e6fe0569bb359437103"));
             if (visualTreeAsset == null)
             {
                 return new HelpBox(LocalizationProvider.Tr("Meshia options UI asset could not be loaded."), HelpBoxMessageType.Error);

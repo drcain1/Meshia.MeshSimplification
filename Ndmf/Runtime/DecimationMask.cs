@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf
+namespace MeshiaKai.MeshSimplification.Ndmf
 {
     public enum DecimationMaskKind
     {

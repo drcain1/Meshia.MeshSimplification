@@ -6,7 +6,7 @@ using System.Linq;
 using nadena.dev.ndmf.runtime;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     internal enum AvatarProtectionLevel { Conservative, Aggressive, Extreme }
 

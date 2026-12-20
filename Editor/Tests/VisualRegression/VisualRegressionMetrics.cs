@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.VisualRegression
+namespace MeshiaKai.MeshSimplification.VisualRegression
 {
     public struct ImageDiffMetrics
     {

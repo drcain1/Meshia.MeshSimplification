@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     internal static class SkinningCollapseMetrics
     {

@@ -2,7 +2,7 @@ using System;
 using Unity.Collections;
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     // Detects paired double-walled thin shells (such as solidified skirts, ruffles,
     // and duplicated cloth linings) so FA-QEM can collapse both walls synchronously

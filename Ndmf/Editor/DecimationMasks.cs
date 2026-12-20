@@ -10,7 +10,7 @@ using nadena.dev.ndmf.preview;
 using UnityEditor;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     // Selections are immutable managed snapshots. Native copies belong to each simplification job.
     [InitializeOnLoad]

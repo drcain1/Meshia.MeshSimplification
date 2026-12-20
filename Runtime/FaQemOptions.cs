@@ -2,7 +2,7 @@
 using System;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Controls the feature-aware quadric metric and its attribute constraints.</summary>
     [Serializable]

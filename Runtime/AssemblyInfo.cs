@@ -1,9 +1,9 @@
 using CustomLocalization4EditorExtension;
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("Meshia.MeshSimplification.Editor")]
-[assembly: InternalsVisibleTo("Meshia.MeshSimplification.Ndmf.Runtime")]
-[assembly: InternalsVisibleTo("Meshia.MeshSimplification.Ndmf.Editor")]
-[assembly: InternalsVisibleTo("Meshia.MeshSimplification.Runtime.Tests")]
+[assembly: InternalsVisibleTo("MeshiaKai.MeshSimplification.Editor")]
+[assembly: InternalsVisibleTo("MeshiaKai.MeshSimplification.Ndmf.Runtime")]
+[assembly: InternalsVisibleTo("MeshiaKai.MeshSimplification.Ndmf.Editor")]
+[assembly: InternalsVisibleTo("MeshiaKai.MeshSimplification.Runtime.Tests")]
 
-[assembly: RedirectCL4EEInstance("Meshia.MeshSimplification.Editor")]
+[assembly: RedirectCL4EEInstance("MeshiaKai.MeshSimplification.Editor")]

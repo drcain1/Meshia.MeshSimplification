@@ -1,6 +1,6 @@
 # C#から呼び出す
 
-Meshiaの中核的なAPIは全て[`MeshSimplifier`](~/api/Meshia.MeshSimplification.MeshSimplifier.html)を通じて提供されます。
+Meshiaの中核的なAPIは全て[`MeshSimplifier`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html)を通じて提供されます。
 
 `MeshSimplifier`には`static`メソッドで提供されるステートレスAPIと、より高度なシナリオ向けのステートフルAPIがあります。
 
@@ -8,7 +8,7 @@ Meshiaの中核的なAPIは全て[`MeshSimplifier`](~/api/Meshia.MeshSimplificat
 
 ```csharp
 
-using Meshia.MeshSimplification;
+using MeshiaKai.MeshSimplification;
 
 Mesh simplifiedMesh = new();
 
@@ -29,16 +29,16 @@ MeshSimplifier.Simplify(originalMesh, target, options, simplifiedMesh);
 
 1. `MeshSimplifier`のインスタンスを作る
 
-2. [`MeshSimplifier.ScheduleLoadMeshData`](~/api/Meshia.MeshSimplification.MeshSimplifier.html#Meshia_MeshSimplification_MeshSimplifier_ScheduleLoadMeshData_Mesh_MeshData_Meshia_MeshSimplification_MeshSimplifierOptions_JobHandle_)でメッシュの読み込みをスケジュールする
+2. [`MeshSimplifier.ScheduleLoadMeshData`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_ScheduleLoadMeshData_Mesh_MeshData_MeshiaKai_MeshSimplification_MeshSimplifierOptions_JobHandle_)でメッシュの読み込みをスケジュールする
 
-3. [`BlendShapeData.GetMeshBlendShapes`](~/api/Meshia.MeshSimplification.BlendShapeData.html#Meshia_MeshSimplification_BlendShapeData_GetMeshBlendShapes_Mesh_AllocatorManager_AllocatorHandle_)でメッシュのブレンドシェイプを読み込む
+3. [`BlendShapeData.GetMeshBlendShapes`](~/api/MeshiaKai.MeshSimplification.BlendShapeData.html#MeshiaKai_MeshSimplification_BlendShapeData_GetMeshBlendShapes_Mesh_AllocatorManager_AllocatorHandle_)でメッシュのブレンドシェイプを読み込む
 
-4. [`MeshSimplifier.ScheduleSimplify`](~/api/Meshia.MeshSimplification.MeshSimplifier.html#Meshia_MeshSimplification_MeshSimplifier_ScheduleSimplify_Mesh_MeshData_NativeList_Meshia_MeshSimplification_BlendShapeData__Meshia_MeshSimplification_MeshSimplificationTarget_JobHandle_)
+4. [`MeshSimplifier.ScheduleSimplify`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_ScheduleSimplify_Mesh_MeshData_NativeList_MeshiaKai_MeshSimplification_BlendShapeData__MeshiaKai_MeshSimplification_MeshSimplificationTarget_JobHandle_)
 でメッシュの軽量化をスケジュールする
 
-5. [`MeshSimplifier.ScheduleWriteMeshData`](~/api/Meshia.MeshSimplification.MeshSimplifier.html#Meshia_MeshSimplification_MeshSimplifier_ScheduleWriteMeshData_Mesh_MeshData_NativeList_Meshia_MeshSimplification_BlendShapeData__Mesh_MeshData_NativeList_Meshia_MeshSimplification_BlendShapeData__JobHandle_)でメッシュの情報を書き出す
+5. [`MeshSimplifier.ScheduleWriteMeshData`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_ScheduleWriteMeshData_Mesh_MeshData_NativeList_MeshiaKai_MeshSimplification_BlendShapeData__Mesh_MeshData_NativeList_MeshiaKai_MeshSimplification_BlendShapeData__JobHandle_)でメッシュの情報を書き出す
 
 4~5を繰り返すことで一つのメッシュの複数のLODを生成することができます。
 
 
-[`MeshSimplifier.SimplifyAsync`](~/api/Meshia.MeshSimplification.MeshSimplifier.html#Meshia_MeshSimplification_MeshSimplifier_SimplifyAsync_Mesh_Meshia_MeshSimplification_MeshSimplificationTarget_Meshia_MeshSimplification_MeshSimplifierOptions_Mesh_System_Threading_CancellationToken_)の実装や、[テストコード](https://github.com/RamType0/Meshia.MeshSimplification/blob/d2ab9e170db6f7c6bbf693dd205415178a06c857/Runtime/Tests/MeshSimplifierTests.cs#L42)も参考になるでしょう。
+[`MeshSimplifier.SimplifyAsync`](~/api/MeshiaKai.MeshSimplification.MeshSimplifier.html#MeshiaKai_MeshSimplification_MeshSimplifier_SimplifyAsync_Mesh_MeshiaKai_MeshSimplification_MeshSimplificationTarget_MeshiaKai_MeshSimplification_MeshSimplifierOptions_Mesh_System_Threading_CancellationToken_)の実装や、[テストコード](https://github.com/RamType0/MeshiaKai.MeshSimplification/blob/d2ab9e170db6f7c6bbf693dd205415178a06c857/Runtime/Tests/MeshSimplifierTests.cs#L42)も参考になるでしょう。

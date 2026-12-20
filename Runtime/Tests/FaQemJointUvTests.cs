@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public class FaQemJointUvTests
     {

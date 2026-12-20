@@ -1,13 +1,13 @@
 #nullable enable
 using System;
 using System.Linq;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class DecimationMaskTests
     {
@@ -450,13 +450,13 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator StandaloneInspector_TranslatesProtectedAreasLabelInJapanese()
         {
-            var locale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var locale = MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
             var go = new GameObject("StandaloneMaskLocale", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshiaMeshSimplifier));
             var inspector = UnityEditor.Editor.CreateEditor(go.GetComponent<MeshiaMeshSimplifier>());
             var window = ScriptableObject.CreateInstance<InspectorLocalizationTests.TestWindow>();
             try
             {
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "ja";
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "ja";
                 var root = inspector.CreateInspectorGUI();
                 window.rootVisualElement.Add(root);
                 window.Show();
@@ -469,7 +469,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 window.Close();
                 Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(go);
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = locale;
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = locale;
             }
         }
 
@@ -2539,7 +2539,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 cascade.enabled = true;
 
                 // Wait for NDMF's scene-root cache (AVATAR_ROOTS) to register the newly created avatar root.
-                var preview = new Meshia.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var preview = new MeshiaKai.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
                 var deadline = UnityEditor.EditorApplication.timeSinceStartup + 1.5;
                 var foundEnabled = false;
                 while (UnityEditor.EditorApplication.timeSinceStartup < deadline)

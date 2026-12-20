@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
 {
     internal static class AaoTriangleEstimatorRegistration
     {

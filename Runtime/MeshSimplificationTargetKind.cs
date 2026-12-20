@@ -1,7 +1,7 @@
 #nullable enable
 using System;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>
     /// Represents what actually <see cref="MeshSimplificationTarget.Value"/> means.

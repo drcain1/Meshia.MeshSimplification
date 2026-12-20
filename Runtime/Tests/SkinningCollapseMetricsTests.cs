@@ -2,7 +2,7 @@
 using System;
 using NUnit.Framework;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public sealed class SkinningCollapseMetricsTests
     {

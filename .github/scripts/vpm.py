@@ -21,8 +21,11 @@ def config():
     return json.loads((ROOT / ".github/vpm.json").read_text(encoding="utf-8"))
 
 
-def validate(manifest, settings):
-    if manifest["name"] != settings["packageId"] or manifest["name"] == UPSTREAM:
+def validate(manifest, settings, allow_legacy=False):
+    allowed_ids = {settings["packageId"]}
+    if allow_legacy and settings.get("legacyPackageId"):
+        allowed_ids.add(settings["legacyPackageId"])
+    if manifest["name"] not in allowed_ids or manifest["name"] == UPSTREAM:
         raise ValueError("Package identity must belong to this fork")
     match = SEMVER.fullmatch(manifest["version"])
     if not match:
@@ -30,8 +33,13 @@ def validate(manifest, settings):
     for identifier in (match.group(4) or "").split("."):
         if identifier.isdigit() and len(identifier) > 1 and identifier.startswith("0"):
             raise ValueError("Prerelease numeric identifiers cannot have leading zeroes")
-    if UPSTREAM not in manifest.get("legacyPackages", []):
-        raise ValueError("Upstream replacement declaration is required")
+    is_legacy_package = allow_legacy and manifest["name"] == settings.get("legacyPackageId")
+    if is_legacy_package:
+        if UPSTREAM not in manifest.get("legacyPackages", []):
+            raise ValueError("Legacy fork releases require upstream replacement declaration")
+    else:
+        if UPSTREAM in manifest.get("legacyPackages", []):
+            raise ValueError("Independent Meshia Kai package must not declare upstream in legacyPackages")
     if UPSTREAM in manifest.get("vpmDependencies", {}):
         raise ValueError("The fork cannot depend on upstream Meshia")
     if "zipSHA256" in manifest:
@@ -154,9 +162,11 @@ def releases(settings):
 def add_release(listing, release, settings, fetch=download):
     if release["draft"]:
         return
-    prefix = settings["packageId"] + "-"
+    prefixes = [settings["packageId"] + "-"]
+    if settings.get("legacyPackageId"):
+        prefixes.append(settings["legacyPackageId"] + "-")
     candidates = [asset for asset in release["assets"]
-                  if asset["name"].startswith(prefix) and asset["name"].endswith(".zip")
+                  if any(asset["name"].startswith(p) for p in prefixes) and asset["name"].endswith(".zip")
                   and not asset["name"].endswith("-source.zip")]
     if not candidates:
         return  # Inherited upstream tags/releases must never enter this feed.
@@ -164,6 +174,7 @@ def add_release(listing, release, settings, fetch=download):
         raise ValueError("Release must have exactly one fork package ZIP")
     require_distribution_ready(settings)
     asset = candidates[0]
+    matched_prefix = next(p for p in prefixes if asset["name"].startswith(p))
     url = asset["browser_download_url"]
     allowed = f'https://github.com/{settings["repository"]}/releases/download/'
     if not url.startswith(allowed):
@@ -172,13 +183,15 @@ def add_release(listing, release, settings, fetch=download):
     import io
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         manifest = json.loads(archive.read("package.json"))
-    validate(manifest, settings)
+    validate(manifest, settings, allow_legacy=True)
+    if manifest["name"] + "-" != matched_prefix:
+        raise ValueError("Package archive name must match package.json identity")
     version = manifest["version"]
-    source_name = prefix + version + "-source.zip"
+    source_name = matched_prefix + version + "-source.zip"
     source_assets = [item for item in release["assets"] if item["name"] == source_name]
     if len(source_assets) != 1 or not source_assets[0].get("browser_download_url", "").startswith(allowed):
         raise ValueError("Release must provide the matching fork source archive")
-    if release["tag_name"] != "fork-v" + version or asset["name"] != prefix + version + ".zip":
+    if release["tag_name"] != "fork-v" + version or asset["name"] != matched_prefix + version + ".zip":
         raise ValueError("Release tag, ZIP name, and package version must match")
     if bool(release["prerelease"]) != bool(SEMVER.fullmatch(version).group(4)):
         raise ValueError("Release prerelease flag must match package version")
@@ -375,8 +388,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <button class="copy-btn" type="button" id="copy-url">Copy / コピー</button>
   </div>
   <div class="notice">
-    <p><strong>Replacement package:</strong> This package replaces upstream Meshia. Back up your project and close Unity before switching. Install only one Meshia variant per project. Enable prerelease packages to see beta versions. <a href="#uninstall">Uninstall &amp; switch-back guide ↓</a></p>
-    <p lang="ja"><strong>置き換えパッケージ：</strong>このパッケージは元の Meshia を置き換えます。切り替える前にプロジェクトをバックアップし、Unity を閉じてください。1つのプロジェクトに Meshia はどちらか1種類のみ導入してください。ベータ版を表示するにはプレリリースを有効にしてください。<a href="#uninstall">アンインストール・元の Meshia へ戻す手順 ↓</a></p>
+    <p><strong>Side-by-side &amp; migration:</strong> <code>io.github.drcain1.meshia-kai</code> uses independent namespaces and Unity GUIDs, so it installs cleanly alongside original Meshia (<code>com.ramtype0.meshia.mesh-simplification</code>) and legacy Meshia Kai 1.0–1.3.8 (<code>io.github.drcain1.meshia.mesh-simplification</code>). Enable prerelease packages to see beta versions. <a href="#uninstall">Migration &amp; uninstall guide ↓</a></p>
+    <p lang="ja"><strong>共存と移行について：</strong><code>io.github.drcain1.meshia-kai</code> は独立した名前空間と Unity GUID を使用しているため、元の Meshia（<code>com.ramtype0.meshia.mesh-simplification</code>）や旧 Meshia 改 1.0–1.3.8（<code>io.github.drcain1.meshia.mesh-simplification</code>）と同一プロジェクトに共存できます。ベータ版を表示するにはプレリリースを有効にしてください。<a href="#uninstall">移行・アンインストール手順 ↓</a></p>
   </div>
 </section>
 
@@ -476,26 +489,26 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
 </section>
 
 <section class="card bilingual" id="uninstall">
-  <h2 class="section-title">Uninstalling &amp; switching back to upstream Meshia / <span lang="ja">アンインストール・元の Meshia に戻す手順</span></h2>
-  <p><strong>Coexistence:</strong> Meshia Kai cannot be installed alongside upstream Meshia in the same Unity project because both share component types and asset GUIDs so existing references carry over. To compare both side by side, duplicate your project first (or compare with the built-in <strong>Meshia</strong> algorithm option inside Meshia Kai).</p>
-  <p class="ja" lang="ja"><strong>元の Meshia との共存について：</strong>Meshia 改は既存のコンポーネント参照を引き継げるよう、元の Meshia と同じコンポーネント型・アセット GUID を使用しているため、同じプロジェクト内での共存はできません。両方を見比べたい場合はプロジェクトを複製して別々に検証してください（Meshia 改のアルゴリズム選択から元の <strong>Meshia</strong> アルゴリズムを選ぶこともできます）。</p>
+  <h2 class="section-title">Migrating from original Meshia or 1.3.x &amp; uninstalling / <span lang="ja">元の Meshia・1.3.x からの移行とアンインストール</span></h2>
+  <p><strong>Coexistence:</strong> <code>io.github.drcain1.meshia-kai</code> uses its own C# namespaces, assemblies, and Unity GUIDs, so it can stay installed alongside Ram.Type-0's original Meshia or legacy Meshia Kai 1.0–1.3.8 while you migrate settings. Do not leave both old and new simplifier components enabled on the same avatar at build time.</p>
+  <p class="ja" lang="ja"><strong>元の Meshia / 旧版との共存について：</strong><code>io.github.drcain1.meshia-kai</code> は独自の C# 名前空間・アセンブリ・Unity GUID を持つため、設定の移行中に Ram.Type-0 氏の本家 Meshia や旧 Meshia 改 1.0–1.3.8 と共存できます。ただしビルド時に同一アバターへ新旧両方のコンポーネントを有効なまま残さないでください。</p>
   <div class="steps-grid">
     <div class="steps-box">
       <h3>English</h3>
       <ol>
-        <li><strong>Close Unity</strong> (and back up your project if you have not already).</li>
-        <li>In <strong>VCC or ALCOM</strong>, remove <strong>Meshia Kai</strong> (<code>io.github.drcain1.meshia.mesh-simplification</code>) from the project.</li>
-        <li>To return to upstream, install <strong>Meshia Mesh Simplification</strong> (<code>com.ramtype0.meshia.mesh-simplification</code>) from its VPM repository. If you previously installed via Git URL or local path, check <code>Packages/manifest.json</code> and <code>Packages/vpm-manifest.json</code> so no duplicate copy remains.</li>
-        <li><strong>Reopen Unity.</strong> Because Meshia Kai is non-destructive (NDMF), your original avatar meshes are untouched. Meshia Kai–only settings (such as <strong>FA-QEM</strong> and <strong>Protected areas</strong>) are not understood by upstream—switch those components back to standard Meshia settings, re-add them, or restore your pre-switch backup.</li>
+        <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM while keeping your existing <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code> (1.3.8) package installed.</li>
+        <li><strong>Open Unity</strong> and select your avatar or component. Click <strong>Migrate to Meshia Kai</strong> in the Inspector header (or run <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>).</li>
+        <li><strong>Verify your migrated settings</strong> and NDMF preview/build, then remove the old package in VCC or ALCOM when ready.</li>
+        <li>To uninstall Meshia Kai at any time, close Unity and remove <code>io.github.drcain1.meshia-kai</code> in VCC or ALCOM. Because Meshia Kai is non-destructive (NDMF), your original avatar meshes remain untouched.</li>
       </ol>
     </div>
     <div class="steps-box ja" lang="ja">
       <h3>日本語</h3>
       <ol>
-        <li><strong>Unity を終了します</strong>（事前にプロジェクトをバックアップしておくことをおすすめします）。</li>
-        <li><strong>VCC または ALCOM</strong> で、プロジェクトから <strong>Meshia Kai</strong>（<code>io.github.drcain1.meshia.mesh-simplification</code>）を削除します。</li>
-        <li>元の Meshia に戻す場合は、本家リポジトリから <strong>Meshia Mesh Simplification</strong>（<code>com.ramtype0.meshia.mesh-simplification</code>）を再インストールします。Git URL やローカルパスで導入していた場合は、<code>Packages/manifest.json</code> と <code>Packages/vpm-manifest.json</code> に重複が残っていないか確認してください。</li>
-        <li><strong>Unity を再度開きます。</strong>Meshia 改は NDMF による非破壊ツールのため、元のアバターメッシュ自体は変更されません。ただし <strong>FA-QEM</strong> や<strong>保護する領域</strong>など Meshia 改独自の設定は元の Meshia では認識されないため、標準の Meshia 設定へ戻すかコンポーネントを付け直す、または切り替え前のバックアップから復元してください。</li>
+        <li>既存の <code>com.ramtype0.meshia.mesh-simplification</code> または旧 <code>io.github.drcain1.meshia.mesh-simplification</code>（1.3.8）を入れたまま、VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します。</li>
+        <li><strong>Unity を開き</strong>、対象のアバターまたはコンポーネントを選択して、Inspector 上部の <strong>Migrate to Meshia Kai</strong> ボタン（または <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>）を実行します。</li>
+        <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認できたら、不要になった旧パッケージを VCC・ALCOM から削除してください。</li>
+        <li>Meshia Kai をアンインストールしたい場合は、Unity を閉じて VCC・ALCOM から <code>io.github.drcain1.meshia-kai</code> を削除してください。NDMF による非破壊ツールのため、元のアバターメッシュは変更されません。</li>
       </ol>
     </div>
   </div>

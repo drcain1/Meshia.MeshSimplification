@@ -2,7 +2,7 @@ using System;
 using Unity.Burst.CompilerServices;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     internal static class UnityCollectionsHelpers
     {

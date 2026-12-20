@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     /// <summary>Lightweight snapshot of an uncut scene mesh's identity and in-place mutation state.</summary>
     internal readonly struct SourceMeshRevision : IEquatable<SourceMeshRevision>

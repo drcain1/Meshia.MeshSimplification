@@ -1,6 +1,6 @@
 {
-    "name": "Meshia.MeshSimplification.Runtime",
-    "rootNamespace": "Meshia.MeshSimplification",
+    "name": "MeshiaKai.MeshSimplification.Runtime",
+    "rootNamespace": "MeshiaKai.MeshSimplification",
     "references": [
         "Unity.Burst",
         "Unity.Mathematics",

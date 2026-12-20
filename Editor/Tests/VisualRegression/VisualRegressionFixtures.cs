@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.VisualRegression
+namespace MeshiaKai.MeshSimplification.VisualRegression
 {
     public enum RenderPassMode
     {

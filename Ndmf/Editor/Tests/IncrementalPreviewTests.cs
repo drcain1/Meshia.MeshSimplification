@@ -6,13 +6,13 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.ndmf.preview;
 using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class IncrementalPreviewTests
     {

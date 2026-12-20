@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.VisualRegression
+namespace MeshiaKai.MeshSimplification.VisualRegression
 {
     [Category("VisualRegression")]
     public sealed class VisualRegressionTests

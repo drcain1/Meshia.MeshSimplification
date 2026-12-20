@@ -1,13 +1,13 @@
 #nullable enable
 using System;
 using System.Threading.Tasks;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.ndmf.preview;
 using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Tests
 {
     public class PreviewSkinningPolicyTests
     {
@@ -102,7 +102,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                     animator.GetBoneTransform(HumanBodyBones.LeftLowerArm) };
                 var automatic = MeshSimplifierOptions.Default;
                 automatic.SkinningProtection.Policy = SkinningProtectionPolicy.AutoDeforming;
-                var automaticResolved = Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic);
+                var automaticResolved = MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic);
                 var pairs = automaticResolved.SkinningProtection.AutomaticJointBonePairs;
                 Assert.AreEqual(3, pairs.Length, "Both duplicate shin slots and the elbow must resolve; hips must not.");
                 Assert.AreEqual(new Unity.Mathematics.int2(0, 1), pairs[0]);
@@ -114,7 +114,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                 var automaticContext = new ComputeContext("Automatic joint parity");
                 try
                 {
-                    var previewResolved = Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(automaticContext, root, renderer, automatic);
+                    var previewResolved = MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(automaticContext, root, renderer, automatic);
                     Assert.AreEqual(automaticResolved, previewResolved);
                 }
                 finally { automaticContext.Invalidate(); }
@@ -122,10 +122,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                     SkinningProtectionPolicy.Auto, SkinningProtectionPolicy.Legacy })
                 {
                     var manual = automaticResolved; manual.SkinningProtection.Policy = policy;
-                    Assert.Zero(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, manual)
+                    Assert.Zero(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, manual)
                         .SkinningProtection.AutomaticJointBonePairs.Length, "Explicit/manual and legacy policies must not inherit new automatic support.");
                 }
-                Assert.Zero(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer,
+                Assert.Zero(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer,
                     automaticResolved.WithoutProtections()).SkinningProtection.AutomaticJointBonePairs.Length);
                 var clothing = new GameObject("Separate clothing rig"); clothing.transform.SetParent(root.transform);
                 var clothThigh = new GameObject("LeftUpperLeg").transform; clothThigh.SetParent(clothing.transform);
@@ -134,13 +134,13 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                 merge.LockMode = nadena.dev.modular_avatar.core.ArmatureLockMode.NotLocked;
                 merge.mergeTarget.Set(hips.gameObject);
                 renderer.bones = new[] { clothThigh, clothShin };
-                var clothingResolved = Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic);
+                var clothingResolved = MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic);
                 Assert.AreEqual(1, clothingResolved.SkinningProtection.AutomaticJointBonePairs.Length,
                     "MA's public mapping must recognize a separate clothing rig before it is merged.");
                 var clothingContext = new ComputeContext("Separate clothing joint parity");
                 try
                 {
-                    Assert.AreEqual(clothingResolved, Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(
+                    Assert.AreEqual(clothingResolved, MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(
                         clothingContext, root, renderer, automatic));
                     var mergeProperties = new UnityEditor.SerializedObject(merge);
                     mergeProperties.FindProperty("prefix").stringValue = "unmapped_";
@@ -150,7 +150,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                     var changedContext = new ComputeContext("Changed clothing mapping");
                     try
                     {
-                        Assert.Zero(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(
+                        Assert.Zero(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolvePreviewOptions(
                             changedContext, root, renderer, automatic).SkinningProtection.AutomaticJointBonePairs.Length,
                             "A fresh preview must not reuse stale clothing mappings.");
                     }
@@ -158,14 +158,14 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                     // This is the same palette after MA remaps the clothing bones in a build.
                     renderer.bones = new[] { animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg),
                         animator.GetBoneTransform(HumanBodyBones.LeftLowerLeg) };
-                    Assert.AreEqual(clothingResolved, Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic));
+                    Assert.AreEqual(clothingResolved, MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic));
                 }
                 finally { clothingContext.Invalidate(); }
                 renderer.bones = new[] { clothThigh, clothShin }; merge.enabled = false;
-                Assert.Zero(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic)
+                Assert.Zero(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automatic)
                     .SkinningProtection.AutomaticJointBonePairs.Length, "A disabled merge must not invent humanoid correspondence.");
                 renderer.bones = new[] { hips, hips };
-                Assert.Zero(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automaticResolved)
+                Assert.Zero(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, automaticResolved)
                     .SkinningProtection.AutomaticJointBonePairs.Length, "Changing the palette must clear old automatic pairs.");
                 renderer.bones = originalPalette;
                 e.PreserveJointTransitionsBones = 0;
@@ -239,19 +239,19 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                     var obj = new GameObject(name); obj.transform.SetParent(root.transform);
                     var renderer = obj.AddComponent<SkinnedMeshRenderer>();
                     renderer.sharedMesh = source; renderer.bones = new[] { a, b };
-                    Assert.That(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.True);
-                    var resolved = Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer,
+                    Assert.That(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.True);
+                    var resolved = MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer,
                         MeshSimplifierOptions.ConservativeAvatar);
                     Assert.That(resolved.SkinningProtection.Enabled, Is.True, "UV preview resolves per-mesh Auto without a humanoid animator.");
                     var manual = MeshSimplifierOptions.ConservativeAvatar;
                     manual.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
-                    Assert.That(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, manual)
+                    Assert.That(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.ResolveOptions(root, renderer, manual)
                         .SkinningProtection.Enabled, Is.False);
                     renderer.bones = new[] { a, a };
-                    Assert.That(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.False,
+                    Assert.That(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.False,
                         "Duplicate palette slots for one transform are not a deforming rig.");
                     renderer.bones = new Transform[] { null, null };
-                    Assert.That(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.False);
+                    Assert.That(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin.HasDeformingSkinning(renderer), Is.False);
                 }
             }
             finally { Object.DestroyImmediate(root); Object.DestroyImmediate(source); }

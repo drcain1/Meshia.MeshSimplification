@@ -2,7 +2,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 {
     // Track the request until its output is actually displayed, not just until
     // triangle measurement finishes. Older nodes cannot clear a newer request.

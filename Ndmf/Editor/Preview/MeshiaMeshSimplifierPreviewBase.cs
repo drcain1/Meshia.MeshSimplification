@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using nadena.dev.ndmf.preview;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 {
     internal abstract class MeshiaMeshSimplifierPreviewBase<TDerived> : IRenderFilter
         where TDerived : MeshiaMeshSimplifierPreviewBase<TDerived>

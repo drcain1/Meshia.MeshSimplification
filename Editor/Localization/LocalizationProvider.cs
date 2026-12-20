@@ -1,5 +1,5 @@
 #nullable enable
-namespace Meshia.MeshSimplification.Editor.Localization
+namespace MeshiaKai.MeshSimplification.Editor.Localization
 {
     using CustomLocalization4EditorExtension;
     using System;
@@ -15,7 +15,7 @@ namespace Meshia.MeshSimplification.Editor.Localization
         private const string LanguagePickerOwnerClass = "meshia-language-picker-owner";
 
         [AssemblyCL4EELocalization]
-        internal static Localization Localization { get; } = new("ca7beb49d3e85244e803080472c014c2", DefaultLocale);
+        internal static Localization Localization { get; } = new("3d155185e3f76687cb1e3dbc089dbe51", DefaultLocale);
 
         /// <summary>Translates editor text, retaining English when a translation is absent.</summary>
         public static string Tr(string text) => Localization.Tr(text);

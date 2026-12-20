@@ -1,7 +1,7 @@
 using System;
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [Serializable]
     public struct FaQemCollapseRecord

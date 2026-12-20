@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using nadena.dev.ndmf.preview;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     // Optional integrations return an owned copy only when they actually remove faces.
     // The same preparation is used by builds, preview proxies and measurement inputs.

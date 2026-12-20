@@ -6,15 +6,15 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
-using Meshia.MeshSimplification.Editor;
-using Meshia.MeshSimplification.Editor.Localization;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.ndmf.runtime;
 using UnityEngine.UIElements;
 using UnityEditor.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
     {

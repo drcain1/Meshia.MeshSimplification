@@ -6,14 +6,14 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
-using Meshia.MeshSimplification.Editor;
-using Meshia.MeshSimplification.Editor.Localization;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using UnityEngine.UIElements;
 using UnityEditor.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     [CustomEditor(typeof(MeshiaCascadingAvatarMeshSimplifier))]
     internal partial class MeshiaCascadingAvatarMeshSimplifierEditor : UnityEditor.Editor
@@ -102,9 +102,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private const string AnalysisRevisionSessionKey =
-            "Meshia.MeshSimplification.CascadingTriangleAnalysis.Revision";
+            "MeshiaKai.MeshSimplification.CascadingTriangleAnalysis.Revision";
         private const string AnalysisResultSessionKeyPrefix =
-            "Meshia.MeshSimplification.CascadingTriangleAnalysis.Result.";
+            "MeshiaKai.MeshSimplification.CascadingTriangleAnalysis.Result.";
 
         private static readonly Dictionary<string, BuildAnalysisResult> BuildAnalysisCache = new();
         private static readonly Dictionary<(int instanceId, int sceneHandle), string> BuildAnalysisKeyCache = new();
@@ -752,10 +752,10 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             DownstreamTriangleEstimator.Invalidate();
         }
 
-        [MenuItem("GameObject/Meshia Mesh Simplification/Meshia Cascading Avatar Mesh Simplifier", false, 0)]
+        [MenuItem("GameObject/Meshia Kai/Meshia Kai Cascading Avatar Mesh Simplifier", false, 0)]
         static void AddCascadingAvatarMeshSimplifier()
         {
-            var go = new GameObject("Meshia Cascading Avatar Mesh Simplifier");
+            var go = new GameObject("Meshia Kai Avatar Mesh Simplifier");
             var component = go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
             if (Selection.activeGameObject != null)
             {
@@ -836,22 +836,22 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             if (editorVisualTreeAsset == null)
             {
                 editorVisualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                    AssetDatabase.GUIDToAssetPath("3152adf210475e149955bf3e826b403d"));
+                    AssetDatabase.GUIDToAssetPath("8f81ff79ca9c807bfc38849c86fb96da"));
             }
             if (entryEditorVisualTreeAsset == null)
             {
                 entryEditorVisualTreeAsset = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                    AssetDatabase.GUIDToAssetPath("89f639b7d364db64283afa25c01d1ae3"));
+                    AssetDatabase.GUIDToAssetPath("f578712a53012067ebdbbb60603246f4"));
             }
             if (brandLogoTexture == null)
             {
                 brandLogoTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(
-                    AssetDatabase.GUIDToAssetPath("15e0baabf04bc2b4d8542fe4289b423e"));
+                    AssetDatabase.GUIDToAssetPath("6d3af34f2a41837fb8fc92a22e2d57d8"));
             }
             if (brandLogoTexture == null)
             {
                 brandLogoTexture = AssetDatabase.LoadAssetAtPath<Texture2D>(
-                    "Packages/io.github.drcain1.meshia.mesh-simplification/Ndmf/Editor/MeshiaKaiLogo.png");
+                    "Packages/io.github.drcain1.meshia-kai/Ndmf/Editor/MeshiaKaiLogo.png");
             }
             if (editorVisualTreeAsset == null || entryEditorVisualTreeAsset == null)
             {

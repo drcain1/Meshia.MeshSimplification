@@ -4,14 +4,14 @@ using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Tests
 {
     public class CutOverlapProtectionTests
     {
         [Test]
         public async System.Threading.Tasks.Task ShouldPreserveContactJointInBothBuildAndAsyncPreview()
         {
-            var source = Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
+            var source = MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
             var regular = new Mesh();
             var built = new Mesh();
             var preview = new Mesh();
@@ -52,7 +52,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
         [Test]
         public void ShouldFollowContactInfluencesWithoutSelectingUnrelatedJoints()
         {
-            var mesh = Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
+            var mesh = MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
             try
             {
                 var body = new CutOverlapProtection.Surface(mesh.vertices, RemoveStrip(mesh), mesh.triangles);
@@ -142,7 +142,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
         [Test]
         public void ProtectsBothContactSurfacesButNotUnrelatedGeometry()
         {
-            var grid = Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
+            var grid = MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
             var source = Object.Instantiate(grid); var output = new Mesh();
             try
             {
@@ -158,8 +158,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
                 var options = CutOverlapProtection.Apply(MeshSimplifierOptions.Default, body.Protected);
                 MeshSimplifier.Simplify(source, new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 }, options, output);
                 Assert.Less(output.triangles.Length, source.triangles.Length, "Unprotected regions must still simplify.");
-                CollectionAssert.AreEquivalent(Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.BoundaryPositions(source),
-                    Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.BoundaryPositions(output));
+                CollectionAssert.AreEquivalent(MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.BoundaryPositions(source),
+                    MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.BoundaryPositions(output));
             }
             finally { Object.DestroyImmediate(grid); Object.DestroyImmediate(source); Object.DestroyImmediate(output); }
         }
@@ -167,7 +167,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
         [Test]
         public void DoesNotProtectOrdinaryOverlappingMeshesWithoutACut()
         {
-            var mesh = Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
+            var mesh = MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
             try
             {
                 var a = new CutOverlapProtection.Surface(mesh.vertices, mesh.triangles, mesh.triangles);
@@ -202,7 +202,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
         [TestCase(true)]
         public void ContactLimitAllowsFlatReductionAndWorksWithoutGlobalEnvelope(bool curved)
         {
-            var source = Meshia.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
+            var source = MeshiaKai.MeshSimplification.Ndmf.Tests.CutMeshPreparationTests.Grid();
             var regular = new Mesh(); var protectedMesh = new Mesh();
             try
             {

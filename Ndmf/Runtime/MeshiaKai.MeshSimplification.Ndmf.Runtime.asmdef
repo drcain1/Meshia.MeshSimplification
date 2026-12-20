@@ -1,8 +1,8 @@
 {
-    "name": "Meshia.MeshSimplification.Ndmf.Runtime",
-    "rootNamespace": "Meshia.MeshSimplification.Ndmf",
+    "name": "MeshiaKai.MeshSimplification.Ndmf.Runtime",
+    "rootNamespace": "MeshiaKai.MeshSimplification.Ndmf",
     "references": [
-        "Meshia.MeshSimplification.Runtime",
+        "MeshiaKai.MeshSimplification.Runtime",
         "VRC.SDKBase",
         "nadena.dev.modular-avatar.core",
         "nadena.dev.ndmf.runtime",

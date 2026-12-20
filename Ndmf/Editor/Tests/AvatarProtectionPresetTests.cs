@@ -1,15 +1,15 @@
 #if ENABLE_MODULAR_AVATAR
 using System.Collections.Generic;
 using System.Linq;
-using Meshia.MeshSimplification.Editor.Localization;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using nadena.dev.ndmf.preview;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class AvatarProtectionPresetTests
     {

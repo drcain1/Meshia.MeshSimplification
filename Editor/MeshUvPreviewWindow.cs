@@ -2,12 +2,12 @@
 using System;
 using System.Collections.Generic;
 using UnityEditor;
-using Meshia.MeshSimplification.Editor.Localization;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
+using MeshiaKai.MeshSimplification.Editor.Localization;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace Meshia.MeshSimplification.Editor
+namespace MeshiaKai.MeshSimplification.Editor
 {
     /// <summary>
     /// Displays mesh UV channels and compares source and simplified topology.
@@ -49,7 +49,7 @@ namespace Meshia.MeshSimplification.Editor
         CachedUvEdges simplifiedEdgeCache;
         Vector3[] screenPoints = Array.Empty<Vector3>();
 
-        [MenuItem("Window/Meshia/UV Preview")]
+        [MenuItem("Window/Meshia Kai/UV Preview")]
         static void OpenFromSelection()
         {
             var window = GetWindow<MeshUvPreviewWindow>(Tr("Meshia UV Preview"));

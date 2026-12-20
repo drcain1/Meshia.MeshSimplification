@@ -1,7 +1,7 @@
 using Unity.Burst;
 using Unity.Collections;
 using Unity.Jobs;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [BurstCompile]
     unsafe struct CollectVertexMergeOpponmentsJob : IJob

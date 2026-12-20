@@ -1,9 +1,9 @@
 using UnityEngine;
 
 
-namespace Meshia.MeshSimplification.Ndmf
+namespace MeshiaKai.MeshSimplification.Ndmf
 {
-    [AddComponentMenu("Meshia Mesh Simplification/Meshia Mesh Simplifier")]
+    [AddComponentMenu("Meshia Kai/Meshia Kai Mesh Simplifier")]
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Renderer))]
     public class MeshiaMeshSimplifier : MonoBehaviour

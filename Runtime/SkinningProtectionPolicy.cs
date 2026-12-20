@@ -1,5 +1,5 @@
 #nullable enable
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Controls whether joint protection is selected automatically or explicitly.</summary>
     public enum SkinningProtectionPolicy

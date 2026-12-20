@@ -1,7 +1,7 @@
 using System;
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>A symmetric homogeneous 4x4 quadric stored as ten doubles.</summary>
     internal struct FaQemQuadric

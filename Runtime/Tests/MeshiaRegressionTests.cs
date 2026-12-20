@@ -3,8 +3,8 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using Meshia.MeshSimplification.Editor;
-using Meshia.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Editor;
+using MeshiaKai.MeshSimplification.Editor.Localization;
 using NUnit.Framework;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
@@ -16,7 +16,7 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public class MeshiaRegressionTests
     {

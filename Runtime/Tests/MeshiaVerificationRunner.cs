@@ -3,13 +3,13 @@ using UnityEditor;
 using UnityEditor.TestTools.TestRunner.Api;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     /// <summary>Allows editor automation to run the package suites and collect NUnit XML without blocking the editor.</summary>
     public static class MeshiaVerificationRunner
     {
         static TestRunnerApi api;
-        const string StatusKey = "Meshia.Verification.Status";
+        const string StatusKey = "MeshiaKai.Verification.Status";
         public static string Status => SessionState.GetString(StatusKey, "Idle");
 
         public static string Run(string resultPath, string nameFilter = null, string[] assemblyNames = null, string[] categoryNames = null)
@@ -25,9 +25,9 @@ namespace Meshia.MeshSimplification.Tests
                 testMode = TestMode.EditMode,
                 assemblyNames = assemblyNames ?? new[]
                 {
-                    "Meshia.MeshSimplification.Runtime.Tests",
-                    "Meshia.MeshSimplification.Ndmf.Editor.Tests",
-                    "Meshia.MeshSimplification.VisualRegression.Tests",
+                    "MeshiaKai.MeshSimplification.Runtime.Tests",
+                    "MeshiaKai.MeshSimplification.Ndmf.Editor.Tests",
+                    "MeshiaKai.MeshSimplification.VisualRegression.Tests",
                 },
                 testNames = string.IsNullOrEmpty(nameFilter) ? null : new[] { nameFilter },
                 categoryNames = categoryNames,

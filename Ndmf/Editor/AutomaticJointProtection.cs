@@ -6,7 +6,7 @@ using nadena.dev.ndmf.preview;
 using Unity.Mathematics;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     // Resolve only the palette here. Connectivity and dominant weights are checked
     // once by FA-QEM when preparing a reduction sequence, not on every slider edit.

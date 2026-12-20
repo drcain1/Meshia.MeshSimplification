@@ -1,5 +1,5 @@
 #nullable enable
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.preview;
 using System;
@@ -9,9 +9,9 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Pool;
 
-[assembly: ExportsPlugin(typeof(Meshia.MeshSimplification.Ndmf.Editor.NdmfPlugin))]
+[assembly: ExportsPlugin(typeof(MeshiaKai.MeshSimplification.Ndmf.Editor.NdmfPlugin))]
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
 #if ENABLE_NDMF_PLATFORM
     [RunsOnAllPlatforms]
@@ -222,8 +222,8 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
         }
 
-        public override string DisplayName => "Meshia NDMF Mesh Simplifier";
-        public override string QualifiedName => "io.github.drcain1.meshia.mesh-simplification";
+        public override string DisplayName => "Meshia Kai NDMF Mesh Simplifier";
+        public override string QualifiedName => "io.github.drcain1.meshia-kai";
 
         protected override void Configure()
         {
@@ -602,7 +602,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 work.Target, work.Options, work.PreserveBones, work.Simplified, work.CountProfile, work.Protection);
             if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                 work.Simplified.GetTriangleCount() > work.Target.Value + 1)
-                Debug.LogWarning(Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.Format(
+                Debug.LogWarning(MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.Format(
                     "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically.",
                     work.Renderer.name, work.Simplified.GetTriangleCount(), work.Target.Value), work.Renderer);
             context.AssetSaver.SaveAsset(work.Simplified);

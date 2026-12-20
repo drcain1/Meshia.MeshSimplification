@@ -1,8 +1,8 @@
-// Research adaptation of touma-tw/Meshia.MeshSimplification at ed01f0b9b9f0f049d3e899c11c977bc70d0ebbc5.
+// Research adaptation of touma-tw/MeshiaKai.MeshSimplification at ed01f0b9b9f0f049d3e899c11c977bc70d0ebbc5.
 // Original MIT notice retained in Licenses/UPSTREAM-MIT.txt. Changes: double precision; normalized caller coordinates.
 using Unity.Mathematics;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>
     /// Garland-Heckbert / Hoppe attribute aware quadric error metric over the 5D space

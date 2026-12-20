@@ -4,7 +4,7 @@ using Unity.Collections;
 using Unity.Jobs;
 using Unity.Mathematics;
 using Plane = Unity.Mathematics.Geometry.Plane;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     [BurstCompile]
     struct ComputeVertexErrorQuadricsJob : IJobParallelForDefer

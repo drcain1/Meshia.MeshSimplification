@@ -9,11 +9,11 @@ using UnityEngine;
 using UnityEngine.Pool;
 using UnityEditor;
 using nadena.dev.ndmf.runtime;
-using static Meshia.MeshSimplification.Editor.Localization.LocalizationProvider;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using static MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     internal partial class MeshiaCascadingAvatarMeshSimplifierEditor
     {

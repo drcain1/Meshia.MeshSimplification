@@ -1,6 +1,6 @@
 using System;
 using Unity.Mathematics;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     struct VertexMerge : IComparable<VertexMerge>
     {

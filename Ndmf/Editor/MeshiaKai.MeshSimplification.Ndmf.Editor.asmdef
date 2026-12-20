@@ -1,10 +1,10 @@
 {
-    "name": "Meshia.MeshSimplification.Ndmf.Editor",
-    "rootNamespace": "Meshia.MeshSimplification.Ndmf.Editor",
+    "name": "MeshiaKai.MeshSimplification.Ndmf.Editor",
+    "rootNamespace": "MeshiaKai.MeshSimplification.Ndmf.Editor",
     "references": [
-        "Meshia.MeshSimplification.Runtime",
-        "Meshia.MeshSimplification.Editor",
-        "Meshia.MeshSimplification.Ndmf.Runtime",
+        "MeshiaKai.MeshSimplification.Runtime",
+        "MeshiaKai.MeshSimplification.Editor",
+        "MeshiaKai.MeshSimplification.Ndmf.Runtime",
         "Unity.Mathematics",
         "Unity.Collections",
         "nadena.dev.ndmf",

@@ -1,7 +1,7 @@
 using System;
 using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     internal static class JobHandleSpanExtensions
     {

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using Unity.Mathematics;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     // Only validated decisions are recorded. Replaying uses the same merge and
     // mesh-writing paths, including skin weights, blend shapes and UV tangents.

@@ -5,9 +5,9 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Meshia.MeshSimplification.Editor.Localization;
-using Meshia.MeshSimplification.Ndmf.Editor;
-using Meshia.MeshSimplification.Ndmf.Editor.Preview;
+using MeshiaKai.MeshSimplification.Editor.Localization;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor.Preview;
 using nadena.dev.modular_avatar.core;
 using nadena.dev.ndmf.preview;
 using NUnit.Framework;
@@ -17,7 +17,7 @@ using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class MeshiaNdmfAndEditorRegressionTests
     {

@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.VisualRegression
+namespace MeshiaKai.MeshSimplification.VisualRegression
 {
     [Serializable]
     public sealed class VisualRegressionBaseline

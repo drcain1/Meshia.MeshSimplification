@@ -7,7 +7,7 @@ using System.Reflection;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Tests
 {
     public class BuildOrderingTests
     {

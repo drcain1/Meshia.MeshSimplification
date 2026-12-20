@@ -4,11 +4,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class ModularAvatarCutBoundaryTests
     {

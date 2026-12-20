@@ -1,7 +1,7 @@
 using System;
 using Unity.Collections;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Compact, value-owned source-index ranges for build-only overlap protection.</summary>
     public struct SourceVertexRanges : IEquatable<SourceVertexRanges>

@@ -2,7 +2,7 @@
 using System;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     internal enum HumanoidSkinningCoverageFailure
     {

@@ -3,7 +3,7 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Tests
+namespace MeshiaKai.MeshSimplification.Tests
 {
     public sealed class SkinningProtectionOptionsTests
     {

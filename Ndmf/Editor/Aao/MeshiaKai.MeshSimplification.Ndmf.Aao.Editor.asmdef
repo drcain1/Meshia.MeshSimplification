@@ -1,10 +1,10 @@
 {
-    "name": "Meshia.MeshSimplification.Ndmf.Aao.Editor",
-    "rootNamespace": "Meshia.MeshSimplification.Ndmf.Editor.Aao",
+    "name": "MeshiaKai.MeshSimplification.Ndmf.Aao.Editor",
+    "rootNamespace": "MeshiaKai.MeshSimplification.Ndmf.Editor.Aao",
     "references": [
-        "Meshia.MeshSimplification.Ndmf.Editor",
+        "MeshiaKai.MeshSimplification.Ndmf.Editor",
         "com.anatawa12.avatar-optimizer.api.editor",
-        "Meshia.MeshSimplification.Runtime",
+        "MeshiaKai.MeshSimplification.Runtime",
         "com.anatawa12.avatar-optimizer.runtime",
         "nadena.dev.ndmf"
     ],

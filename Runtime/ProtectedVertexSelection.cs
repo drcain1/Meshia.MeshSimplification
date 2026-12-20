@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace Meshia.MeshSimplification
+namespace MeshiaKai.MeshSimplification
 {
     /// <summary>Immutable source-index selection. Selected vertices cannot be changed by FA-QEM.</summary>
     public sealed class ProtectedVertexSelection : IEquatable<ProtectedVertexSelection>

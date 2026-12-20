@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace Meshia.MeshSimplification.VisualRegression
+namespace MeshiaKai.MeshSimplification.VisualRegression
 {
     public sealed class RenderedFrame
     {
@@ -75,7 +75,7 @@ namespace Meshia.MeshSimplification.VisualRegression
                 hideFlags = HideFlags.HideAndDontSave,
             };
 
-            shader = Shader.Find("Hidden/MeshiaVisualRegression")
+            shader = Shader.Find("Hidden/MeshiaKaiVisualRegression")
                 ?? Shader.Find("Unlit/Color")
                 ?? throw new InvalidOperationException("Required VisualRegression shader could not be found.");
 

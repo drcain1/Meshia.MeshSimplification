@@ -1,9 +1,9 @@
 {
-    "name": "Meshia.MeshSimplification.Runtime.Tests",
-    "rootNamespace": "Meshia.MeshSimplification.Tests",
+    "name": "MeshiaKai.MeshSimplification.VisualRegression.Tests",
+    "rootNamespace": "MeshiaKai.MeshSimplification.VisualRegression",
     "references": [
-        "Meshia.MeshSimplification.Runtime",
-        "Meshia.MeshSimplification.Editor",
+        "MeshiaKai.MeshSimplification.Runtime",
+        "MeshiaKai.MeshSimplification.Editor",
         "Unity.Collections",
         "Unity.Mathematics"
     ],

@@ -1,11 +1,11 @@
 #if ENABLE_MODULAR_AVATAR
 
 using NUnit.Framework;
-using Meshia.MeshSimplification.Ndmf.Editor;
+using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
-namespace Meshia.MeshSimplification.Ndmf.Tests
+namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 {
     public class MeshiaCascadingAvatarMeshSimplifierTests
     {
@@ -155,11 +155,11 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
         [Test]
         public void ShouldDescribeFloorLimitersAndStricterDefaultsInBudgetBreakdown()
         {
-            var previousLocale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var previousLocale = MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
             var go = new GameObject("Floor hint test", typeof(MeshRenderer));
             try
             {
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
                 var entry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(go.GetComponent<MeshRenderer>())
                 {
                     Enabled = true,
@@ -193,14 +193,14 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             finally
             {
                 Object.DestroyImmediate(go);
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
             }
         }
 
         [Test]
         public void ShouldSurfaceUnmappedSurvivingBuildRenderersAndAddThemToMeshia()
         {
-            var previousLocale = Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
+            var previousLocale = MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale;
             var previousPreviewDepth = nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth;
             nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousPreviewDepth + 1;
             var avatar = new GameObject("Unmapped build renderer test", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
@@ -231,7 +231,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
             var key = (string)type.GetMethod("GetBuildAnalysisResultKey", stat)!.Invoke(null, new object[] { component })!;
             try
             {
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
                 var root = inspector.CreateInspectorGUI();
                 var mappedSet = new System.Collections.Generic.HashSet<Renderer> { mapped.GetComponent<Renderer>() };
                 var preBuildPaths = new System.Collections.Generic.Dictionary<Renderer, string>
@@ -290,7 +290,7 @@ namespace Meshia.MeshSimplification.Ndmf.Tests
                 UnityEditor.Undo.ClearUndo(component);
                 Object.DestroyImmediate(inspector);
                 Object.DestroyImmediate(avatar);
-                Meshia.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
+                MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = previousLocale;
                 nadena.dev.ndmf.preview.NDMFPreview.DisablePreviewDepth = previousPreviewDepth;
             }
         }

@@ -1,4 +1,4 @@
-Shader "Hidden/MeshiaVisualRegression"
+Shader "Hidden/MeshiaKaiVisualRegression"
 {
     Properties
     {

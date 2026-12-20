@@ -8,7 +8,7 @@ using nadena.dev.ndmf.preview;
 using UnityEditor;
 using UnityEngine;
 
-namespace Meshia.MeshSimplification.Ndmf.Editor.Aao
+namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
 {
     internal static class AaoCutPreparation
     {
