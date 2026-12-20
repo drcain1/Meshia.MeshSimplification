@@ -1565,6 +1565,10 @@ msgstr "Original Meshia"
 msgid "[Prefab-owned: old component disabled; open '{0}' to remove]"
 msgstr "[Prefab-owned: old component disabled; open '{0}' to remove]"
 
+msgid "Advanced options"
+msgstr "Advanced options"
+
+
 
 
 

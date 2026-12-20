@@ -1479,6 +1479,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(1, component.Entries.Count);
                 var before = EditorJsonUtility.ToJson(component);
                 LocalizationProvider.CurrentLocale = "ja";
+                var advanced = root.Q<Foldout>("AdvancedOptionsFoldout");
+                Assert.IsNotNull(advanced);
+                Assert.IsFalse(advanced.value);
+                Assert.AreEqual("詳細設定", advanced.text);
+                Assert.AreEqual("重ね着の貫通を防止", root.Q<Toggle>("AvoidLayerClippingToggle").label);
+                Assert.AreEqual("ポーズ考慮の関節軽量化", root.Q<Toggle>("PoseAwareJointSimplificationToggle").label);
                 var all = root.Q<DropdownField>("AllMeshesAlgorithmField");
                 Assert.AreEqual("全メッシュのアルゴリズム", all.label);
                 Assert.AreEqual("ビルド解析", root.Q<Button>("AnalyzeNdmfBuildButton").text);

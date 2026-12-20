@@ -1560,6 +1560,10 @@ msgstr "本家 Meshia"
 msgid "[Prefab-owned: old component disabled; open '{0}' to remove]"
 msgstr "[Prefab 内: 旧コンポーネントを無効化済み。削除するには '{0}' を開いてください]"
 
+msgid "Advanced options"
+msgstr "詳細設定"
+
+
 
 
 
