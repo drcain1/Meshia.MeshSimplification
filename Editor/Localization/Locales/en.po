@@ -1493,3 +1493,46 @@ msgstr "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugin
 msgid "Migrate legacy components on avatar"
 msgstr "Migrate legacy components on avatar"
 
+msgid "Auto Adjust priority: {0} ({1})"
+msgstr "Auto Adjust priority: {0} ({1})"
+
+msgid "Highest priority"
+msgstr "Highest priority"
+
+msgid "High priority"
+msgstr "High priority"
+
+msgid "Standard priority"
+msgstr "Standard priority"
+
+msgid "Low priority"
+msgstr "Low priority"
+
+msgid "Face"
+msgstr "Face"
+
+msgid "Body"
+msgstr "Body"
+
+msgid "Hands"
+msgstr "Hands"
+
+msgid "Hair"
+msgstr "Hair"
+
+msgid "PhysBone clothing"
+msgstr "PhysBone clothing"
+
+msgid "Limb clothing"
+msgstr "Limb clothing"
+
+msgid "Clothing"
+msgstr "Clothing"
+
+msgid "Rigid accessory"
+msgstr "Rigid accessory"
+
+msgid "Protected"
+msgstr "Protected"
+
+

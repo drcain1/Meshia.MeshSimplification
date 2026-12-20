@@ -515,15 +515,30 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             Undo.RecordObject(target, Tr("Adjust Quality"));
 
-            // 比例配分で差分を分配（目標値に到達するまでループ）
+            var roleContext = AvatarProtectionPreset.CreateContext(target);
+            var entryRoles = new AvatarMeshRole[entries.Count];
+            var entryOriginal = new int[entries.Count];
+            var entryValid = new bool[entries.Count];
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!entry.IsValid(target)) continue;
+                if (!TryGetOriginalTriangleCount(entry, false, out var originalCount)) continue;
+                entryValid[i] = true;
+                entryOriginal[i] = originalCount;
+                entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, entry.GetTargetRenderer(target));
+            }
+
+            // Role-weighted water-filling: reduces lower-priority accessories first and
+            // spends spare triangles on hero/deforming/primary clothing ahead of rigid props.
             for (int iteration = 0; iteration < 5; iteration++)
             {
                 var currentTotal = 0;
                 var adjustableTotal = 0;
                 for (int i = 0; i < entries.Count; i++)
                 {
+                    if (!entryValid[i]) continue;
                     var entry = entries[i];
-                    if (!entry.IsValid(target)) continue;
                     if (!TryGetSimplifiedTriangleCount(entry, false, out var triangleCount)) continue;
 
                     currentTotal += triangleCount;
@@ -533,41 +548,85 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     }
                 }
 
-                // If a previous edit used the whole budget, allow zeroed peers to
-                // recover when it is returned, using their source sizes as weights.
-                var useSourceWeights = adjustableTotal == 0;
-                var allocationWeight = adjustableTotal;
-                if (useSourceWeights)
-                {
-                    for (var i = 0; i < entries.Count; i++)
-                    {
-                        var entry = entries[i];
-                        if (i != fixedIndex && entry.Enabled && !entry.Fixed && entry.IsValid(target) &&
-                            TryGetOriginalTriangleCount(entry, false, out var sourceCount))
-                            allocationWeight += sourceCount;
-                    }
-                }
-                if (allocationWeight <= 0) break;
-
                 // Excluded/locked meshes can consume the whole budget. Remaining
                 // allocations may reach zero; the simplifier still retains its guards.
                 var adjustableTargetCount = Math.Max(0, targetTotalCount - (currentTotal - adjustableTotal));
+                var delta = adjustableTargetCount - adjustableTotal;
+                if (delta == 0) break;
 
-                // 比例配分で調整
-                var proportion = (float)adjustableTargetCount / allocationWeight;
-                for (int i = 0; i < entries.Count; i++)
+                if (delta < 0)
                 {
-                    if (i == fixedIndex) continue;
+                    var need = -delta;
+                    double totalWeight = 0d;
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        if (!entryValid[i] || i == fixedIndex) continue;
+                        var entry = entries[i];
+                        if (!entry.Enabled || entry.Fixed) continue;
+                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
+                        if (currentValue <= 0) continue;
+                        totalWeight += currentValue * AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
+                    }
+                    if (totalWeight <= 0d) break;
 
-                    var entry = entries[i];
-                    if (!entry.IsValid(target) || !entry.Enabled || entry.Fixed) continue;
+                    var changedAny = false;
+                    var remaining = need;
+                    for (int i = 0; i < entries.Count && remaining > 0; i++)
+                    {
+                        if (!entryValid[i] || i == fixedIndex) continue;
+                        var entry = entries[i];
+                        if (!entry.Enabled || entry.Fixed) continue;
+                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
+                        if (currentValue <= 0) continue;
+                        var w = currentValue * AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
+                        var cut = (int)Math.Min(remaining, Math.Min(currentValue, Math.Max(1L, (long)Math.Round(need * (w / totalWeight)))));
+                        var newValue = Mathf.Clamp(currentValue - cut, 0, entryOriginal[i]);
+                        if (newValue != entry.TargetTriangleCount)
+                        {
+                            entry.TargetTriangleCount = newValue;
+                            changedAny = true;
+                        }
+                        remaining -= (currentValue - newValue);
+                    }
+                    if (!changedAny) break;
+                }
+                else
+                {
+                    var spare = delta;
+                    double totalWeight = 0d;
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        if (!entryValid[i] || i == fixedIndex) continue;
+                        var entry = entries[i];
+                        if (!entry.Enabled || entry.Fixed) continue;
+                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
+                        var headroom = entryOriginal[i] - currentValue;
+                        if (headroom <= 0) continue;
+                        totalWeight += headroom * AvatarProtectionPreset.GetIncreaseBudgetMultiplier(entryRoles[i]);
+                    }
+                    if (totalWeight <= 0d) break;
 
-                    TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
-                    TryGetOriginalTriangleCount(entry, false, out var maxTriangleCount);
-
-                    var weight = useSourceWeights ? maxTriangleCount : currentValue;
-                    var newValue = Mathf.Clamp((int)(weight * proportion), 0, maxTriangleCount);
-                    entry.TargetTriangleCount = newValue;
+                    var changedAny = false;
+                    var remaining = spare;
+                    for (int i = 0; i < entries.Count && remaining > 0; i++)
+                    {
+                        if (!entryValid[i] || i == fixedIndex) continue;
+                        var entry = entries[i];
+                        if (!entry.Enabled || entry.Fixed) continue;
+                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
+                        var headroom = entryOriginal[i] - currentValue;
+                        if (headroom <= 0) continue;
+                        var w = headroom * AvatarProtectionPreset.GetIncreaseBudgetMultiplier(entryRoles[i]);
+                        var add = (int)Math.Min(remaining, Math.Min(headroom, Math.Max(1L, (long)Math.Round(spare * (w / totalWeight)))));
+                        var newValue = Mathf.Clamp(currentValue + add, 0, entryOriginal[i]);
+                        if (newValue != entry.TargetTriangleCount)
+                        {
+                            entry.TargetTriangleCount = newValue;
+                            changedAny = true;
+                        }
+                        remaining -= (newValue - currentValue);
+                    }
+                    if (!changedAny) break;
                 }
             }
             EditorUtility.SetDirty(target);

@@ -712,10 +712,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             // landing two triangles over must not cost another whole build.
             var difference = rawDifference - tolerance / 2;
             var candidateList = new System.Collections.Generic.List<MeasuredMeshResponse>(Target.Entries.Count);
+            var candidateRoles = new System.Collections.Generic.Dictionary<int, AvatarMeshRole>(Target.Entries.Count);
+            var roleContext = AvatarProtectionPreset.CreateContext(Target);
             for (var i = 0; i < Target.Entries.Count; i++)
             {
                 if (!Target.Entries[i].Enabled || Target.Entries[i].Fixed) continue;
-                if (TryGetOriginalIndexBuildMesh(i, out var candidateMesh)) candidateList.Add(candidateMesh);
+                if (TryGetOriginalIndexBuildMesh(i, out var candidateMesh))
+                {
+                    candidateList.Add(candidateMesh);
+                    candidateRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, Target.Entries[i].GetTargetRenderer(Target));
+                }
             }
             var candidates = candidateList.ToArray();
             var targets = Target.Entries.Select(entry => entry.TargetTriangleCount).ToArray();
@@ -723,7 +729,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             EnsureFinalResponseSettings(settings);
             var planResult = MeasuredMeshBudget.PlanDetailed(candidates, targets, difference,
                 () => EditorUtility.DisplayCancelableProgressBar("Meshia", Tr("Measuring mesh responses..."), .5f),
-                fitStartingTargets, fitStartingOutputs, finalResponseScales);
+                fitStartingTargets, fitStartingOutputs, finalResponseScales, candidateRoles);
 
             void RecordReductionNoCapacityDiagnostic()
             {

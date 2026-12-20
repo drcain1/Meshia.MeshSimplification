@@ -1488,3 +1488,46 @@ msgstr "このアバターに有効な旧 Meshia コンポーネントが {0} �
 msgid "Migrate legacy components on avatar"
 msgstr "アバター上の旧コンポーネントを移行"
 
+msgid "Auto Adjust priority: {0} ({1})"
+msgstr "自動調整の優先度: {0}（{1}）"
+
+msgid "Highest priority"
+msgstr "最優先"
+
+msgid "High priority"
+msgstr "優先度・高"
+
+msgid "Standard priority"
+msgstr "標準"
+
+msgid "Low priority"
+msgstr "優先度・低"
+
+msgid "Face"
+msgstr "顔"
+
+msgid "Body"
+msgstr "素体"
+
+msgid "Hands"
+msgstr "手"
+
+msgid "Hair"
+msgstr "髪"
+
+msgid "PhysBone clothing"
+msgstr "揺れもの衣装"
+
+msgid "Limb clothing"
+msgstr "関節連動衣装"
+
+msgid "Clothing"
+msgstr "衣装"
+
+msgid "Rigid accessory"
+msgstr "剛体アクセサリー"
+
+msgid "Protected"
+msgstr "保護対象"
+
+

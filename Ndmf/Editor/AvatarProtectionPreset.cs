@@ -115,6 +115,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             "イヤリング", "ピアス", "ピン", "リボン", "ヘイロー",
         };
 
+        private static readonly string[] PrimaryFootwearOrGarmentTokens =
+        {
+            "shoe", "shoes", "boot", "boots", "sneaker", "heel", "heels", "sandal", "sandals",
+            "slipper", "slippers", "footwear", "collar", "loafers", "loafer",
+            "靴", "ブーツ", "スニーカー", "シューズ", "ヒール", "サンダル",
+        };
+
         private static readonly HashSet<string> NonHairAccessoryWordTokens = new(StringComparer.Ordinal)
         {
             "pin", "pins", "clip", "clips", "bow", "bows", "hat", "hats",
@@ -618,6 +625,86 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return AvatarMeshRole.LimbClothing;
 
             return usedBones.Count >= 2 ? AvatarMeshRole.Clothing : AvatarMeshRole.Rigid;
+        }
+
+        /// <summary>
+        /// Classifies a renderer's role for Auto Adjust budget weighting, promoting primary single-bone
+        /// garments such as shoes/boots out of low-priority decorative Rigid props.
+        /// </summary>
+        internal static AvatarMeshRole ClassifyBudgetRole(PresetContext context, Renderer? renderer)
+        {
+            var role = ClassifyRenderer(context, renderer);
+            if (role != AvatarMeshRole.Rigid || renderer == null)
+            {
+                return role;
+            }
+
+            var mesh = RendererUtility.GetMesh(renderer);
+            var meshName = mesh != null ? mesh.name : string.Empty;
+            if (HasNonHairAccessoryName(renderer.name) || HasNonHairAccessoryName(meshName))
+            {
+                return AvatarMeshRole.Rigid;
+            }
+
+            if (HasPrimaryFootwearOrGarmentName(renderer.name) || HasPrimaryFootwearOrGarmentName(meshName))
+            {
+                return AvatarMeshRole.Clothing;
+            }
+
+            return AvatarMeshRole.Rigid;
+        }
+
+        /// <summary>Higher weight receives a larger share when spending spare triangles below budget.</summary>
+        internal static double GetIncreaseBudgetMultiplier(AvatarMeshRole role) => role switch
+        {
+            AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands => 4.0d,
+            AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing => 2.5d,
+            AvatarMeshRole.Clothing or AvatarMeshRole.FallbackProtected => 1.5d,
+            AvatarMeshRole.Rigid => 0.2d,
+            _ => 1.0d,
+        };
+
+        /// <summary>Higher weight yields triangles earlier when reducing to fit within budget.</summary>
+        internal static double GetReductionBudgetMultiplier(AvatarMeshRole role) => role switch
+        {
+            AvatarMeshRole.Rigid => 3.0d,
+            AvatarMeshRole.Clothing or AvatarMeshRole.FallbackProtected => 1.5d,
+            AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing => 0.9d,
+            AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands => 0.5d,
+            _ => 1.0d,
+        };
+
+        internal static string GetBudgetPriorityTierKey(AvatarMeshRole role) => role switch
+        {
+            AvatarMeshRole.Face or AvatarMeshRole.Body or AvatarMeshRole.Hands => "Highest priority",
+            AvatarMeshRole.Hair or AvatarMeshRole.PhysBoneClothing or AvatarMeshRole.LimbClothing => "High priority",
+            AvatarMeshRole.Clothing or AvatarMeshRole.FallbackProtected => "Standard priority",
+            AvatarMeshRole.Rigid => "Low priority",
+            _ => "Standard priority",
+        };
+
+        internal static string GetRoleDisplayKey(AvatarMeshRole role) => role switch
+        {
+            AvatarMeshRole.Face => "Face",
+            AvatarMeshRole.Body => "Body",
+            AvatarMeshRole.Hands => "Hands",
+            AvatarMeshRole.Hair => "Hair",
+            AvatarMeshRole.PhysBoneClothing => "PhysBone clothing",
+            AvatarMeshRole.LimbClothing => "Limb clothing",
+            AvatarMeshRole.Clothing => "Clothing",
+            AvatarMeshRole.Rigid => "Rigid accessory",
+            _ => "Protected",
+        };
+
+        private static bool HasPrimaryFootwearOrGarmentName(string? name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            var lower = name!.ToLowerInvariant();
+            for (var i = 0; i < PrimaryFootwearOrGarmentTokens.Length; i++)
+            {
+                if (lower.Contains(PrimaryFootwearOrGarmentTokens[i])) return true;
+            }
+            return false;
         }
 
         // Compatibility helper retained for unit tests exercising bone-set detection directly.

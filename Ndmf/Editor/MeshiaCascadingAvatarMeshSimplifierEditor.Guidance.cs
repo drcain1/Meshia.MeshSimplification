@@ -503,6 +503,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             if (!root.Q<Foldout>("BudgetBreakdown").value) return;
+            var budgetRoleContext = AvatarProtectionPreset.CreateContext(Target);
             var hasLooserPeerDeviation = Target.Entries.Any(e =>
                 e.Enabled && e.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
                 !e.DisableProtections && e.Options.FaQem.MaxSurfaceDeviation >= 0.001f);
@@ -599,8 +600,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         { style = { unityFontStyleAndWeight = FontStyle.Bold, marginTop = 8 } });
                 }
                 var item = new VisualElement { name = "BudgetMeshRow", userData = row.index };
-                item.Add(new Label(row.text) { style = { whiteSpace = WhiteSpace.Normal } });
                 var entry = Target.Entries[row.index];
+                var detectedRole = AvatarProtectionPreset.ClassifyBudgetRole(budgetRoleContext, row.renderer);
+                item.tooltip = Format(
+                    "Auto Adjust priority: {0} ({1})",
+                    Tr(AvatarProtectionPreset.GetBudgetPriorityTierKey(detectedRole)),
+                    Tr(AvatarProtectionPreset.GetRoleDisplayKey(detectedRole)));
+                item.Add(new Label(row.text) { style = { whiteSpace = WhiteSpace.Normal } });
                 item.Add(new Button(() => OpenBudgetMeshSettings(root, entry)) { text = Tr("Open mesh settings") });
                 container.Add(item);
             }

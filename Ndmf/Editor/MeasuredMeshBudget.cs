@@ -605,7 +605,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static PlanResult PlanReductionsDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long reduction, Func<bool>? cancel,
             IReadOnlyList<int>? startingTargets, IReadOnlyList<int>? startingOutputs,
-            IReadOnlyDictionary<int, double>? finalScales)
+            IReadOnlyDictionary<int, double>? finalScales,
+            IReadOnlyDictionary<int, AvatarMeshRole>? roles = null)
         {
             var probeFloors = new int[meshes.Count];
             for (var i = 0; i < meshes.Count; i++)
@@ -683,6 +684,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                 if (capFull <= 0) continue;
                 totalRunCapacity += capFull;
+                var reductionMult = roles != null && roles.TryGetValue(mesh.Index, out var meshRole)
+                    ? AvatarProtectionPreset.GetReductionBudgetMultiplier(meshRole)
+                    : 1.0d;
                 candidates.Add(new ReductionCandidate
                 {
                     Mesh = mesh,
@@ -697,7 +701,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     Cap25 = cap25,
                     Cap50 = cap50,
                     CapFull = capFull,
-                    Weight = Math.Max(1, start),
+                    Weight = Math.Max(1L, (long)Math.Round(Math.Max(1, start) * reductionMult * 100.0d)),
                     Scale = scale,
                 });
             }
@@ -787,24 +791,27 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal static Dictionary<int, int> Plan(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long outputChange, Func<bool>? cancel = null,
             IReadOnlyList<int>? startingTargets = null, IReadOnlyList<int>? startingOutputs = null,
-            IReadOnlyDictionary<int, double>? finalScales = null)
-            => PlanDetailed(meshes, targets, outputChange, cancel, startingTargets, startingOutputs, finalScales).Targets;
+            IReadOnlyDictionary<int, double>? finalScales = null,
+            IReadOnlyDictionary<int, AvatarMeshRole>? roles = null)
+            => PlanDetailed(meshes, targets, outputChange, cancel, startingTargets, startingOutputs, finalScales, roles).Targets;
 
         internal static PlanResult PlanDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long outputChange, Func<bool>? cancel = null,
             IReadOnlyList<int>? startingTargets = null, IReadOnlyList<int>? startingOutputs = null,
-            IReadOnlyDictionary<int, double>? finalScales = null)
+            IReadOnlyDictionary<int, double>? finalScales = null,
+            IReadOnlyDictionary<int, AvatarMeshRole>? roles = null)
         {
             if (outputChange < 0)
-                return PlanReductionsDetailed(meshes, targets, -outputChange, cancel, startingTargets, startingOutputs, finalScales);
+                return PlanReductionsDetailed(meshes, targets, -outputChange, cancel, startingTargets, startingOutputs, finalScales, roles);
             if (outputChange == 0)
                 return new PlanResult(new Dictionary<int, int>(), 0, 0, 0, false, false);
-            return PlanIncreasesDetailed(meshes, targets, outputChange, cancel, finalScales);
+            return PlanIncreasesDetailed(meshes, targets, outputChange, cancel, finalScales, roles);
         }
 
         private static PlanResult PlanIncreasesDetailed(IReadOnlyList<MeasuredMeshResponse> meshes,
             IReadOnlyList<int> targets, long increase, Func<bool>? cancel,
-            IReadOnlyDictionary<int, double>? finalScales)
+            IReadOnlyDictionary<int, double>? finalScales,
+            IReadOnlyDictionary<int, AvatarMeshRole>? roles = null)
         {
             var candidates = new List<IncreaseCandidate>();
             long totalRunCapacity = 0;
@@ -844,6 +851,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (capacity <= 0) continue;
 
                 totalRunCapacity += capacity;
+                var increaseMult = roles != null && roles.TryGetValue(mesh.Index, out var meshRole)
+                    ? AvatarProtectionPreset.GetIncreaseBudgetMultiplier(meshRole)
+                    : 1.0d;
                 candidates.Add(new IncreaseCandidate
                 {
                     Mesh = mesh,
@@ -852,7 +862,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     Ceiling = probeCeiling,
                     CeilingOutput = ceilingOutput,
                     Capacity = capacity,
-                    Weight = Math.Max(1, rawCapacity),
+                    Weight = Math.Max(1L, (long)Math.Round(Math.Max(1, rawCapacity) * increaseMult * 100.0d)),
                     Scale = scale,
                 });
             }
