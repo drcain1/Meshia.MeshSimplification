@@ -11,6 +11,7 @@
         </ui:VisualElement>
         <ui:Label name="PresetSummaryLabel" style="white-space: normal; display: none; font-size: 11px; margin-top: 2px; margin-bottom: 2px;" />
         <ui:Toggle label="Avoid clipping between layers" tooltip="Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits." binding-path="AvoidLayerClipping" name="AvoidLayerClippingToggle" />
+        <ui:Toggle label="Pose-aware joint simplification" tooltip="Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers." binding-path="PoseAwareJointSimplification" name="PoseAwareJointSimplificationToggle" />
         <ui:GroupBox style="flex-direction: row;">
             <ui:IntegerField label="Requested Triangle Budget" tooltip="An allocation goal, not a hard cap. Protection can stop reduction above the requested budget." value="70000" name="TargetTriangleCountField" binding-path="TargetTriangleCount" />
             <ui:DropdownField name="TargetTriangleCountPresetDropdownField" />

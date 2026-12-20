@@ -1547,6 +1547,13 @@ msgstr "Avoid clipping between layers"
 msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
 msgstr "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
 
+msgid "Pose-aware joint simplification"
+msgstr "Pose-aware joint simplification"
+
+msgid "Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers."
+msgstr "Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers."
+
+
 
 
 

@@ -208,8 +208,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             InvalidateMeshInputs();
         }
 
+        internal static int SuppressHierarchyChangeDepth;
+
         private static void OnHierarchyChanged()
         {
+            if (SuppressHierarchyChangeDepth > 0) return;
             inspectorStateVersion++;
         }
 
@@ -758,6 +761,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var go = new GameObject("Meshia Kai Avatar Mesh Simplifier");
             var component = go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
             component.AvoidLayerClipping = true;
+            component.PoseAwareJointSimplification = true;
             if (Selection.activeGameObject != null)
             {
                 go.transform.SetParent(Selection.activeGameObject.transform, false);

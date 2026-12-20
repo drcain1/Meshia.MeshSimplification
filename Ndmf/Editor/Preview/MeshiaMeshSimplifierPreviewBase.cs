@@ -142,19 +142,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         : SourceMeshRevision.ComputeContentFingerprint(originals[i]);
                 }
 
-                // Targets only change the stopping count. Cuts, layer proximity and overlap regions
+                // Targets only change the stopping count. Cuts, layer proximity, sampled poses and overlap regions
                 // remain valid until their observations, upstream geometry, visibility or pose change.
                 var usesLayerProximity = UsesLayerProximity(context, group);
+                var usesPoseAwareJoints = UsesPoseAwareJoints(context, group);
                 var activeObstacles = usesLayerProximity
                     ? renderers.Select(r => r != null && r.gameObject.activeInHierarchy && r.enabled && !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject)).ToArray()
                     : Array.Empty<bool>();
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
                 if (previous != null && changes == 0 &&
                     previous.Inputs.CanReuse(renderers, originals, originalRevisions, originalFingerprints,
-                        proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles))
+                        proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints))
                     prepared = previous.Inputs.Retain();
                 else prepared = new Prepared(pairs, originals, originalRevisions, originalFingerprints,
-                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles);
+                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
@@ -176,7 +177,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             prepared.LayerDeviationLimits != null && i < prepared.LayerDeviationLimits.Length
                             ? prepared.LayerDeviationLimits[i]
                             : null;
-                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits));
+                        var sampledPoses = usesPoseAwareJoints &&
+                            !setting.Options.AllowUnsafeGeometry &&
+                            UsesPoseAwareJointsForRenderer(context, group, renderers[i]) &&
+                            prepared.SampledPoses != null && i < prepared.SampledPoses.Length
+                            ? prepared.SampledPoses[i]
+                            : null;
+                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses));
                     }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&
@@ -290,6 +297,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
         protected virtual bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original) => true;
         protected virtual bool UsesLayerProximity(ComputeContext context, RenderGroup group) => false;
         protected virtual bool UsesLayerProximityForRenderer(ComputeContext context, RenderGroup group, Renderer original) => false;
+        protected virtual bool UsesPoseAwareJoints(ComputeContext context, RenderGroup group) => false;
+        protected virtual bool UsesPoseAwareJointsForRenderer(ComputeContext context, RenderGroup group, Renderer original) => false;
         protected delegate IDisposable? SliderMeasurementPublisher(object owner, FaQemCountProfile? profile,
             Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced);
         protected virtual SliderMeasurementPublisher? CaptureMeasurementPublisher(
@@ -356,6 +365,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal readonly List<CutMeshPreparation> Inputs = new();
             internal readonly CutOverlapProtection.Protection[] Protections;
             internal readonly PerVertexDeviationLimits?[]? LayerDeviationLimits;
+            internal readonly SampledPoseData?[]? SampledPoses;
             internal readonly Mesh[] Originals;
             internal readonly SourceMeshRevision[] OriginalRevisions;
             internal readonly (ulong H1, ulong H2)?[] OriginalFingerprints;
@@ -366,19 +376,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             private readonly Pose[] poses;
             private readonly bool usesLayerProximity;
             private readonly bool[] activeObstacles;
+            private readonly bool usesPoseAwareJoints;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
                 (ulong H1, ulong H2)?[] originalFingerprints,
                 SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
-                bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles)
+                bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles, bool usesPoseAwareJoints)
             {
                 Originals = originals; OriginalRevisions = originalRevisions; OriginalFingerprints = originalFingerprints;
                 this.proxyRevisions = proxyRevisions; this.proxyFingerprints = proxyFingerprints;
                 supportsCuts = supports; this.poses = poses;
                 this.usesLayerProximity = usesLayerProximity;
                 this.activeObstacles = activeObstacles;
+                this.usesPoseAwareJoints = usesPoseAwareJoints;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
                 {
@@ -416,6 +428,25 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         LayerDeviationLimits = LayerProximityProtection.Calculate(
                             proxyRenderers, inputMeshes, computeMask, activeObstacles);
                     }
+                    if (usesPoseAwareJoints && pairs.Length > 0 && pairs[0].Item1 != null)
+                    {
+                        var avatarRoot = Context.GetAvatarRoot(pairs[0].Item1.gameObject);
+                        var rigSnapshot = HumanoidPoseSampler.Capture(avatarRoot, Context);
+                        if (rigSnapshot != null)
+                        {
+                            var sampled = new SampledPoseData?[pairs.Length];
+                            for (var i = 0; i < pairs.Length; i++)
+                            {
+                                if (settings[i].Selected &&
+                                    !settings[i].Options.AllowUnsafeGeometry &&
+                                    settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                                {
+                                    sampled[i] = rigSnapshot.BuildForRenderer(pairs[i].Item1, inputMeshes[i]);
+                                }
+                            }
+                            SampledPoses = sampled;
+                        }
+                    }
                 }
                 catch { Dispose(); throw; }
             }
@@ -431,8 +462,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals,
                 SourceMeshRevision[] currentOriginalRevisions, (ulong H1, ulong H2)?[] currentOriginalFingerprints,
                 SourceMeshRevision[] currentProxyRevisions, (ulong H1, ulong H2)?[] currentProxyFingerprints,
-                bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles) =>
+                bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles, bool currentUsesPoseAwareJoints) =>
                 !Context.IsInvalidated && usesLayerProximity == currentUsesLayerProximity &&
+                usesPoseAwareJoints == currentUsesPoseAwareJoints &&
                 activeObstacles.SequenceEqual(currentActiveObstacles) &&
                 renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&

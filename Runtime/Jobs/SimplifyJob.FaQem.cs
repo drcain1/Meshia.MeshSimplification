@@ -19,6 +19,9 @@ namespace MeshiaKai.MeshSimplification
         [ReadOnly] public NativeArray<byte> ProtectedVertices;
         [ReadOnly] public NativeArray<float3> ActiveBlendShapeDeltas;
         [ReadOnly] public NativeArray<float> VertexMaxDeviation;
+        [ReadOnly] public NativeArray<float4x4> PoseSkinMatrices;
+        public int PoseCount;
+        public int PoseBoneCount;
         readonly bool IsExplicitlyProtected(int vertex) => ProtectedVertices.Length != 0 && ProtectedVertices[vertex] != 0;
 
         const byte FaQemDeformableDegenerateVertex = 2;
@@ -29,6 +32,9 @@ namespace MeshiaKai.MeshSimplification
         // Balance displayed active-blendshape fidelity equally with rest-pose geometry so
         // unaffected regions keep the exact same geometry-to-UV/skinning ratio.
         const double FaQemDisplayedShapeWeight = 0.5d;
+        // Balance sampled bent-pose geometry equally with rest/displayed geometry so rigid
+        // bone segments retain identical geometry-to-UV/skinning balance.
+        const double FaQemPoseWeight = 0.5d;
 
         struct FaQemDisplayedShape
         {
@@ -36,7 +42,15 @@ namespace MeshiaKai.MeshSimplification
             public NativeArray<FaQemQuadric> Quadrics;
             public double3 Center;
             public double Scale;
+            public NativeArray<FaQemQuadric> PoseQuadrics;
+            public NativeArray<double3> PoseCenters;
+            public NativeArray<double> PoseScales;
+            public int PoseCount;
+            public int PoseBoneCount;
+            public int VertexCount;
             public readonly bool Active => Quadrics.Length != 0;
+            public readonly bool HasPoses => PoseCount > 0;
+            public readonly bool HasAnyExtraShape => Quadrics.Length != 0 || PoseCount > 0;
         }
 
         struct FaQemCandidate : IComparable<FaQemCandidate>
@@ -141,12 +155,33 @@ namespace MeshiaKai.MeshSimplification
                 activeDeltas.CopyFrom(ActiveBlendShapeDeltas);
                 InitializeFaQemDisplayedQuadrics(displayedQuadrics, activeDeltas, dispCenter, dispScale, settings, in seamGroups);
             }
+            var poseVertexCount = VertexPositionBuffer.Length;
+            var boneDim = poseVertexCount > 0 ? VertexBlendIndicesBuffer.Length / poseVertexCount : 0;
+            var canUsePoses = PoseCount > 0 && PoseBoneCount > 0 &&
+                PoseSkinMatrices.Length == PoseCount * PoseBoneCount &&
+                boneDim > 0 && boneDim <= 32 &&
+                VertexBlendWeightBuffer.Length == VertexBlendIndicesBuffer.Length;
+            var activePoseCount = canUsePoses ? PoseCount : 0;
+            using var poseQuadrics = new NativeArray<FaQemQuadric>(activePoseCount * poseVertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var poseCenters = new NativeArray<double3>(activePoseCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var poseScales = new NativeArray<double>(activePoseCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            if (activePoseCount > 0 &&
+                !InitializeFaQemPoseQuadrics(poseQuadrics, poseCenters, poseScales, activeDeltas, hasDisplayedShape, scale, settings, in seamGroups, boneDim))
+            {
+                activePoseCount = 0;
+            }
             var displayed = new FaQemDisplayedShape
             {
                 ActiveDeltas = activeDeltas,
                 Quadrics = displayedQuadrics,
                 Center = dispCenter,
                 Scale = dispScale,
+                PoseQuadrics = poseQuadrics,
+                PoseCenters = poseCenters,
+                PoseScales = poseScales,
+                PoseCount = activePoseCount,
+                PoseBoneCount = PoseBoneCount,
+                VertexCount = poseVertexCount,
             };
             var hasPerVertexDeviation = false;
             if (!Options.AllowUnsafeGeometry && VertexMaxDeviation.Length == VertexPositionBuffer.Length)
@@ -249,6 +284,14 @@ namespace MeshiaKai.MeshSimplification
                             activeDeltas.ElementAt(pairStay) = pairMergedDelta;
                             displayedQuadrics.ElementAt(pairStay) = displayedQuadrics[pairStay] + displayedQuadrics[pairMove];
                         }
+                        if (displayed.HasPoses)
+                        {
+                            for (var p = 0; p < activePoseCount; p++)
+                            {
+                                var pOff = p * poseVertexCount;
+                                poseQuadrics.ElementAt(pOff + pairStay) = poseQuadrics[pOff + pairStay] + poseQuadrics[pOff + pairMove];
+                            }
+                        }
                         if (uvQuadrics.Length != 0)
                             uvQuadrics.ElementAt(pairStay) = uvQuadrics[pairStay] + uvQuadrics[pairMove];
                         seamGroups.RemoveVertex(pairMove);
@@ -276,7 +319,7 @@ namespace MeshiaKai.MeshSimplification
                     IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings, in seamGroups) ||
                     (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
                     !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
-                    !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                    !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
 
                 FaQemCandidate followerCandidate = default;
                 if (candidate.HasFollower)
@@ -295,7 +338,7 @@ namespace MeshiaKai.MeshSimplification
                         FollowerA = -1, FollowerB = -1,
                         Cost = candidate.Cost,
                     };
-                    if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                    if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
                 }
 
                 RecordFaQemCollapse(candidate);
@@ -336,6 +379,14 @@ namespace MeshiaKai.MeshSimplification
                     activeDeltas.ElementAt(survivor) = mergedDelta;
                     displayedQuadrics.ElementAt(survivor) = displayedQuadrics[survivor] + displayedQuadrics[removed];
                 }
+                if (displayed.HasPoses)
+                {
+                    for (var p = 0; p < activePoseCount; p++)
+                    {
+                        var pOff = p * poseVertexCount;
+                        poseQuadrics.ElementAt(pOff + survivor) = poseQuadrics[pOff + survivor] + poseQuadrics[pOff + removed];
+                    }
+                }
                 if (uvQuadrics.Length != 0)
                     uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
                 CollectFaQemStarVertices(survivor, affectedVertices);
@@ -371,6 +422,14 @@ namespace MeshiaKai.MeshSimplification
                     {
                         activeDeltas.ElementAt(fSurvivor) = fMergedDelta;
                         displayedQuadrics.ElementAt(fSurvivor) = displayedQuadrics[fSurvivor] + displayedQuadrics[fRemoved];
+                    }
+                    if (displayed.HasPoses)
+                    {
+                        for (var p = 0; p < activePoseCount; p++)
+                        {
+                            var pOff = p * poseVertexCount;
+                            poseQuadrics.ElementAt(pOff + fSurvivor) = poseQuadrics[pOff + fSurvivor] + poseQuadrics[pOff + fRemoved];
+                        }
                     }
                     if (uvQuadrics.Length != 0)
                         uvQuadrics.ElementAt(fSurvivor) = uvQuadrics[fSurvivor] + uvQuadrics[fRemoved];
@@ -730,6 +789,177 @@ namespace MeshiaKai.MeshSimplification
             return math.lerp(activeDeltas[vertexA], activeDeltas[vertexB], lerpFactor);
         }
 
+        readonly float3 SkinPointForPose(
+            float3 point,
+            ReadOnlySpan<uint> indices,
+            ReadOnlySpan<float> weights,
+            int poseIndex,
+            int boneCount)
+        {
+            var rowOffset = poseIndex * boneCount;
+            var acc = float3.zero;
+            var weightSum = 0f;
+            var p4 = new float4(point, 1f);
+            for (var i = 0; i < indices.Length; i++)
+            {
+                var w = weights[i];
+                if (!(w > 0f)) continue;
+                var bi = (int)indices[i];
+                if ((uint)bi >= (uint)boneCount) continue;
+                acc += math.mul(PoseSkinMatrices[rowOffset + bi], p4).xyz * w;
+                weightSum += w;
+            }
+            if (weightSum > 1e-6f)
+                return math.abs(weightSum - 1f) > 1e-4f ? acc / weightSum : acc;
+            return point;
+        }
+
+        bool InitializeFaQemPoseQuadrics(
+            NativeArray<FaQemQuadric> poseQuadrics,
+            NativeArray<double3> poseCenters,
+            NativeArray<double> poseScales,
+            NativeArray<float3> activeDeltas,
+            bool hasDisplayedShape,
+            double restScale,
+            FaQemOptions settings,
+            in FaQemSeamGroups seamGroups,
+            int boneDim)
+        {
+            var vCount = VertexPositionBuffer.Length;
+            using var posedVerts = new NativeArray<float3>(vCount, Allocator.Temp);
+            using var fallbackNormals = new NativeArray<double3>(vCount, Allocator.Temp);
+            using var boundaryStencils = new NativeList<int3>(math.max(1, TriangleCount / 4), Allocator.Temp);
+            if (settings.BoundaryWeight > 0d)
+            {
+                using var incidence = new NativeHashMap<int2, int>(math.max(1, TriangleCount * 3), Allocator.Temp);
+                for (var ti = 0; ti < Triangles.Length; ti++)
+                {
+                    if (IsDiscardedTriangle(ti)) continue;
+                    var t = Triangles[ti];
+                    IncrementFaQemIncidence(incidence, FaQemTopology.CanonicalEdge(t.x, t.y));
+                    IncrementFaQemIncidence(incidence, FaQemTopology.CanonicalEdge(t.y, t.z));
+                    IncrementFaQemIncidence(incidence, FaQemTopology.CanonicalEdge(t.z, t.x));
+                }
+                using var boundaryNeighbors = new NativeParallelMultiHashMap<int, int>(math.max(1, incidence.Count / 4 + 16), Allocator.Temp);
+                foreach (var pair in incidence)
+                {
+                    if (pair.Value != 1) continue;
+                    if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                        continue;
+                    boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
+                    boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
+                }
+                using var neighbors = new NativeHashSet<int>(8, Allocator.Temp);
+                for (var v = 0; v < vCount; v++)
+                {
+                    if (IsDiscardedVertex(v)) continue;
+                    var first = int.MaxValue;
+                    var second = int.MaxValue;
+                    neighbors.Clear();
+                    foreach (var neighbor in boundaryNeighbors.GetValuesForKey(v))
+                    {
+                        if (!neighbors.Add(neighbor)) continue;
+                        if (neighbor < first) { second = first; first = neighbor; }
+                        else if (neighbor < second) second = neighbor;
+                    }
+                    if (neighbors.Count == 2 && first != int.MaxValue && second != int.MaxValue)
+                        boundaryStencils.Add(new int3(v, first, second));
+                }
+            }
+
+            var allIndices = VertexBlendIndicesBuffer.AsSpan();
+            var allWeights = VertexBlendWeightBuffer.AsSpan();
+
+            for (var p = 0; p < PoseCount; p++)
+            {
+                var min = new double3(double.PositiveInfinity);
+                var max = new double3(double.NegativeInfinity);
+                for (var v = 0; v < vCount; v++)
+                {
+                    if (IsDiscardedVertex(v)) continue;
+                    var srcPos = hasDisplayedShape ? VertexPositionBuffer[v] + activeDeltas[v] : VertexPositionBuffer[v];
+                    var posed = SkinPointForPose(
+                        srcPos,
+                        allIndices.Slice(v * boneDim, boneDim),
+                        allWeights.Slice(v * boneDim, boneDim),
+                        p,
+                        PoseBoneCount);
+                    if (!math.all(math.isfinite(posed))) return false;
+                    posedVerts.ElementAt(v) = posed;
+                    min = math.min(min, (double3)posed);
+                    max = math.max(max, (double3)posed);
+                }
+                var pCenter = (min + max) * 0.5d;
+                var pDiag = math.length(max - min);
+                if (!math.isfinite(pDiag) || !math.all(math.isfinite(pCenter))) return false;
+                var pScale = math.max(restScale, pDiag);
+                if (!math.isfinite(pScale) || pScale <= 1e-15d) pScale = 1d;
+                poseCenters.ElementAt(p) = pCenter;
+                poseScales.ElementAt(p) = pScale;
+
+                for (var v = 0; v < vCount; v++) fallbackNormals.ElementAt(v) = double3.zero;
+                var pOff = p * vCount;
+                for (var ti = 0; ti < Triangles.Length; ti++)
+                {
+                    if (IsDiscardedTriangle(ti)) continue;
+                    var t = Triangles[ti];
+                    if (t.x == t.y || t.y == t.z || t.z == t.x) continue;
+                    var a = ((double3)posedVerts[t.x] - pCenter) / pScale;
+                    var b = ((double3)posedVerts[t.y] - pCenter) / pScale;
+                    var c = ((double3)posedVerts[t.z] - pCenter) / pScale;
+                    var cross = math.cross(b - a, c - a);
+                    var twiceArea = math.length(cross);
+                    if (!math.isfinite(twiceArea) || twiceArea <= FaQemMath.AreaEpsilon) continue;
+                    var normal = cross / twiceArea;
+                    var area = 0.5d * twiceArea;
+                    var planeWeight = settings.UseInverseAreaWeighting
+                        ? 1d / (settings.PlaneAreaWeight * math.max(area, FaQemMath.AreaEpsilon))
+                        : settings.PlaneAreaWeight;
+                    var q = FaQemQuadric.Plane(normal, a, planeWeight);
+                    poseQuadrics.ElementAt(pOff + t.x) += q;
+                    poseQuadrics.ElementAt(pOff + t.y) += q;
+                    poseQuadrics.ElementAt(pOff + t.z) += q;
+                    fallbackNormals.ElementAt(t.x) += cross;
+                    fallbackNormals.ElementAt(t.y) += cross;
+                    fallbackNormals.ElementAt(t.z) += cross;
+                }
+                if (settings.NormalWeight > 0d)
+                {
+                    for (var v = 0; v < vCount; v++)
+                    {
+                        if (IsDiscardedVertex(v)) continue;
+                        var normal = math.normalizesafe(fallbackNormals[v]);
+                        if (math.lengthsq(normal) > FaQemMath.AreaEpsilon)
+                        {
+                            var point = ((double3)posedVerts[v] - pCenter) / pScale;
+                            poseQuadrics.ElementAt(pOff + v) += FaQemQuadric.Plane(normal, point, settings.NormalWeight);
+                        }
+                    }
+                }
+                if (settings.BoundaryWeight > 0d && boundaryStencils.Length > 0)
+                {
+                    for (var bi = 0; bi < boundaryStencils.Length; bi++)
+                    {
+                        var st = boundaryStencils[bi];
+                        var v1 = ((double3)posedVerts[st.x] - pCenter) / pScale;
+                        var v2 = ((double3)posedVerts[st.y] - pCenter) / pScale;
+                        var v3 = ((double3)posedVerts[st.z] - pCenter) / pScale;
+                        var delta1 = v3 - v2;
+                        var length = math.length(delta1);
+                        if (!math.isfinite(length) || length <= 1e-12) continue;
+                        var delta2 = v3 - 2d * v1 + v2;
+                        var curvature = math.length(math.cross(delta1, delta2)) / (length * length * length);
+                        if (!math.isfinite(curvature) || curvature <= 0d) continue;
+                        var n1 = math.cross(v1 - v2, v3 - v1);
+                        var d = v1 - v2;
+                        var scaledWeight = settings.BoundaryWeight * curvature;
+                        poseQuadrics.ElementAt(pOff + st.x) += FaQemQuadric.Plane(n1, v1, scaledWeight) + FaQemQuadric.Plane(d, v1, scaledWeight);
+                    }
+                }
+            }
+            return true;
+        }
+
         readonly double EvaluateFaQemGeometryCost(
             FaQemQuadric restQ,
             double3 restNorm,
@@ -739,13 +969,48 @@ namespace MeshiaKai.MeshSimplification
             in FaQemDisplayedShape displayed)
         {
             var restCost = restQ.Evaluate(restNorm);
-            if (!displayed.Active) return restCost;
-            var mergedDelta = PredictMergedActiveDelta(vertexA, vertexB, restWorld, displayed.ActiveDeltas);
-            var dispNorm = ((double3)restWorld + (double3)mergedDelta - displayed.Center) / displayed.Scale;
-            var dispCost = (displayed.Quadrics[vertexA] + displayed.Quadrics[vertexB]).Evaluate(dispNorm);
-            if (!math.isfinite(restCost) || !math.isfinite(dispCost)) return double.NaN;
-            return (1d - FaQemDisplayedShapeWeight) * math.max(0d, restCost) +
-                   FaQemDisplayedShapeWeight * math.max(0d, dispCost);
+            if (!displayed.HasAnyExtraShape) return restCost;
+            var baseCost = restCost;
+            var mergedDelta = float3.zero;
+            if (displayed.Active)
+            {
+                mergedDelta = PredictMergedActiveDelta(vertexA, vertexB, restWorld, displayed.ActiveDeltas);
+                var dispNorm = ((double3)restWorld + (double3)mergedDelta - displayed.Center) / displayed.Scale;
+                var dispCost = (displayed.Quadrics[vertexA] + displayed.Quadrics[vertexB]).Evaluate(dispNorm);
+                if (!math.isfinite(restCost) || !math.isfinite(dispCost)) return double.NaN;
+                baseCost = (1d - FaQemDisplayedShapeWeight) * math.max(0d, restCost) +
+                           FaQemDisplayedShapeWeight * math.max(0d, dispCost);
+            }
+            if (!displayed.HasPoses) return baseCost;
+
+            var boneDim = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
+            var allIndices = VertexBlendIndicesBuffer.AsSpan();
+            var allWeights = VertexBlendWeightBuffer.AsSpan();
+            var indicesA = allIndices.Slice(vertexA * boneDim, boneDim);
+            var indicesB = allIndices.Slice(vertexB * boneDim, boneDim);
+            var weightsA = allWeights.Slice(vertexA * boneDim, boneDim);
+            var weightsB = allWeights.Slice(vertexB * boneDim, boneDim);
+            var lerpFactor = ComputeLerpFactor(vertexA, vertexB, restWorld);
+            Span<uint> mergedIndices = stackalloc uint[boneDim];
+            Span<float> mergedWeights = stackalloc float[boneDim];
+            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
+                return double.NaN;
+
+            var shapedWorld = restWorld + mergedDelta;
+            var poseCostSum = 0d;
+            var vCount = displayed.VertexCount;
+            for (var p = 0; p < displayed.PoseCount; p++)
+            {
+                var posedWorld = SkinPointForPose(shapedWorld, mergedIndices, mergedWeights, p, displayed.PoseBoneCount);
+                var posedNorm = ((double3)posedWorld - displayed.PoseCenters[p]) / displayed.PoseScales[p];
+                var pOff = p * vCount;
+                var pCost = (displayed.PoseQuadrics[pOff + vertexA] + displayed.PoseQuadrics[pOff + vertexB]).Evaluate(posedNorm);
+                if (!math.isfinite(pCost)) return double.NaN;
+                poseCostSum += math.max(0d, pCost);
+            }
+            var meanPoseCost = poseCostSum / displayed.PoseCount;
+            if (!math.isfinite(baseCost) || !math.isfinite(meanPoseCost)) return double.NaN;
+            return (1d - FaQemPoseWeight) * math.max(0d, baseCost) + FaQemPoseWeight * meanPoseCost;
         }
 
         void BuildFaQemCandidates(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, in FaQemDisplayedShape displayed, NativeArray<FaQemUvQuadric> uvQuadrics,
@@ -830,7 +1095,7 @@ namespace MeshiaKai.MeshSimplification
             // Enforce the active surface envelope (including tighter cut-overlap and
             // per-vertex proximity tolerances) as well as normal-flip and degenerate-face
             // checks on the follower wall so varying wall thickness cannot drift past limits.
-            if (!IsFaQemPlacementValid(followerCandidate, settings, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
+            if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
             followerCost = math.max(0d, cost);
             return true;
         }
@@ -897,7 +1162,7 @@ namespace MeshiaKai.MeshSimplification
                     FollowerA = -1, FollowerB = -1, IsSeamGroup = true,
                     Cost = math.max(0d, cost),
                 };
-                if (!IsFaQemPlacementValid(pairCand, settings, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
+                if (!IsFaQemPlacementValid(pairCand, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
                 totalCost += pairCand.Cost;
             }
 
@@ -1000,7 +1265,7 @@ namespace MeshiaKai.MeshSimplification
                  hasLocalDeviation ||
                  ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
-            var attemptCount = pinToSurvivor ? 1 : (hasEnvelopeCheck || isPaired || displayed.Active ? 4 : 1);
+            var attemptCount = pinToSurvivor ? 1 : (hasEnvelopeCheck || isPaired || displayed.HasAnyExtraShape ? 4 : 1);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope rejects it, try endpoints and midpoint before giving up.
             // When an active displayed shape is present, evaluate all four placements
@@ -1029,7 +1294,7 @@ namespace MeshiaKai.MeshSimplification
                     A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y],
                     Position = world, FollowerA = -1, FollowerB = -1, Cost = masterCost,
                 };
-                if (hasEnvelopeCheck && !IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                if ((hasEnvelopeCheck || displayed.HasPoses) && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
                 if (isPaired)
                 {
                     var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
@@ -1044,7 +1309,7 @@ namespace MeshiaKai.MeshSimplification
                     candidate.Cost = 0.5d * (masterCost + followerCost);
                 }
                 if (candidate.Cost < best.Cost) best = candidate;
-                if (attempt == 0 && !displayed.Active) break;
+                if (attempt == 0 && !displayed.HasAnyExtraShape) break;
             }
             if (!pinToSurvivor && settings.ExperimentalJointUv && uvQuadrics.Length != 0 &&
                 !PreservedVertexPredicator.IsPreserved(edge.x) && !PreservedVertexPredicator.IsPreserved(edge.y))
@@ -1077,7 +1342,7 @@ namespace MeshiaKai.MeshSimplification
                             FollowerA = -1, FollowerB = -1, Cost = masterCost,
                         };
                         var valid = math.isfinite(cost) &&
-                            IsFaQemPlacementValid(candidate, settings, center, scale, envelope, seamFlags, localMaxDeviation);
+                            IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation);
                         if (valid && isPaired)
                         {
                             var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
@@ -1329,7 +1594,7 @@ namespace MeshiaKai.MeshSimplification
             return double.IsPositiveInfinity(tol) ? envelope : envelope.WithTolerance(tol);
         }
 
-        readonly bool IsFaQemPlacementValid(FaQemCandidate candidate, FaQemOptions settings, double3 center, double scale,
+        readonly bool IsFaQemPlacementValid(FaQemCandidate candidate, FaQemOptions settings, in FaQemDisplayedShape displayed, double3 center, double scale,
             FaQemSurfaceEnvelope envelope, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation)
         {
             if (!math.all(math.isfinite(candidate.Position))) return false;
@@ -1337,8 +1602,94 @@ namespace MeshiaKai.MeshSimplification
             var localEnvelope = ResolveFaQemLocalEnvelope(envelope, seamFlags, localMaxDeviation, candidate.A, candidate.B);
             if (!localEnvelope.Contains(((double3)candidate.Position - center) / scale)) return false;
             var merge = new VertexMerge { VertexAIndex = candidate.A, VertexBIndex = candidate.B, Position = candidate.Position };
-            return !WillFaQemFlip(merge, candidate.A, candidate.B, settings.MinNormalDot, center, scale, envelope, seamFlags, localMaxDeviation) &&
-                   !WillFaQemFlip(merge, candidate.B, candidate.A, settings.MinNormalDot, center, scale, envelope, seamFlags, localMaxDeviation);
+            if (WillFaQemFlip(merge, candidate.A, candidate.B, settings.MinNormalDot, center, scale, envelope, seamFlags, localMaxDeviation) ||
+                WillFaQemFlip(merge, candidate.B, candidate.A, settings.MinNormalDot, center, scale, envelope, seamFlags, localMaxDeviation))
+            {
+                return false;
+            }
+            if (displayed.HasPoses && WillFaQemPoseFlip(candidate.A, candidate.B, candidate.Position, in displayed))
+            {
+                return false;
+            }
+            return true;
+        }
+
+        readonly bool WillFaQemPoseFlip(int vertexA, int vertexB, float3 mergedWorld, in FaQemDisplayedShape displayed)
+        {
+            var boneDim = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
+            var allIndices = VertexBlendIndicesBuffer.AsSpan();
+            var allWeights = VertexBlendWeightBuffer.AsSpan();
+            var indicesA = allIndices.Slice(vertexA * boneDim, boneDim);
+            var indicesB = allIndices.Slice(vertexB * boneDim, boneDim);
+            var weightsA = allWeights.Slice(vertexA * boneDim, boneDim);
+            var weightsB = allWeights.Slice(vertexB * boneDim, boneDim);
+            var lerpFactor = ComputeLerpFactor(vertexA, vertexB, mergedWorld);
+            Span<uint> mergedIndices = stackalloc uint[boneDim];
+            Span<float> mergedWeights = stackalloc float[boneDim];
+            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
+                return true;
+
+            var mergedDelta = displayed.Active ? PredictMergedActiveDelta(vertexA, vertexB, mergedWorld, displayed.ActiveDeltas) : float3.zero;
+            var shapedMerged = mergedWorld + mergedDelta;
+            var shapedA = displayed.Active ? VertexPositionBuffer[vertexA] + displayed.ActiveDeltas[vertexA] : VertexPositionBuffer[vertexA];
+            var shapedB = displayed.Active ? VertexPositionBuffer[vertexB] + displayed.ActiveDeltas[vertexB] : VertexPositionBuffer[vertexB];
+
+            for (var p = 0; p < displayed.PoseCount; p++)
+            {
+                var newPosed = SkinPointForPose(shapedMerged, mergedIndices, mergedWeights, p, displayed.PoseBoneCount);
+                if (!math.all(math.isfinite(newPosed))) return true;
+
+                var oldPosedA = SkinPointForPose(shapedA, indicesA, weightsA, p, displayed.PoseBoneCount);
+                if (math.lengthsq(newPosed - oldPosedA) > 1e-16f &&
+                    WillFaQemStarPoseFlip(vertexA, vertexB, oldPosedA, newPosed, p, boneDim, allIndices, allWeights, in displayed))
+                {
+                    return true;
+                }
+
+                var oldPosedB = SkinPointForPose(shapedB, indicesB, weightsB, p, displayed.PoseBoneCount);
+                if (math.lengthsq(newPosed - oldPosedB) > 1e-16f &&
+                    WillFaQemStarPoseFlip(vertexB, vertexA, oldPosedB, newPosed, p, boneDim, allIndices, allWeights, in displayed))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        readonly bool WillFaQemStarPoseFlip(
+            int vertex,
+            int opponent,
+            float3 oldPosedV,
+            float3 newPosedV,
+            int poseIndex,
+            int boneDim,
+            ReadOnlySpan<uint> allIndices,
+            ReadOnlySpan<float> allWeights,
+            in FaQemDisplayedShape displayed)
+        {
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.any(t == opponent)) continue;
+                var i1 = t.x == vertex ? t.y : t.y == vertex ? t.z : t.x;
+                var i2 = t.x == vertex ? t.z : t.y == vertex ? t.x : t.y;
+
+                var s1 = displayed.Active ? VertexPositionBuffer[i1] + displayed.ActiveDeltas[i1] : VertexPositionBuffer[i1];
+                var s2 = displayed.Active ? VertexPositionBuffer[i2] + displayed.ActiveDeltas[i2] : VertexPositionBuffer[i2];
+                var p1 = SkinPointForPose(s1, allIndices.Slice(i1 * boneDim, boneDim), allWeights.Slice(i1 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount);
+                var p2 = SkinPointForPose(s2, allIndices.Slice(i2 * boneDim, boneDim), allWeights.Slice(i2 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount);
+
+                var oldCross = math.cross((double3)p1 - (double3)oldPosedV, (double3)p2 - (double3)oldPosedV);
+                var oldLenSq = math.lengthsq(oldCross);
+                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-18d) continue;
+
+                var newCross = math.cross((double3)p1 - (double3)newPosedV, (double3)p2 - (double3)newPosedV);
+                var newLenSq = math.lengthsq(newCross);
+                if (!math.all(math.isfinite(newCross)) || newLenSq <= 1e-24d) return true;
+                if (math.dot(oldCross, newCross) <= 0d) return true;
+            }
+            return false;
         }
 
         readonly bool WillFaQemFlip(VertexMerge merge, int vertex, int opponent, float minNormalDot, double3 center, double scale,

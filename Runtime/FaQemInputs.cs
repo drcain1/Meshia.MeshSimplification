@@ -5,14 +5,14 @@ using UnityEngine;
 namespace MeshiaKai.MeshSimplification
 {
     /// <summary>
-    /// Immutable auxiliary runtime inputs for FA-QEM simplification (such as active rest blendshape weights
-    /// and per-vertex cross-layer deviation caps). Participates in replay cache keys and analysis output keys
-    /// so preview, build, and count profiles stay identical.
+    /// Immutable auxiliary runtime inputs for FA-QEM simplification (active rest blendshape weights,
+    /// per-vertex cross-layer deviation caps, and sampled bent-pose skinning matrices).
+    /// Participates in replay cache keys and analysis output keys so preview, build, and count profiles stay identical.
     /// </summary>
     public sealed class FaQemInputs : IEquatable<FaQemInputs>
     {
         /// <summary>An empty auxiliary input container.</summary>
-        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null);
+        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null, sampledPoses: null);
 
         private readonly int hash;
 
@@ -22,19 +22,25 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Optional per-vertex normalized surface deviation caps, or <see langword="null"/> if unconstrained.</summary>
         public PerVertexDeviationLimits? PerVertexDeviationLimits { get; }
 
+        /// <summary>Optional sampled bent-pose skinning matrices for pose-aware joint QEM, or <see langword="null"/> if unused.</summary>
+        public SampledPoseData? SampledPoses { get; }
+
         /// <summary>True when no auxiliary inputs are populated.</summary>
         public bool IsEmpty =>
             (ActiveBlendShapes == null || ActiveBlendShapes.IsEmpty) &&
-            (PerVertexDeviationLimits == null || !PerVertexDeviationLimits.HasAnyLimit);
+            (PerVertexDeviationLimits == null || !PerVertexDeviationLimits.HasAnyLimit) &&
+            (SampledPoses == null || SampledPoses.IsEmpty);
 
         /// <summary>Creates an immutable auxiliary input container.</summary>
         public FaQemInputs(
             ActiveBlendShapeWeights? activeBlendShapes = null,
-            PerVertexDeviationLimits? perVertexDeviationLimits = null)
+            PerVertexDeviationLimits? perVertexDeviationLimits = null,
+            SampledPoseData? sampledPoses = null)
         {
             ActiveBlendShapes = activeBlendShapes != null && !activeBlendShapes.IsEmpty ? activeBlendShapes : null;
             PerVertexDeviationLimits = perVertexDeviationLimits != null && perVertexDeviationLimits.HasAnyLimit ? perVertexDeviationLimits : null;
-            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits);
+            SampledPoses = sampledPoses != null && !sampledPoses.IsEmpty ? sampledPoses : null;
+            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses);
         }
 
         /// <summary>Returns <see langword="null"/> when <paramref name="inputs"/> is null or empty.</summary>
@@ -49,13 +55,21 @@ namespace MeshiaKai.MeshSimplification
         public static FaQemInputs? FromPerVertexDeviationLimits(PerVertexDeviationLimits? perVertexDeviationLimits)
             => perVertexDeviationLimits == null || !perVertexDeviationLimits.HasAnyLimit ? null : new FaQemInputs(perVertexDeviationLimits: perVertexDeviationLimits);
 
+        /// <summary>Creates a normalized <see cref="FaQemInputs"/> carrying only sampled bent poses, or <see langword="null"/> if empty.</summary>
+        public static FaQemInputs? FromSampledPoses(SampledPoseData? sampledPoses)
+            => sampledPoses == null || sampledPoses.IsEmpty ? null : new FaQemInputs(sampledPoses: sampledPoses);
+
         /// <summary>Returns a copy with <see cref="ActiveBlendShapes"/> replaced.</summary>
         public FaQemInputs WithActiveBlendShapes(ActiveBlendShapeWeights? activeBlendShapes)
-            => new(activeBlendShapes, PerVertexDeviationLimits);
+            => new(activeBlendShapes, PerVertexDeviationLimits, SampledPoses);
 
         /// <summary>Returns a copy with <see cref="PerVertexDeviationLimits"/> replaced.</summary>
         public FaQemInputs WithPerVertexDeviationLimits(PerVertexDeviationLimits? perVertexDeviationLimits)
-            => new(ActiveBlendShapes, perVertexDeviationLimits);
+            => new(ActiveBlendShapes, perVertexDeviationLimits, SampledPoses);
+
+        /// <summary>Returns a copy with <see cref="SampledPoses"/> replaced.</summary>
+        public FaQemInputs WithSampledPoses(SampledPoseData? sampledPoses)
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, sampledPoses);
 
         internal void Validate(MeshSimplificationTarget target, Mesh mesh)
         {
@@ -63,6 +77,7 @@ namespace MeshiaKai.MeshSimplification
             if (target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount) return;
             ActiveBlendShapes?.Validate(mesh.blendShapeCount);
             PerVertexDeviationLimits?.Validate(mesh.vertexCount);
+            SampledPoses?.Validate(mesh);
         }
 
         /// <inheritdoc/>
@@ -71,7 +86,8 @@ namespace MeshiaKai.MeshSimplification
             if (ReferenceEquals(this, other)) return true;
             if (other == null || hash != other.hash) return false;
             return Equals(ActiveBlendShapes, other.ActiveBlendShapes) &&
-                   Equals(PerVertexDeviationLimits, other.PerVertexDeviationLimits);
+                   Equals(PerVertexDeviationLimits, other.PerVertexDeviationLimits) &&
+                   Equals(SampledPoses, other.SampledPoses);
         }
 
         /// <inheritdoc/>

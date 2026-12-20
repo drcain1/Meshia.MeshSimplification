@@ -1542,6 +1542,13 @@ msgstr "重ね着の貫通を防止"
 msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
 msgstr "他の有効なアバターメッシュと 4 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を引き締め、密着した重ね着の貫通を抑えます。"
 
+msgid "Pose-aware joint simplification"
+msgstr "ポーズ考慮の関節軽量化"
+
+msgid "Samples bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers."
+msgstr "肘・膝・手首・股関節・指などを曲げたヒューマノイドポーズを参照し、関節周りの自然な曲がりを保つように FA-QEM の辺の折りたたみを誘導します。"
+
+
 
 
 

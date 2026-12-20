@@ -74,6 +74,9 @@ namespace MeshiaKai.MeshSimplification
         NativeList<byte> ProtectedVertices;
         NativeList<float3> ActiveBlendShapeDeltas;
         NativeList<float> VertexMaxDeviation;
+        NativeList<float4x4> PoseSkinMatrices;
+        int PoseCount;
+        int PoseBoneCount;
 
         AllocatorManager.AllocatorHandle Allocator;
         const int MaxUvLoopDissolvePasses = 16;
@@ -93,6 +96,9 @@ namespace MeshiaKai.MeshSimplification
         {
             ActiveBlendShapeDeltas.Clear();
             VertexMaxDeviation.Clear();
+            PoseSkinMatrices.Clear();
+            PoseCount = 0;
+            PoseBoneCount = 0;
             if (ReplayFaQem || target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount) return;
             var active = faQemInputs?.ActiveBlendShapes;
             if (active != null && !active.IsEmpty)
@@ -102,6 +108,15 @@ namespace MeshiaKai.MeshSimplification
             {
                 VertexMaxDeviation.ResizeUninitialized(limits.Length);
                 for (var i = 0; i < limits.Length; i++) VertexMaxDeviation[i] = limits[i];
+            }
+            var poses = faQemInputs?.SampledPoses;
+            if (poses != null && !poses.IsEmpty)
+            {
+                var span = poses.AsSpan();
+                PoseSkinMatrices.ResizeUninitialized(span.Length);
+                for (var i = 0; i < span.Length; i++) PoseSkinMatrices[i] = span[i];
+                PoseCount = poses.PoseCount;
+                PoseBoneCount = poses.BoneCount;
             }
         }
 
@@ -956,6 +971,9 @@ namespace MeshiaKai.MeshSimplification
             ProtectedVertices = new(allocator);
             ActiveBlendShapeDeltas = new(allocator);
             VertexMaxDeviation = new(allocator);
+            PoseSkinMatrices = new(allocator);
+            PoseCount = 0;
+            PoseBoneCount = 0;
 
             Allocator = allocator;
 
@@ -1287,6 +1305,9 @@ namespace MeshiaKai.MeshSimplification
                 ProtectedVertices = ProtectedVertices.AsArray(),
                 ActiveBlendShapeDeltas = ActiveBlendShapeDeltas.AsArray(),
                 VertexMaxDeviation = VertexMaxDeviation.AsArray(),
+                PoseSkinMatrices = PoseSkinMatrices.AsArray(),
+                PoseCount = PoseCount,
+                PoseBoneCount = PoseBoneCount,
                 VertexMerges = VertexMerges,
                 FaQemCollapseHistory = FaQemCollapseHistory,
                 FaQemAffectedFaces = FaQemAffectedFaces,
@@ -1399,6 +1420,7 @@ namespace MeshiaKai.MeshSimplification
                 ProtectedVertices.Dispose(inputDeps),
                 ActiveBlendShapeDeltas.Dispose(inputDeps),
                 VertexMaxDeviation.Dispose(inputDeps),
+                PoseSkinMatrices.Dispose(inputDeps),
                 BlenderTraceLineage.IsCreated ? BlenderTraceLineage.Dispose(inputDeps) : inputDeps,
                 BlenderTraceRecords.IsCreated ? BlenderTraceRecords.Dispose(inputDeps) : inputDeps,
                 BlenderTraceState.IsCreated ? BlenderTraceState.Dispose(inputDeps) : inputDeps,
@@ -1447,6 +1469,7 @@ namespace MeshiaKai.MeshSimplification
             ProtectedVertices.Dispose();
             ActiveBlendShapeDeltas.Dispose();
             VertexMaxDeviation.Dispose();
+            PoseSkinMatrices.Dispose();
             if (BlenderTraceLineage.IsCreated) BlenderTraceLineage.Dispose();
             if (BlenderTraceRecords.IsCreated) BlenderTraceRecords.Dispose();
             if (BlenderTraceState.IsCreated) BlenderTraceState.Dispose();

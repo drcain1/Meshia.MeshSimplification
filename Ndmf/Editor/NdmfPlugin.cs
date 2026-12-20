@@ -197,6 +197,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal readonly ProtectedVertexSelection? Protection;
             internal FaQemInputs? FaQemInputs;
             internal readonly bool AvoidLayerClipping;
+            internal readonly bool PoseAwareJointSimplification;
             internal readonly Mesh OriginalSource;
             internal readonly CutMeshPreparation Prepared;
             internal readonly MeshSimplificationTarget Target;
@@ -205,11 +206,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal Mesh Simplified;
             internal bool Retained;
             internal FaQemCountProfile? CountProfile;
-            internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null, bool avoidLayerClipping = false)
+            internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null, bool avoidLayerClipping = false, bool poseAwareJointSimplification = false)
             {
                 options = VisibilityCutProtection.Resolve(renderer, options);
                 Renderer = renderer; OriginalSource = source; Options = options; PreserveBones = preserveBones;
                 AvoidLayerClipping = avoidLayerClipping;
+                PoseAwareJointSimplification = poseAwareJointSimplification;
                 Prepared = CutMeshPreparation.Prepare(renderer, source, target, options);
                 Source = Prepared.Mesh;
                 try
@@ -310,7 +312,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var (options, preserveBones) = ResolveCascadingEntryOptions(
                                 context.AvatarRootObject, component, entry, cachedAutoProtected: autoProtectedRenderers);
                             var work = new Work(renderer, source, target, options, preserveBones, entry.ProtectedAreas,
-                                avoidLayerClipping: component.AvoidLayerClipping && !entry.DisableProtections);
+                                avoidLayerClipping: component.AvoidLayerClipping && !entry.DisableProtections,
+                                poseAwareJointSimplification: component.PoseAwareJointSimplification && !entry.DisableProtections);
                             works.Add(work);
                         }
                     }
@@ -384,6 +387,35 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     {
                                         work.FaQemInputs = FaQemInputs.Normalize(
                                             (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(limits));
+                                    }
+                                }
+                            }
+                            var anyPoseAware = false;
+                            foreach (var work in works)
+                            {
+                                if (work.PoseAwareJointSimplification &&
+                                    !work.Options.AllowUnsafeGeometry &&
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                                {
+                                    anyPoseAware = true;
+                                    break;
+                                }
+                            }
+                            if (anyPoseAware)
+                            {
+                                var rigSnapshot = HumanoidPoseSampler.Capture(context.AvatarRootObject);
+                                if (rigSnapshot != null)
+                                {
+                                    foreach (var work in works)
+                                    {
+                                        if (work.PoseAwareJointSimplification &&
+                                            !work.Options.AllowUnsafeGeometry &&
+                                            work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                            rigSnapshot.BuildForRenderer(work.Renderer, work.Source) is { IsEmpty: false } poseData)
+                                        {
+                                            work.FaQemInputs = FaQemInputs.Normalize(
+                                                (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithSampledPoses(poseData));
+                                        }
                                     }
                                 }
                             }

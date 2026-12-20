@@ -136,6 +136,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AddInt(Target.BuildTriangleReserve);
             AddInt(Target.AutoAdjustEnabled ? 1 : 0);
             AddInt(Target.AvoidLayerClipping ? 1 : 0);
+            AddInt(Target.PoseAwareJointSimplification ? 1 : 0);
             AddInt(AreCalculationDetailsVisible(root) ? 1 : 0);
             AddInt(root.Q<Foldout>("BudgetBreakdown")?.value == true ? 1 : 0);
             AddInt(MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() ? 1 : 0);

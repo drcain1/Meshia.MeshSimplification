@@ -272,6 +272,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                    !component.Entries[index].DisableProtections;
         }
 
+        protected override bool UsesPoseAwareJoints(ComputeContext context, RenderGroup group)
+        {
+            var (component, _) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+            if (component == null) return false;
+            var root = context.GetAvatarRoot(component.gameObject);
+            if (root == null) return context.Observe(component, c => c != null && c.PoseAwareJointSimplification);
+            foreach (var c in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
+            {
+                if (context.ActiveAndEnabled(c) && context.Observe(c, x => x != null && x.PoseAwareJointSimplification))
+                    return true;
+            }
+            return false;
+        }
+
+        protected override bool UsesPoseAwareJointsForRenderer(ComputeContext context, RenderGroup group, Renderer original)
+        {
+            var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();
+            if (index < 0) (component, index) = FindGroupedTarget(context, original);
+            if (component == null || index < 0 || index >= component.Entries.Count) return false;
+            return context.Observe(component, c => c != null && c.PoseAwareJointSimplification) &&
+                   !component.Entries[index].DisableProtections;
+        }
+
         protected override IReadOnlyList<DecimationMask>? QueryMasks(ComputeContext context, RenderGroup group, Renderer original)
         {
             var (component, index) = group.GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>();

@@ -46,6 +46,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf
         public bool AutoAdjustEnabled = true;
         /// <summary>Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm.</summary>
         public bool AvoidLayerClipping;
+        /// <summary>Samples representative bent humanoid poses to guide FA-QEM collapse scoring around bending joints.</summary>
+        public bool PoseAwareJointSimplification;
         /// <summary>Signed allowance from complete builds: positive reserves budget, negative restores headroom. Never relaxes geometry protection.</summary>
         [HideInInspector] public int BuildTriangleReserve;
 

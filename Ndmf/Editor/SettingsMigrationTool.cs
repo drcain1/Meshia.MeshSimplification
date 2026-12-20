@@ -568,6 +568,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             CopySinglePropertyIfPresent(srcSo, dstSo, "TargetTriangleCount");
             CopySinglePropertyIfPresent(srcSo, dstSo, "AutoAdjustEnabled");
             CopySinglePropertyIfPresent(srcSo, dstSo, "AvoidLayerClipping");
+            CopySinglePropertyIfPresent(srcSo, dstSo, "PoseAwareJointSimplification");
 
             var srcEntries = srcSo.FindProperty("Entries");
             var dstEntries = dstSo.FindProperty("Entries");
