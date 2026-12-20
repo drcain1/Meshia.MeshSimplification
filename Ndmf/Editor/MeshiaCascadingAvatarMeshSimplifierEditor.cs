@@ -831,6 +831,36 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
+        private static void AddLegacyConflictBannerIfNeeded(VisualElement root, Component targetComp)
+        {
+            var avatarRoot = SettingsMigrationTool.FindAvatarRoot(targetComp);
+            var legacyConflicts = SettingsMigrationTool.FindEnabledLegacyComponents(avatarRoot);
+            if (legacyConflicts.Count == 0 || avatarRoot == null)
+            {
+                return;
+            }
+
+            var conflictBox = new VisualElement { name = "LegacyConflictBanner" };
+            conflictBox.Add(new HelpBox(
+                Format(
+                    "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed.",
+                    legacyConflicts.Count),
+                HelpBoxMessageType.Warning));
+            var migrateBtn = new Button(() =>
+            {
+                var summary = SettingsMigrationTool.MigrateHierarchy(avatarRoot);
+                if (summary.MigratedCount > 0)
+                {
+                    conflictBox.style.display = DisplayStyle.None;
+                }
+            })
+            {
+                text = Tr("Migrate legacy components on avatar"),
+            };
+            conflictBox.Add(migrateBtn);
+            root.Add(conflictBox);
+        }
+
         public override VisualElement CreateInspectorGUI()
         {
             if (editorVisualTreeAsset == null)
@@ -860,6 +890,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             inspectorRoot = root;
+            AddLegacyConflictBannerIfNeeded(root, Target);
             editorVisualTreeAsset.CloneTree(root);
             root.RegisterCallback<DetachFromPanelEvent>(_ =>
             {

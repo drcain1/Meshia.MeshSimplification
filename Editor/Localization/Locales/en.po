@@ -1444,3 +1444,52 @@ msgstr "Multiple mask modes selected. Choose a Mode above to edit shared setting
 
 msgid "Multiple selection modes."
 msgstr "Multiple selection modes."
+
+msgid "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.8). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
+msgstr "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.8). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
+
+msgid "Migrate to Meshia Kai"
+msgstr "Migrate to Meshia Kai"
+
+msgid "Meshia Kai Migration"
+msgstr "Meshia Kai Migration"
+
+msgid "No old Meshia components found under the selection."
+msgstr "No old Meshia components found under the selection."
+
+msgid "Removed {0} old component(s). {1} component(s) belong to a Prefab asset and were disabled instead; open Prefab Mode to remove them permanently."
+msgstr "Removed {0} old component(s). {1} component(s) belong to a Prefab asset and were disabled instead; open Prefab Mode to remove them permanently."
+
+msgid "Removed {0} old component(s)."
+msgstr "Removed {0} old component(s)."
+
+msgid "Migrate settings to Meshia Kai"
+msgstr "Migrate settings to Meshia Kai"
+
+msgid "Remove old Meshia components"
+msgstr "Remove old Meshia components"
+
+msgid "Disable prefab-owned legacy Meshia component"
+msgstr "Disable prefab-owned legacy Meshia component"
+
+msgid "Rename Meshia Kai holder object"
+msgstr "Rename Meshia Kai holder object"
+
+msgid "No old Meshia components found.\n\nThe old package must remain installed while migrating so Unity can read the old component settings."
+msgstr "No old Meshia components found.\n\nThe old package must remain installed while migrating so Unity can read the old component settings."
+
+msgid "Removed {0} duplicate Meshia Kai component(s)."
+msgstr "Removed {0} duplicate Meshia Kai component(s)."
+
+msgid "{0} prefab-owned legacy component(s) were disabled instead of destroyed. Open Prefab Mode to remove them permanently."
+msgstr "{0} prefab-owned legacy component(s) were disabled instead of destroyed. Open Prefab Mode to remove them permanently."
+
+msgid "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready."
+msgstr "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready."
+
+msgid "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed."
+msgstr "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed."
+
+msgid "Migrate legacy components on avatar"
+msgstr "Migrate legacy components on avatar"
+

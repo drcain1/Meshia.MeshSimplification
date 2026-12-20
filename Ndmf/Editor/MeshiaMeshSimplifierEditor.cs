@@ -30,6 +30,33 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             VisualElement root = new();
+            if (target is Component targetComp)
+            {
+                var avatarRoot = SettingsMigrationTool.FindAvatarRoot(targetComp);
+                var legacyConflicts = SettingsMigrationTool.FindEnabledLegacyComponents(avatarRoot);
+                if (legacyConflicts.Count > 0 && avatarRoot != null)
+                {
+                    var conflictBox = new VisualElement { name = "LegacyConflictBanner" };
+                    conflictBox.Add(new HelpBox(
+                        LocalizationProvider.Format(
+                            "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed.",
+                            legacyConflicts.Count),
+                        HelpBoxMessageType.Warning));
+                    var migrateBtn = new Button(() =>
+                    {
+                        var summary = SettingsMigrationTool.MigrateHierarchy(avatarRoot);
+                        if (summary.MigratedCount > 0)
+                        {
+                            conflictBox.style.display = DisplayStyle.None;
+                        }
+                    })
+                    {
+                        text = LocalizationProvider.Tr("Migrate legacy components on avatar"),
+                    };
+                    conflictBox.Add(migrateBtn);
+                    root.Add(conflictBox);
+                }
+            }
             visualTreeAsset.CloneTree(root);
             var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas")
             {

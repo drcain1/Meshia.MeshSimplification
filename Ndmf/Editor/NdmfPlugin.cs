@@ -302,6 +302,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 #endif
                     if (works.Count > 0)
                     {
+                        var legacyConflicts = SettingsMigrationTool.FindEnabledLegacyComponents(context.AvatarRootObject);
+                        if (legacyConflicts.Count > 0)
+                        {
+                            var conflictPaths = string.Join(", ", legacyConflicts.ConvertAll(c => SettingsMigrationTool.GetHierarchyPath(c.gameObject)));
+                            Debug.LogWarning(
+                                $"Meshia Kai: Found {legacyConflicts.Count} enabled legacy Meshia component(s) under avatar '{context.AvatarRootObject.name}' ({conflictPaths}). Both plugins may simplify the same renderers. Run 'Tools > Meshia Kai > Migrate old settings (selected hierarchy)' or disable/remove the legacy component.",
+                                legacyConflicts[0]);
+                        }
+
                         var workByRenderer = new Dictionary<Renderer, Work>(works.Count);
                         for (var i = 0; i < works.Count; i++) workByRenderer[works[i].Renderer] = works[i];
                         var renderers = new List<Renderer>();
