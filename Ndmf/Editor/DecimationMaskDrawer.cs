@@ -1590,7 +1590,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private static Mesh? EnsureOverlayMesh(Mesh source, ProtectedVertexSelection selection)
         {
-            var fp = MeshContentFingerprint.Compute(source);
+            var fp = MeshContentFingerprint.Compute(source, useMeshUtility: true);
             if (cachedOverlayMesh != null && ReferenceEquals(cachedSource, source) &&
                 cachedSourceFingerprint == fp && Equals(cachedSelection, selection))
                 return cachedOverlayMesh;
@@ -1601,7 +1601,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             for (var sub = 0; sub < source.subMeshCount; sub++)
             {
                 if (source.GetTopology(sub) != MeshTopology.Triangles) continue;
-                var tris = source.GetTriangles(sub);
+                var tris = MeshDataHelpers.ReadSubMeshTrianglesEditor(source, sub);
                 for (var i = 0; i < tris.Length; i += 3)
                 {
                     var a = tris[i];
@@ -1638,7 +1638,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     ? UnityEngine.Rendering.IndexFormat.UInt32
                     : UnityEngine.Rendering.IndexFormat.UInt16,
             };
-            cachedOverlayMesh.vertices = source.vertices;
+            cachedOverlayMesh.vertices = MeshDataHelpers.ReadVerticesEditor(source);
             cachedOverlayMesh.SetTriangles(drawIndices, 0, false);
             cachedSource = source;
             cachedSourceFingerprint = fp;
@@ -2263,7 +2263,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private static void EnsureSourceCache(Mesh source)
         {
-            var fp = MeshContentFingerprint.Compute(source);
+            var fp = MeshContentFingerprint.Compute(source, useMeshUtility: true);
             if (ReferenceEquals(cachedSourceMesh, source) && cachedSourceFingerprint == fp)
                 return;
             cachedSourceMesh = source;
@@ -2272,7 +2272,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             for (var sub = 0; sub < source.subMeshCount; sub++)
             {
                 if (source.GetTopology(sub) != MeshTopology.Triangles) continue;
-                tris.AddRange(source.GetTriangles(sub));
+                tris.AddRange(MeshDataHelpers.ReadSubMeshTrianglesEditor(source, sub));
             }
             cachedTriangles = tris.ToArray();
 
@@ -2438,7 +2438,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             float threshold,
             float expandRadius)
         {
-            var fp = MeshContentFingerprint.Compute(source);
+            var fp = MeshContentFingerprint.Compute(source, useMeshUtility: true);
             var rigKey = DecimationMasks.CaptureBoneRig(skin, null, strict: false).PaletteKey;
             var hoverKey = $"{source.GetInstanceID()}|{fp.H1:x16}{fp.H2:x16}|{rigKey}|{boneName}|{includeChildren}|{threshold:R}|{expandRadius:R}";
             if (cachedHoverMesh != null && string.Equals(cachedHoverKey, hoverKey, StringComparison.Ordinal))
@@ -2476,7 +2476,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             for (var sub = 0; sub < source.subMeshCount; sub++)
             {
                 if (source.GetTopology(sub) != MeshTopology.Triangles) continue;
-                var tris = source.GetTriangles(sub);
+                var tris = MeshDataHelpers.ReadSubMeshTrianglesEditor(source, sub);
                 for (var i = 0; i < tris.Length; i += 3)
                 {
                     var a = tris[i];
@@ -2512,7 +2512,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     ? UnityEngine.Rendering.IndexFormat.UInt32
                     : UnityEngine.Rendering.IndexFormat.UInt16,
             };
-            cachedHoverMesh.vertices = source.vertices;
+            cachedHoverMesh.vertices = MeshDataHelpers.ReadVerticesEditor(source);
             cachedHoverMesh.SetTriangles(drawIndices, 0, false);
             cachedHoverKey = hoverKey;
             return cachedHoverMesh;

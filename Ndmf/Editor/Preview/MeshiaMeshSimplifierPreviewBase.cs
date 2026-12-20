@@ -198,8 +198,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         }
                         else
                         {
-                            await MeshSimplifier.SimplifyAsync(prepared.Inputs[i].Mesh, setting.Target,
-                                setting.Options, setting.Bones, output.Mesh, setting.Protection, cancellation.Token);
+                            await MeshSimplifier.SimplifyAsyncInternal(prepared.Inputs[i].Mesh, setting.Target,
+                                setting.Options, setting.Bones, output.Mesh, setting.Protection, useMeshUtility: true, cancellation.Token);
                         }
                     }
                 }
@@ -422,7 +422,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 var inputMesh = Inputs[index].Mesh;
                 if (inputMesh == null || replayCancellation.IsCancellationRequested)
                     return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
-                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token);
+                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true);
                 replays[index] = (settings, task);
                 return task;
             }

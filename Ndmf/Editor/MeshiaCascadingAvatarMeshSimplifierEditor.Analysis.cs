@@ -359,7 +359,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 var trial = targetValue;
                                 trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                     ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                                MeshSimplifier.SimplifyWithReport(sourceCopy, trial, options, bones, destination, protection);
+                                MeshSimplifier.SimplifyWithReportInternal(sourceCopy, trial, options, bones, destination, protection, useMeshUtility: true);
                                 return destination.GetTriangleCount();
                             }
                             finally { DestroyImmediate(destination); }
@@ -371,15 +371,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 var trial = targetValue;
                                 trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                     ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                                await MeshSimplifier.SimplifyAsync(sourceCopy, trial, options, bones, destination, protection: protection);
+                                await MeshSimplifier.SimplifyAsyncInternal(sourceCopy, trial, options, bones, destination, protection: protection, useMeshUtility: true);
                                 return destination.GetTriangleCount();
                             }
                             finally { DestroyImmediate(destination); }
                         }, profile,
                             targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                                ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, options, bones, protection) : null,
+                                ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, options, bones, protection, useMeshUtility: true) : null,
                             targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                                ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones, protection: protection) : null,
+                                ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones, protection: protection, useMeshUtility: true) : null,
                             cutOverlapVertexRanges: options.CutOverlapVertexRanges,
                             cutPrepared: cutPrepared,
                             batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
@@ -625,7 +625,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var trial = targetValue;
                             trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                 ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                            MeshSimplifier.SimplifyWithReport(sourceCopy, trial, resolvedOptions, bones, destination, protection);
+                            MeshSimplifier.SimplifyWithReportInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection, useMeshUtility: true);
                             return destination.GetTriangleCount();
                         }
                         finally { DestroyImmediate(destination); }
@@ -637,15 +637,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var trial = targetValue;
                             trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                 ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                            await MeshSimplifier.SimplifyAsync(sourceCopy, trial, resolvedOptions, bones, destination, protection: protection);
+                            await MeshSimplifier.SimplifyAsyncInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection: protection, useMeshUtility: true);
                             return destination.GetTriangleCount();
                         }
                         finally { DestroyImmediate(destination); }
                     }, null,
                         targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                            ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, resolvedOptions, bones, protection) : null,
+                            ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, resolvedOptions, bones, protection, useMeshUtility: true) : null,
                         targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                            ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, resolvedOptions, bones, protection: protection) : null,
+                            ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, resolvedOptions, bones, protection: protection, useMeshUtility: true) : null,
                         cutOverlapVertexRanges: resolvedOptions.CutOverlapVertexRanges,
                         cutPrepared: wantsCuts,
                         rendererInstanceId: rendererId, sourceMeshInstanceId: uncutSourceId, rendererReferencePath: refPath,

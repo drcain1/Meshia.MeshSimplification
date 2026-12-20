@@ -447,7 +447,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             ClassifyRendererCallCount++;
             if (renderer == null) return AvatarMeshRole.FallbackProtected;
             var mesh = RendererUtility.GetMesh(renderer);
-            if (mesh == null || !mesh.isReadable) return AvatarMeshRole.FallbackProtected;
+            if (mesh == null) return AvatarMeshRole.FallbackProtected;
 
             if (IsFaceByDescriptorOrName(context, renderer)) return AvatarMeshRole.Face;
 

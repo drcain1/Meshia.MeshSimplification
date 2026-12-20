@@ -154,9 +154,9 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        internal static MeshContentFingerprint Compute(Mesh source)
+        internal static MeshContentFingerprint Compute(Mesh source, bool useMeshUtility = false)
         {
-            using var data = Mesh.AcquireReadOnlyMeshData(source);
+            using var data = MeshDataHelpers.AcquireReadOnlyMeshData(source, useMeshUtility);
             using var bonesPerVertex = source.GetBonesPerVertex();
             using var boneWeights = source.GetAllBoneWeights();
             using var result = new NativeReference<MeshContentFingerprint>(Allocator.TempJob);

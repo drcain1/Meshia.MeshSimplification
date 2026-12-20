@@ -20,7 +20,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
         {
             scratch = null;
             copy = null;
-            if (renderer is not SkinnedMeshRenderer || input == null || !input.isReadable) return false;
+            if (renderer is not SkinnedMeshRenderer || input == null) return false;
             IEnumerable<RemoveMeshByBlendShape> components = context != null
                 ? context.GetComponents<RemoveMeshByBlendShape>(renderer.gameObject)
                 : renderer.GetComponents<RemoveMeshByBlendShape>();
@@ -64,7 +64,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
                 for (var submesh = 0; submesh < input.subMeshCount; submesh++)
                 {
                     if (input.GetTopology(submesh) != MeshTopology.Triangles) continue;
-                    var indices = input.GetIndices(submesh);
+                    var indices = MeshDataHelpers.ReadSubMeshIndicesEditor(input, submesh);
                     for (var i = 0; i + 2 < indices.Length; i += 3)
                     {
                         triangle[0] = indices[i];
@@ -99,7 +99,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
                     {
                         if (input.GetTopology(submesh) != MeshTopology.Triangles) continue;
                         var baseVertex = (int)input.GetBaseVertex(submesh);
-                        var rawIndices = input.GetIndices(submesh, false);
+                        var rawIndices = MeshDataHelpers.ReadSubMeshIndicesEditor(input, submesh, false);
                         var remaining = new List<int>(rawIndices.Length);
                         for (var i = 0; i + 2 < rawIndices.Length; i += 3)
                         {

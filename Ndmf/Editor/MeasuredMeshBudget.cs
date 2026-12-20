@@ -77,9 +77,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             int blendShapeCount,
             int boundsHash)
         {
-            // Persistent asset meshes do not have their dirty count bumped by Object.Instantiate,
-            // and unreadable meshes cannot have their content verified.
-            if (!mesh.isReadable || UnityEditor.EditorUtility.IsPersistent(mesh))
+            // Persistent asset meshes do not have their dirty count bumped by Object.Instantiate.
+            if (UnityEditor.EditorUtility.IsPersistent(mesh))
                 return rawDirty;
 
             // Scene-embedded / HideAndDontSave meshes (e.g. [ExecuteInEditMode] morph tools like
@@ -98,7 +97,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     return state.ContentEpoch;
 
                 var fullFp = MeshContentFingerprint.ComputeFullOutputFingerprint(
-                    mesh, MeshContentFingerprint.Compute(mesh));
+                    mesh, MeshContentFingerprint.Compute(mesh, useMeshUtility: true));
                 state.LastRawDirty = rawDirty;
                 if (!sameMeta || fullFp != state.ContentFingerprint)
                 {
@@ -116,7 +115,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             PruneDeadNonPersistentStates();
             var initialFp = MeshContentFingerprint.ComputeFullOutputFingerprint(
-                mesh, MeshContentFingerprint.Compute(mesh));
+                mesh, MeshContentFingerprint.Compute(mesh, useMeshUtility: true));
             NonPersistentStates[mesh] = new NonPersistentContentState
             {
                 LastRawDirty = rawDirty,
@@ -159,9 +158,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         internal static (ulong H1, ulong H2)? ComputeContentFingerprint(Mesh? mesh)
         {
-            if (mesh == null || !mesh.isReadable) return null;
+            if (mesh == null) return null;
             ContentFingerprintCallCount++;
-            var fp = MeshContentFingerprint.Compute(mesh);
+            var fp = MeshContentFingerprint.Compute(mesh, useMeshUtility: true);
             return (fp.H1, fp.H2);
         }
 
@@ -598,7 +597,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
             if (requests.Count <= 1) return;
             if (cancel?.Invoke() == true) throw new OperationCanceledException();
-            var profiles = MeshSimplifier.MeasureFaQemCountsBatch(requests);
+            var profiles = MeshSimplifier.MeasureFaQemCountsBatch(requests, useMeshUtility: true);
             for (var i = 0; i < pendingMeshes.Count; i++)
                 pendingMeshes[i].SetCountProfile(profiles[i]);
         }

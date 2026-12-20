@@ -385,7 +385,22 @@ namespace MeshiaKai.MeshSimplification.Editor
             }
 
             uvs.Clear();
-            mesh.GetUVs(uvChannel, uvs);
+            if (mesh.isReadable)
+            {
+                mesh.GetUVs(uvChannel, uvs);
+            }
+            else
+            {
+                using var dataArray = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+                var data = dataArray[0];
+                var attr = (UnityEngine.Rendering.VertexAttribute)((int)UnityEngine.Rendering.VertexAttribute.TexCoord0 + uvChannel);
+                if (data.vertexCount > 0 && data.HasVertexAttribute(attr))
+                {
+                    using var native = new Unity.Collections.NativeArray<Vector2>(data.vertexCount, Unity.Collections.Allocator.Temp);
+                    data.GetUVs(uvChannel, native);
+                    for (var i = 0; i < native.Length; i++) uvs.Add(native[i]);
+                }
+            }
             if (uvs.Count == 0)
             {
                 cache = new CachedUvEdges
@@ -415,7 +430,7 @@ namespace MeshiaKai.MeshSimplification.Editor
             for (var subMesh = 0; subMesh < sCount; subMesh++)
             {
                 if (mesh.GetTopology(subMesh) != MeshTopology.Triangles) continue;
-                var indices = mesh.GetIndices(subMesh);
+                var indices = MeshDataHelpers.ReadSubMeshIndicesEditor(mesh, subMesh);
                 for (var i = 0; i + 2 < indices.Length; i += 3)
                 {
                     var a = indices[i];

@@ -38,10 +38,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
             {
                 return 0;
             }
-            if (!mesh.isReadable)
-            {
-                return CountMeshTriangles(mesh);
-            }
 
             using var removalProvider = MeshRemovalProvider.GetForRenderer(renderer);
             if (removalProvider == null)
@@ -59,7 +55,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Aao
                     continue;
                 }
 
-                var indices = mesh.GetIndices(subMeshIndex);
+                var indices = MeshDataHelpers.ReadSubMeshIndicesEditor(mesh, subMeshIndex);
                 for (var index = 0; index + 2 < indices.Length; index += 3)
                 {
                     triangle[0] = indices[index];

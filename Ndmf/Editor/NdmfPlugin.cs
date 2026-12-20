@@ -134,7 +134,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 out OutputKey? computedKey,
                 out Mesh clonedOutput,
                 out FaQemCountProfile? profile)
-                => TryReuseOutput(source, MeshContentFingerprint.Compute(source), target, options, preserveBones, protection,
+                => TryReuseOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, options, preserveBones, protection,
                     out computedKey, out clonedOutput, out profile);
 
             internal void StoreOutput(
@@ -146,7 +146,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Mesh simplified,
                 FaQemCountProfile? profile,
                 OutputKey? precomputedKey = null)
-                => StoreOutput(source, MeshContentFingerprint.Compute(source), target, options, preserveBones, protection,
+                => StoreOutput(source, MeshContentFingerprint.Compute(source, useMeshUtility: true), target, options, preserveBones, protection,
                     simplified, profile, precomputedKey);
 
             internal void StoreOutput(
@@ -357,7 +357,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         if (MeshMeasured == null)
                         {
                             // Normal builds retain their existing direct simplification path.
-                            MeshSimplifier.SimplifyBatch(batch, null, protections);
+                            MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true);
                         }
                         else
                         {
@@ -397,7 +397,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                         var w = works[idx];
                                         session!.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
                                             w.Simplified, profile, lookupKeys![idx]);
-                                    });
+                                    },
+                                useMeshUtility: true);
                             for (var i = 0; i < works.Count; i++) works[i].CountProfile = profiles[i];
                         }
                     }

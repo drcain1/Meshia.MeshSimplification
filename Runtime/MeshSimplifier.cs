@@ -184,12 +184,22 @@ namespace MeshiaKai.MeshSimplification
             MeshSimplifierOptions options,
             BitArray? preserveBorderEdgesBoneIndices,
             Mesh destination, ProtectedVertexSelection? protection)
+            => SimplifyWithReportInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: false);
+
+        internal static MeshSimplificationReport SimplifyWithReportInternal(
+            Mesh mesh,
+            MeshSimplificationTarget target,
+            MeshSimplifierOptions options,
+            BitArray? preserveBorderEdgesBoneIndices,
+            Mesh destination,
+            ProtectedVertexSelection? protection,
+            bool useMeshUtility)
         {
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, mesh.vertexCount);
             Allocator allocator = Unity.Collections.Allocator.TempJob;
             var inputTriangleCount = mesh.GetTriangleCount();
-            using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var originalMeshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
             var originalMeshData = originalMeshDataArray[0];
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var meshSimplifier = new MeshSimplifier(allocator);
@@ -251,13 +261,17 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Simplifies with immutable vertex protection and records source-index correspondence.</summary>
         public static FaQemHistory SimplifyWithHistory(Mesh mesh, MeshSimplificationTarget target,
             MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection)
+            => SimplifyWithHistoryInternal(mesh, target, options, preserveBorderEdgesBoneIndices, destination, protection, useMeshUtility: false);
+
+        internal static FaQemHistory SimplifyWithHistoryInternal(Mesh mesh, MeshSimplificationTarget target,
+            MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, bool useMeshUtility)
         {
             if (target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount)
                 throw new ArgumentException("Collapse history requires the FA-QEM target.", nameof(target));
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, mesh.vertexCount);
             const Allocator allocator = Unity.Collections.Allocator.TempJob;
-            using var original = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var original = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var simplifier = new MeshSimplifier(allocator) { RecordFaQemHistory = true };
             simplifier.SetProtection(protection);
@@ -326,7 +340,7 @@ namespace MeshiaKai.MeshSimplification
             }
 
             const Allocator allocator = Unity.Collections.Allocator.TempJob;
-            using var original = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var original = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility: false);
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var simplifier = new MeshSimplifier(allocator);
             var preserve = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
@@ -380,6 +394,10 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Simplifies a batch with one optional immutable vertex selection per input mesh.</summary>
         public static void SimplifyBatch(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters,
             IList<FaQemCountProfile?>? countProfiles, IReadOnlyList<ProtectedVertexSelection?>? protections)
+            => SimplifyBatchInternal(parameters, countProfiles, protections, useMeshUtility: false);
+
+        internal static void SimplifyBatchInternal(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters,
+            IList<FaQemCountProfile?>? countProfiles, IReadOnlyList<ProtectedVertexSelection?>? protections, bool useMeshUtility)
         {
             if (protections != null)
             {
@@ -407,7 +425,7 @@ namespace MeshiaKai.MeshSimplification
                     destinations.Add(parameter.Destination);
                 }
 
-                using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(meshes);
+                using var originalMeshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(meshes, useMeshUtility);
                 var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(originalMeshDataArray.Length);
                 var applied = false;
                 var scheduledCount = 0;
@@ -473,7 +491,8 @@ namespace MeshiaKai.MeshSimplification
             IReadOnlyList<ProtectedVertexSelection?>? protections,
             bool recordFullProfilesForFullDetail,
             Func<int, MeshContentFingerprint, (bool Hit, FaQemCountProfile? Profile)>? tryReuseOutput = null,
-            Action<int, MeshContentFingerprint, FaQemCountProfile?>? onComputedOutput = null)
+            Action<int, MeshContentFingerprint, FaQemCountProfile?>? onComputedOutput = null,
+            bool useMeshUtility = false)
         {
             if (protections != null)
             {
@@ -489,7 +508,7 @@ namespace MeshiaKai.MeshSimplification
             {
                 for (var i = 0; i < count; i++) allMeshes.Add(parameters[i].Mesh);
 
-                using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(allMeshes);
+                using var originalMeshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(allMeshes, useMeshUtility);
                 var fingerprints = MeshContentFingerprint.ComputeBatch(allMeshes, originalMeshDataArray);
 
                 var reusedOutput = new bool[count];
@@ -544,7 +563,7 @@ namespace MeshiaKai.MeshSimplification
                 if (stage1Requests.Count > 0)
                 {
                     var stage1Steps = new FaQemReplayStep[]?[stage1Requests.Count];
-                    var stage1Profiles = MeasureFaQemCountsBatch(stage1Requests, recordReplay: true, replaySteps: stage1Steps);
+                    var stage1Profiles = MeasureFaQemCountsBatch(stage1Requests, recordReplay: true, replaySteps: stage1Steps, useMeshUtility: useMeshUtility);
                     for (var m = 0; m < stage1MissIndices.Count; m++)
                     {
                         var idx = stage1MissIndices[m];
@@ -689,16 +708,19 @@ namespace MeshiaKai.MeshSimplification
 
         /// <summary>Asynchronously simplifies a mesh with immutable source vertex protection.</summary>
         public static Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, CancellationToken cancellationToken = default)
-            => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null, cancellationToken, protection);
+            => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null, cancellationToken, protection, useMeshUtility: false);
+
+        internal static Task SimplifyAsyncInternal(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, bool useMeshUtility, CancellationToken cancellationToken = default)
+            => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null, cancellationToken, protection, useMeshUtility);
 
         private static async Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options,
-            BitArray? preserveBorderEdgesBoneIndices, Mesh destination, FaQemReplayStep[]? replay, CancellationToken cancellationToken, ProtectedVertexSelection? protection)
+            BitArray? preserveBorderEdgesBoneIndices, Mesh destination, FaQemReplayStep[]? replay, CancellationToken cancellationToken, ProtectedVertexSelection? protection, bool useMeshUtility = false)
         {
             ValidateFaQemTarget(target, options);
             cancellationToken.ThrowIfCancellationRequested();
             protection?.Validate(target, mesh.vertexCount);
             Allocator allocator = Unity.Collections.Allocator.Persistent;
-            using var originalMeshDataArray = Mesh.AcquireReadOnlyMeshData(mesh);
+            using var originalMeshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
             var originalMeshData = originalMeshDataArray[0];
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var meshSimplifier = new MeshSimplifier(allocator);

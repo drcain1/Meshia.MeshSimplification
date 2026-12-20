@@ -44,6 +44,175 @@ namespace MeshiaKai.MeshSimplification
             }
             return indexCount / 3;
         }
+
+        internal static Mesh.MeshDataArray AcquireReadOnlyMeshData(Mesh mesh, bool useMeshUtility)
+        {
+            if (mesh == null) throw new ArgumentNullException(nameof(mesh));
+            if (!useMeshUtility)
+            {
+                if (!mesh.isReadable)
+                {
+                    throw new InvalidOperationException($"Not allowed to access mesh data on '{mesh.name}' because isReadable is false. Enable Read/Write in import settings or use EditorMeshSimplifier in the Unity Editor.");
+                }
+
+                return Mesh.AcquireReadOnlyMeshData(mesh);
+            }
+#if UNITY_EDITOR
+            return UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+#else
+            throw new PlatformNotSupportedException("Reading non-readable mesh data via MeshUtility is only supported in the Unity Editor.");
+#endif
+        }
+
+        internal static Mesh.MeshDataArray AcquireReadOnlyMeshData(System.Collections.Generic.List<Mesh> meshes, bool useMeshUtility)
+        {
+            if (meshes == null) throw new ArgumentNullException(nameof(meshes));
+            if (!useMeshUtility)
+            {
+                for (var i = 0; i < meshes.Count; i++)
+                {
+                    var mesh = meshes[i];
+                    if (mesh == null) throw new ArgumentNullException(nameof(meshes));
+                    if (!mesh.isReadable)
+                    {
+                        throw new InvalidOperationException($"Not allowed to access mesh data on '{mesh.name}' because isReadable is false. Enable Read/Write in import settings or use EditorMeshSimplifier in the Unity Editor.");
+                    }
+                }
+
+                return Mesh.AcquireReadOnlyMeshData(meshes);
+            }
+#if UNITY_EDITOR
+            return UnityEditor.MeshUtility.AcquireReadOnlyMeshData(meshes);
+#else
+            throw new PlatformNotSupportedException("Reading non-readable mesh data via MeshUtility is only supported in the Unity Editor.");
+#endif
+        }
+
+#if UNITY_EDITOR
+        internal static Vector3[] ReadVerticesEditor(Mesh mesh)
+        {
+            if (mesh.isReadable)
+            {
+                return mesh.vertices;
+            }
+
+            using var dataArray = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+            var data = dataArray[0];
+            var count = data.vertexCount;
+            if (count == 0)
+            {
+                return Array.Empty<Vector3>();
+            }
+
+            using var native = new NativeArray<Vector3>(count, Allocator.Temp);
+            data.GetVertices(native);
+            return native.ToArray();
+        }
+
+        internal static Vector2[] ReadUv0Editor(Mesh mesh)
+        {
+            if (mesh.isReadable)
+            {
+                return mesh.uv;
+            }
+
+            using var dataArray = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+            var data = dataArray[0];
+            if (data.vertexCount == 0 || !data.HasVertexAttribute(VertexAttribute.TexCoord0))
+            {
+                return Array.Empty<Vector2>();
+            }
+
+            using var native = new NativeArray<Vector2>(data.vertexCount, Allocator.Temp);
+            data.GetUVs(0, native);
+            return native.ToArray();
+        }
+
+        internal static int[] ReadSubMeshIndicesEditor(Mesh mesh, int subMesh, bool applyBaseVertex = true)
+        {
+            if (mesh.isReadable)
+            {
+                return mesh.GetIndices(subMesh, applyBaseVertex);
+            }
+
+            using var dataArray = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+            var data = dataArray[0];
+            var desc = data.GetSubMesh(subMesh);
+            if (desc.indexCount == 0)
+            {
+                return Array.Empty<int>();
+            }
+
+            using var native = new NativeArray<int>(desc.indexCount, Allocator.Temp);
+            data.GetIndices(native, subMesh, applyBaseVertex);
+            return native.ToArray();
+        }
+
+        internal static int[] ReadSubMeshTrianglesEditor(Mesh mesh, int subMesh)
+        {
+            if (mesh.isReadable)
+            {
+                return mesh.GetTriangles(subMesh);
+            }
+
+            return ReadSubMeshIndicesEditor(mesh, subMesh, applyBaseVertex: true);
+        }
+
+        internal static int[] ReadAllTrianglesEditor(Mesh mesh)
+        {
+            var total = 0;
+            for (var i = 0; i < mesh.subMeshCount; i++)
+            {
+                if (mesh.GetTopology(i) == MeshTopology.Triangles)
+                {
+                    total += (int)mesh.GetIndexCount(i);
+                }
+            }
+
+            if (total == 0)
+            {
+                return Array.Empty<int>();
+            }
+
+            if (mesh.isReadable)
+            {
+                var result = new System.Collections.Generic.List<int>(total);
+                for (var i = 0; i < mesh.subMeshCount; i++)
+                {
+                    if (mesh.GetTopology(i) == MeshTopology.Triangles)
+                    {
+                        result.AddRange(mesh.GetTriangles(i));
+                    }
+                }
+
+                return result.ToArray();
+            }
+
+            using var dataArray = UnityEditor.MeshUtility.AcquireReadOnlyMeshData(mesh);
+            var data = dataArray[0];
+            var all = new int[total];
+            var cursor = 0;
+            for (var i = 0; i < data.subMeshCount; i++)
+            {
+                var desc = data.GetSubMesh(i);
+                if (desc.topology != MeshTopology.Triangles || desc.indexCount == 0)
+                {
+                    continue;
+                }
+
+                using var native = new NativeArray<int>(desc.indexCount, Allocator.Temp);
+                data.GetIndices(native, i, applyBaseVertex: true);
+                for (var k = 0; k < desc.indexCount; k++)
+                {
+                    all[cursor + k] = native[k];
+                }
+
+                cursor += desc.indexCount;
+            }
+
+            return all;
+        }
+#endif
         [return: AssumeRange(0, 4 * 4)]
         public static int GetVertexAttributeSize(this Mesh.MeshData mesh, VertexAttribute vertexAttribute) => GetVertexAttributeSize(mesh.GetVertexAttributeFormat(vertexAttribute), mesh.GetVertexAttributeDimension(vertexAttribute));
 

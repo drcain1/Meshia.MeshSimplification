@@ -116,18 +116,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private static bool Finite(float value) => !float.IsInfinity(value) && !float.IsNaN(value);
 
-        private static int[] Triangles(Mesh mesh)
-        {
-            var total = 0;
-            for (var i = 0; i < mesh.subMeshCount; i++)
-                if (mesh.GetTopology(i) == MeshTopology.Triangles)
-                    total += (int)mesh.GetIndexCount(i);
-            if (total == 0) return Array.Empty<int>();
-            var result = new List<int>(total);
-            for (var i = 0; i < mesh.subMeshCount; i++)
-                if (mesh.GetTopology(i) == MeshTopology.Triangles) result.AddRange(mesh.GetTriangles(i));
-            return result.ToArray();
-        }
+        private static int[] Triangles(Mesh mesh) => MeshDataHelpers.ReadAllTrianglesEditor(mesh);
 
         internal static Vector3[] WorldPositions(Renderer renderer, Mesh input)
         {
@@ -175,7 +164,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 finally { UnityEngine.Object.DestroyImmediate(baked); UnityEngine.Object.DestroyImmediate(scratch); }
             }
-            else positions = input.vertices;
+            else positions = MeshDataHelpers.ReadVerticesEditor(input);
             var matrix = renderer.localToWorldMatrix;
             for (var i = 0; i < positions.Length; i++) positions[i] = matrix.MultiplyPoint3x4(positions[i]);
             return positions;

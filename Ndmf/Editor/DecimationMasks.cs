@@ -423,7 +423,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var boneKey = "";
                 if (hasBoneMasks)
                 {
-                    var fp = MeshContentFingerprint.Compute(input);
+                    var fp = MeshContentFingerprint.Compute(input, useMeshUtility: true);
                     if (renderer is SkinnedMeshRenderer skin)
                     {
                         boneRig = CaptureBoneRig(skin, context, strict: true);
@@ -622,7 +622,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var bonePrefix = "";
                 if (probe.Kind == DecimationMaskKind.BoneWeights)
                 {
-                    var fp = MeshContentFingerprint.Compute(mesh);
+                    var fp = MeshContentFingerprint.Compute(mesh, useMeshUtility: true);
                     if (renderer is SkinnedMeshRenderer skin)
                     {
                         boneRig = CaptureBoneRig(skin, null, strict: true);
@@ -649,7 +649,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 for (var sub = 0; sub < mesh.subMeshCount; sub++)
                 {
                     if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
-                    var subTris = mesh.GetTriangles(sub);
+                    var subTris = MeshDataHelpers.ReadSubMeshTrianglesEditor(mesh, sub);
                     for (var i = 0; i < subTris.Length; i += 3)
                     {
                         if (selection[subTris[i]] && selection[subTris[i + 1]] && selection[subTris[i + 2]])
@@ -819,8 +819,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return true;
             if (source.vertexCount != input.vertexCount || source.subMeshCount != input.subMeshCount)
                 return false;
-            var sourceUv = source.uv;
-            var inputUv = input.uv;
+            var sourceUv = MeshDataHelpers.ReadUv0Editor(source);
+            var inputUv = MeshDataHelpers.ReadUv0Editor(input);
             if (sourceUv.Length != inputUv.Length)
                 return false;
             for (var i = 0; i < sourceUv.Length; i++)
@@ -835,11 +835,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     return false;
                 if (topology != MeshTopology.Triangles)
                     continue;
-                var original = source.GetTriangles(slot);
+                var original = MeshDataHelpers.ReadSubMeshTrianglesEditor(source, slot);
                 var faces = new HashSet<(int, int, int)>(original.Length / 3);
                 for (var i = 0; i < original.Length; i += 3)
                     faces.Add((original[i], original[i + 1], original[i + 2]));
-                var prepared = input.GetTriangles(slot);
+                var prepared = MeshDataHelpers.ReadSubMeshTrianglesEditor(input, slot);
                 for (var i = 0; i < prepared.Length; i += 3)
                     if (!faces.Contains((prepared[i], prepared[i + 1], prepared[i + 2])))
                         return false;
@@ -1885,7 +1885,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                     if (expandRadius > 0f && anyProtected)
                     {
-                        positions ??= mesh.vertices;
+                        positions ??= MeshDataHelpers.ReadVerticesEditor(mesh);
                         surfaceGraph ??= SurfaceGraph.Build(mesh, positions);
                         surfaceGraph.Expand(entrySelected, expandRadius, selected);
                     }
@@ -1948,7 +1948,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                     if (expandRadius > 0f && anyMoved)
                     {
-                        positions ??= mesh.vertices;
+                        positions ??= MeshDataHelpers.ReadVerticesEditor(mesh);
                         surfaceGraph ??= SurfaceGraph.Build(mesh, positions);
                         surfaceGraph.Expand(entrySelected, expandRadius, selected);
                     }
@@ -1968,8 +1968,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             throw new InvalidOperationException($"Selected material slot {slot} was not found on this mesh.");
                         var topology = mesh.GetTopology(slot);
                         var indices = topology == MeshTopology.Triangles
-                            ? mesh.GetTriangles(slot)
-                            : mesh.GetIndices(slot);
+                            ? MeshDataHelpers.ReadSubMeshTrianglesEditor(mesh, slot)
+                            : MeshDataHelpers.ReadSubMeshIndicesEditor(mesh, slot);
                         for (var j = 0; j < indices.Length; j++)
                         {
                             var v = indices[j];
@@ -1980,7 +1980,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     continue;
                 }
 
-                uv ??= mesh.uv;
+                uv ??= MeshDataHelpers.ReadUv0Editor(mesh);
                 if (uv.Length != vertexCount)
                     throw new InvalidOperationException("UV0 is missing.");
                 if (mask.Texture == null)
@@ -1991,7 +1991,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     throw new InvalidOperationException("The mask material slot does not contain triangle geometry.");
                 var image = ReadMask(mask.Texture);
                 var sampler = new Coverage(image, mask.Texture.width, mask.Texture.height, mask.Texture.wrapModeU, mask.Texture.wrapModeV);
-                var triangles = mesh.GetTriangles(mask.MaterialSlot);
+                var triangles = MeshDataHelpers.ReadSubMeshTrianglesEditor(mesh, mask.MaterialSlot);
                 for (var i = 0; i < triangles.Length; i += 3)
                 {
                     var a = triangles[i];
@@ -2003,7 +2003,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             // Preserve coincident split vertices as well, without welding their different attributes.
-            positions ??= mesh.vertices;
+            positions ??= MeshDataHelpers.ReadVerticesEditor(mesh);
             var protectedPositions = new HashSet<Vector3>();
             for (var i = 0; i < selected.Length; i++)
                 if (selected[i])
@@ -2064,7 +2064,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 for (var sub = 0; sub < mesh.subMeshCount; sub++)
                 {
                     if (mesh.GetTopology(sub) != MeshTopology.Triangles) continue;
-                    var tris = mesh.GetTriangles(sub);
+                    var tris = MeshDataHelpers.ReadSubMeshTrianglesEditor(mesh, sub);
                     for (var i = 0; i < tris.Length; i += 3)
                     {
                         var ga = vertexToGroup[tris[i]];
