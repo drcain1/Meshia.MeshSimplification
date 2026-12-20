@@ -96,12 +96,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 
             private void OnGUI()
             {
-                if (Serialized == null) return;
+                if (Serialized == null || Serialized.targetObject == null)
+                {
+                    Close();
+                    return;
+                }
                 Serialized.Update();
                 UnityEditor.EditorGUIUtility.labelWidth = 180;
                 // SendEvent coordinates include the window's title bar.
                 TogglePosition = GUIUtility.GUIToScreenPoint(new Vector2(198, 19)) - position.position;
-                var property = Serialized.FindProperty("ProtectedAreas").GetArrayElementAtIndex(0);
+                var listProp = Serialized.FindProperty("ProtectedAreas");
+                if (listProp == null || listProp.arraySize == 0) return;
+                var property = listProp.GetArrayElementAtIndex(0);
                 // Like the UI Toolkit IMGUIContainer, the host does not apply edits.
                 drawer.OnGUI(new Rect(10, 10, 440, 160), property, GUIContent.none);
             }
