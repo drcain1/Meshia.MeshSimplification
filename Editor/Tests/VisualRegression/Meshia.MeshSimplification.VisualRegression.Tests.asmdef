@@ -1,0 +1,28 @@
+{
+    "name": "Meshia.MeshSimplification.VisualRegression.Tests",
+    "rootNamespace": "Meshia.MeshSimplification.VisualRegression",
+    "references": [
+        "Meshia.MeshSimplification.Runtime",
+        "Meshia.MeshSimplification.Editor",
+        "Unity.Collections",
+        "Unity.Mathematics"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

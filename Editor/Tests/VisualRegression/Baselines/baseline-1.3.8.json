@@ -1,0 +1,1242 @@
+{
+    "BaselineVersion": "1.3.8",
+    "Resolution": 256,
+    "Runs": [
+        {
+            "FixtureName": "SplitSeamCylinder",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 2304,
+            "RequestedTriangles": 1728,
+            "AchievedTriangles": 1728,
+            "OutputVertices": 937,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00006500000017695129,
+            "SurfaceHausdorff": 0.00039999998989515007,
+            "UvMappingRms": 0.00008800000068731606,
+            "UvMappingP95": 0.0002460000105202198,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "SeamUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.03575100004673004,
+                    "ForegroundMeanPixelError": 0.06497099995613098,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 39,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SeamNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.1081089973449707,
+                    "ForegroundMeanPixelError": 0.19646699726581574,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 12,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SideNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.10382600128650665,
+                    "ForegroundMeanPixelError": 0.22182700037956239,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 175,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SplitSeamCylinder",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 2304,
+            "RequestedTriangles": 1152,
+            "AchievedTriangles": 1152,
+            "OutputVertices": 649,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0003260000084992498,
+            "SurfaceHausdorff": 0.001044000033289194,
+            "UvMappingRms": 0.00015100000018719584,
+            "UvMappingP95": 0.0003229999856557697,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "SeamUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.30907198786735537,
+                    "ForegroundMeanPixelError": 0.561182975769043,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 295,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SeamNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.39206400513648989,
+                    "ForegroundMeanPixelError": 0.7118729948997498,
+                    "P99PixelError": 1.6666669845581055,
+                    "ChangedPixelCount": 3148,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SideNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.29064899682998659,
+                    "ForegroundMeanPixelError": 0.6207799911499023,
+                    "P99PixelError": 1.6666669845581055,
+                    "ChangedPixelCount": 4339,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SplitSeamCylinder",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 2304,
+            "RequestedTriangles": 691,
+            "AchievedTriangles": 690,
+            "OutputVertices": 418,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0006549999816343188,
+            "SurfaceHausdorff": 0.002119000069797039,
+            "UvMappingRms": 0.00026000000070780516,
+            "UvMappingP95": 0.0005440000095404685,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "SeamUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.5813450217247009,
+                    "ForegroundMeanPixelError": 1.0553150177001954,
+                    "P99PixelError": 44.0,
+                    "ChangedPixelCount": 519,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SeamNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.6571040153503418,
+                    "ForegroundMeanPixelError": 1.1928420066833497,
+                    "P99PixelError": 2.6666669845581056,
+                    "ChangedPixelCount": 9730,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "SideNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.5217999815940857,
+                    "ForegroundMeanPixelError": 1.1127740144729615,
+                    "P99PixelError": 2.3333330154418947,
+                    "ChangedPixelCount": 9738,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "MirroredTiledUvPatch",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 1536,
+            "RequestedTriangles": 1152,
+            "AchievedTriangles": 1152,
+            "OutputVertices": 658,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00006500000017695129,
+            "SurfaceHausdorff": 0.0002479999966453761,
+            "UvMappingRms": 0.00011500000255182385,
+            "UvMappingP95": 0.00023999999393709004,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.09382600337266922,
+                    "ForegroundMeanPixelError": 0.11580000072717667,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 114,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ObliqueNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.07053600251674652,
+                    "ForegroundMeanPixelError": 0.10964100062847138,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 289,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "MirroredTiledUvPatch",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 1536,
+            "RequestedTriangles": 768,
+            "AchievedTriangles": 768,
+            "OutputVertices": 466,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0001500000071246177,
+            "SurfaceHausdorff": 0.0005070000188425183,
+            "UvMappingRms": 0.00021499999274965376,
+            "UvMappingP95": 0.0004349999944679439,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.21918199956417085,
+                    "ForegroundMeanPixelError": 0.27051499485969546,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 283,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ObliqueNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.12816399335861207,
+                    "ForegroundMeanPixelError": 0.19921599328517915,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 494,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "MirroredTiledUvPatch",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 1536,
+            "RequestedTriangles": 461,
+            "AchievedTriangles": 460,
+            "OutputVertices": 312,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0003279999946244061,
+            "SurfaceHausdorff": 0.0013549999566748739,
+            "UvMappingRms": 0.0004299999854993075,
+            "UvMappingP95": 0.0007980000227689743,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.4619700014591217,
+                    "ForegroundMeanPixelError": 0.5701630115509033,
+                    "P99PixelError": 27.66666603088379,
+                    "ChangedPixelCount": 607,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ObliqueNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.31825798749923708,
+                    "ForegroundMeanPixelError": 0.4946950078010559,
+                    "P99PixelError": 2.3333330154418947,
+                    "ChangedPixelCount": 4634,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "DoubleWalledSkirt",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 2016,
+            "RequestedTriangles": 1512,
+            "AchievedTriangles": 1512,
+            "OutputVertices": 858,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00001700000029813964,
+            "SurfaceHausdorff": 0.00006800000119255856,
+            "UvMappingRms": 0.00014800000644754618,
+            "UvMappingP95": 0.00031800000579096377,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.054402999579906467,
+                    "ForegroundMeanPixelError": 0.09687399864196778,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 85,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.03395099937915802,
+                    "ForegroundMeanPixelError": 0.060454998165369037,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 13,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "HemCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.052632998675107959,
+                    "ForegroundMeanPixelError": 0.07729300111532211,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "DoubleWalledSkirt",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 2016,
+            "RequestedTriangles": 1008,
+            "AchievedTriangles": 1008,
+            "OutputVertices": 606,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.000035000000934815034,
+            "SurfaceHausdorff": 0.00019700000120792538,
+            "UvMappingRms": 0.00036800000816583633,
+            "UvMappingP95": 0.0008549999911338091,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.11618000268936157,
+                    "ForegroundMeanPixelError": 0.20688000321388246,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 165,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.06596899777650833,
+                    "ForegroundMeanPixelError": 0.11746899783611298,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 402,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "HemCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.08604899793863297,
+                    "ForegroundMeanPixelError": 0.1263660043478012,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 49,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "DoubleWalledSkirt",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 2016,
+            "RequestedTriangles": 605,
+            "AchievedTriangles": 604,
+            "OutputVertices": 404,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00008199999865610152,
+            "SurfaceHausdorff": 0.00042100000428035855,
+            "UvMappingRms": 0.0007539999787695706,
+            "UvMappingP95": 0.001386999967508018,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.21751399338245393,
+                    "ForegroundMeanPixelError": 0.38732200860977175,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 311,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.11446099728345871,
+                    "ForegroundMeanPixelError": 0.20381799340248109,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 688,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "HemCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.14138300716876985,
+                    "ForegroundMeanPixelError": 0.20762500166893006,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 292,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_0_5mm",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 972,
+            "AchievedTriangles": 972,
+            "OutputVertices": 541,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.000056000000768108293,
+            "SurfaceHausdorff": 0.0001720000000204891,
+            "UvMappingRms": 0.00005500000042957254,
+            "UvMappingP95": 0.00013000000035390258,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.03253699839115143,
+                    "ForegroundMeanPixelError": 0.06035099923610687,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 4,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 535,
+                    "PokeThroughPixelCount": 1726,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 355,
+                    "PokeThroughPixelCount": 1875,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_0_5mm",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 648,
+            "AchievedTriangles": 648,
+            "OutputVertices": 379,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00015100000018719584,
+            "SurfaceHausdorff": 0.0004030000127386302,
+            "UvMappingRms": 0.00008099999831756577,
+            "UvMappingP95": 0.0001720000000204891,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.07770799845457077,
+                    "ForegroundMeanPixelError": 0.14413799345493318,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 26,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 3395,
+                    "PokeThroughPixelCount": 4586,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 2545,
+                    "PokeThroughPixelCount": 4065,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_0_5mm",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 389,
+            "AchievedTriangles": 388,
+            "OutputVertices": 249,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00043799998820759356,
+            "SurfaceHausdorff": 0.0011950000189244748,
+            "UvMappingRms": 0.00019500000053085387,
+            "UvMappingP95": 0.00040499999886378646,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.24309800565242768,
+                    "ForegroundMeanPixelError": 0.4508109986782074,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 448,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 13017,
+                    "PokeThroughPixelCount": 14208,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 10005,
+                    "PokeThroughPixelCount": 11525,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_2_0mm",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 972,
+            "AchievedTriangles": 972,
+            "OutputVertices": 541,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.000056000000768108293,
+            "SurfaceHausdorff": 0.00017100000695791095,
+            "UvMappingRms": 0.00005500000042957254,
+            "UvMappingP95": 0.00012799999967683107,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.04281599819660187,
+                    "ForegroundMeanPixelError": 0.07862599939107895,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 8,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_2_0mm",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 648,
+            "AchievedTriangles": 648,
+            "OutputVertices": 379,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00015100000018719584,
+            "SurfaceHausdorff": 0.0004020000051241368,
+            "UvMappingRms": 0.00007999999797903001,
+            "UvMappingP95": 0.00017100000695791095,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.08909100294113159,
+                    "ForegroundMeanPixelError": 0.16360299289226533,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 23,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_2_0mm",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 389,
+            "AchievedTriangles": 388,
+            "OutputVertices": 249,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0004360000020824373,
+            "SurfaceHausdorff": 0.0011909999884665013,
+            "UvMappingRms": 0.00019299999985378236,
+            "UvMappingP95": 0.00039999998989515007,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.28277599811553957,
+                    "ForegroundMeanPixelError": 0.5192199945449829,
+                    "P99PixelError": 1.6666669845581055,
+                    "ChangedPixelCount": 486,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_5_0mm",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 972,
+            "AchievedTriangles": 972,
+            "OutputVertices": 541,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.000056000000768108293,
+            "SurfaceHausdorff": 0.00016999999934341758,
+            "UvMappingRms": 0.00005400000009103678,
+            "UvMappingP95": 0.00012599999899975955,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.033991001546382907,
+                    "ForegroundMeanPixelError": 0.061347998678684238,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 4,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_5_0mm",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 648,
+            "AchievedTriangles": 648,
+            "OutputVertices": 379,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0001500000071246177,
+            "SurfaceHausdorff": 0.00039900001138448715,
+            "UvMappingRms": 0.00007899999764049426,
+            "UvMappingP95": 0.00016799999866634607,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.07901500165462494,
+                    "ForegroundMeanPixelError": 0.14260700345039369,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 24,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "NestedLayers_5_0mm",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 1296,
+            "RequestedTriangles": 389,
+            "AchievedTriangles": 388,
+            "OutputVertices": 249,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0004330000083427876,
+            "SurfaceHausdorff": 0.001183000043965876,
+            "UvMappingRms": 0.00018899999849963933,
+            "UvMappingP95": 0.000391999987186864,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.26965299248695376,
+                    "ForegroundMeanPixelError": 0.48653700947761538,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 462,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckFront",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ClipCheckOblique",
+                    "PassMode": "ClipCheck",
+                    "MeanPixelError": 0.0,
+                    "ForegroundMeanPixelError": 0.0,
+                    "P99PixelError": 0.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SkinnedBendableTube",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 960,
+            "RequestedTriangles": 720,
+            "AchievedTriangles": 720,
+            "OutputVertices": 405,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00008399999933317304,
+            "SurfaceHausdorff": 0.00019099999917671084,
+            "UvMappingRms": 0.00008900000102585182,
+            "UvMappingP95": 0.0002209999947808683,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.00012799999967683107,
+            "BlendShapeRms": 0.00040600000647827983,
+            "Views": [
+                {
+                    "ViewName": "RestNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.019618000835180284,
+                    "ForegroundMeanPixelError": 0.10727299749851227,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 30,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "RestUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.04195699840784073,
+                    "ForegroundMeanPixelError": 0.22942599654197694,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 53,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "BentPoseNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.0929969996213913,
+                    "ForegroundMeanPixelError": 0.5827760100364685,
+                    "P99PixelError": 2.3333330154418947,
+                    "ChangedPixelCount": 301,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ActiveBlendShapeNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.1318719983100891,
+                    "ForegroundMeanPixelError": 0.8438130021095276,
+                    "P99PixelError": 2.6666669845581056,
+                    "ChangedPixelCount": 373,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SkinnedBendableTube",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 960,
+            "RequestedTriangles": 480,
+            "AchievedTriangles": 480,
+            "OutputVertices": 285,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0001829999964684248,
+            "SurfaceHausdorff": 0.0006469999789260328,
+            "UvMappingRms": 0.00028700000257231295,
+            "UvMappingP95": 0.0005799999926239252,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0011500000255182386,
+            "BlendShapeRms": 0.0011899999808520079,
+            "Views": [
+                {
+                    "ViewName": "RestNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.06401599943637848,
+                    "ForegroundMeanPixelError": 0.34999001026153567,
+                    "P99PixelError": 1.3333330154418946,
+                    "ChangedPixelCount": 187,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "RestUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.09692899882793427,
+                    "ForegroundMeanPixelError": 0.5299350023269653,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 105,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "BentPoseNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.2883000075817108,
+                    "ForegroundMeanPixelError": 1.807000994682312,
+                    "P99PixelError": 7.6666669845581059,
+                    "ChangedPixelCount": 1705,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ActiveBlendShapeNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.3476260006427765,
+                    "ForegroundMeanPixelError": 2.223284959793091,
+                    "P99PixelError": 12.333333015441895,
+                    "ChangedPixelCount": 3940,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SkinnedBendableTube",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 960,
+            "RequestedTriangles": 288,
+            "AchievedTriangles": 296,
+            "OutputVertices": 193,
+            "StopReason": "ConstraintsExhausted",
+            "SurfaceRms": 0.0010550000006332994,
+            "SurfaceHausdorff": 0.003980000037699938,
+            "UvMappingRms": 0.0008290000259876251,
+            "UvMappingP95": 0.0016240000259131194,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0007099999929778278,
+            "BlendShapeRms": 0.004610999953001738,
+            "Views": [
+                {
+                    "ViewName": "RestNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.29079699516296389,
+                    "ForegroundMeanPixelError": 1.5890660285949708,
+                    "P99PixelError": 17.0,
+                    "ChangedPixelCount": 2710,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "RestUv",
+                    "PassMode": "UvChecker",
+                    "MeanPixelError": 0.5305579900741577,
+                    "ForegroundMeanPixelError": 2.89924693107605,
+                    "P99PixelError": 67.33333587646485,
+                    "ChangedPixelCount": 726,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "BentPoseNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.7361760139465332,
+                    "ForegroundMeanPixelError": 4.61375093460083,
+                    "P99PixelError": 136.3333282470703,
+                    "ChangedPixelCount": 5539,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "ActiveBlendShapeNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 1.1370999813079835,
+                    "ForegroundMeanPixelError": 7.265379905700684,
+                    "P99PixelError": 126.66666412353516,
+                    "ChangedPixelCount": 8771,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SmallEyeletRing",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 992,
+            "RequestedTriangles": 744,
+            "AchievedTriangles": 744,
+            "OutputVertices": 440,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00015100000018719584,
+            "SurfaceHausdorff": 0.0005740000051446259,
+            "UvMappingRms": 0.000018999999156221747,
+            "UvMappingP95": 0.000045000000682193786,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "OverviewNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.10390199720859528,
+                    "ForegroundMeanPixelError": 0.15228000283241273,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "EyeletCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.03063499927520752,
+                    "ForegroundMeanPixelError": 0.03063499927520752,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SmallEyeletRing",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 992,
+            "RequestedTriangles": 496,
+            "AchievedTriangles": 496,
+            "OutputVertices": 316,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00030899999546818435,
+            "SurfaceHausdorff": 0.0012250000145286322,
+            "UvMappingRms": 0.003011000109836459,
+            "UvMappingP95": 0.007195000071078539,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "OverviewNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.2786810100078583,
+                    "ForegroundMeanPixelError": 0.40843701362609866,
+                    "P99PixelError": 1.6666669845581055,
+                    "ChangedPixelCount": 2679,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "EyeletCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 1.1790310144424439,
+                    "ForegroundMeanPixelError": 1.1790310144424439,
+                    "P99PixelError": 8.0,
+                    "ChangedPixelCount": 12714,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "SmallEyeletRing",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 992,
+            "RequestedTriangles": 298,
+            "AchievedTriangles": 298,
+            "OutputVertices": 217,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.000666000007186085,
+            "SurfaceHausdorff": 0.002739999908953905,
+            "UvMappingRms": 0.005921000149101019,
+            "UvMappingP95": 0.013524999842047692,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "OverviewNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.6371150016784668,
+                    "ForegroundMeanPixelError": 0.9337599873542786,
+                    "P99PixelError": 3.3333330154418947,
+                    "ChangedPixelCount": 10429,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "EyeletCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 2.5652968883514406,
+                    "ForegroundMeanPixelError": 2.5652968883514406,
+                    "P99PixelError": 17.0,
+                    "ChangedPixelCount": 16697,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "OpenStrapTip",
+            "TargetRatio": 0.75,
+            "SourceTriangles": 288,
+            "RequestedTriangles": 216,
+            "AchievedTriangles": 216,
+            "OutputVertices": 139,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.00010599999950500205,
+            "SurfaceHausdorff": 0.00028700000257231295,
+            "UvMappingRms": 0.00006500000017695129,
+            "UvMappingP95": 0.00014899999951012433,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.0026700000744313,
+                    "ForegroundMeanPixelError": 0.01990400068461895,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "TipCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.0021059999708086254,
+                    "ForegroundMeanPixelError": 0.007395999971777201,
+                    "P99PixelError": 0.33333298563957217,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "OpenStrapTip",
+            "TargetRatio": 0.5,
+            "SourceTriangles": 288,
+            "RequestedTriangles": 144,
+            "AchievedTriangles": 144,
+            "OutputVertices": 103,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0002519999979995191,
+            "SurfaceHausdorff": 0.0008449999731965363,
+            "UvMappingRms": 0.0004980000085197389,
+            "UvMappingP95": 0.0010740000288933516,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.023152999579906465,
+                    "ForegroundMeanPixelError": 0.1725810021162033,
+                    "P99PixelError": 1.0,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "TipCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.030477000400424005,
+                    "ForegroundMeanPixelError": 0.10705000162124634,
+                    "P99PixelError": 0.6666669845581055,
+                    "ChangedPixelCount": 0,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        },
+        {
+            "FixtureName": "OpenStrapTip",
+            "TargetRatio": 0.30000001192092898,
+            "SourceTriangles": 288,
+            "RequestedTriangles": 86,
+            "AchievedTriangles": 86,
+            "OutputVertices": 74,
+            "StopReason": "TargetReached",
+            "SurfaceRms": 0.0006430000066757202,
+            "SurfaceHausdorff": 0.0027729999274015428,
+            "UvMappingRms": 0.00506300013512373,
+            "UvMappingP95": 0.008833000436425209,
+            "UncoveredSourceAreaRatio": 0.0,
+            "PoseRms": 0.0,
+            "BlendShapeRms": 0.0,
+            "Views": [
+                {
+                    "ViewName": "FrontNormal",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.05150900036096573,
+                    "ForegroundMeanPixelError": 0.3839479982852936,
+                    "P99PixelError": 1.6666669845581055,
+                    "ChangedPixelCount": 213,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                },
+                {
+                    "ViewName": "TipCloseUp",
+                    "PassMode": "WorldNormal",
+                    "MeanPixelError": 0.12480700016021729,
+                    "ForegroundMeanPixelError": 0.43838199973106387,
+                    "P99PixelError": 2.3333330154418947,
+                    "ChangedPixelCount": 1284,
+                    "PokeThroughPixelCount": 0,
+                    "ReportImageFile": ""
+                }
+            ]
+        }
+    ]
+}

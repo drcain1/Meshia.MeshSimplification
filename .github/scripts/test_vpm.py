@@ -85,6 +85,7 @@ class DistributionTests(unittest.TestCase):
         self.assertTrue(any(name.endswith(".cs") for name in paths))
         for name in paths:
             self.assertNotIn("Tests", Path(name).parts)
+            self.assertNotIn("VisualRegression", Path(name).parts)
             self.assertNotEqual(Path(name).name, "Tests.meta")
             self.assertFalse(name.startswith((".github/", ".docfx/")))
             if name.startswith("docs/"):

@@ -12,7 +12,7 @@ namespace Meshia.MeshSimplification.Tests
         const string StatusKey = "Meshia.Verification.Status";
         public static string Status => SessionState.GetString(StatusKey, "Idle");
 
-        public static string Run(string resultPath, string nameFilter = null)
+        public static string Run(string resultPath, string nameFilter = null, string[] assemblyNames = null, string[] categoryNames = null)
         {
             if (EditorApplication.isCompiling || EditorUtility.scriptCompilationFailed)
                 throw new InvalidOperationException("Compile the current source successfully before running verification.");
@@ -23,8 +23,14 @@ namespace Meshia.MeshSimplification.Tests
             return api.Execute(new ExecutionSettings(new Filter
             {
                 testMode = TestMode.EditMode,
-                assemblyNames = new[] { "Meshia.MeshSimplification.Runtime.Tests", "Meshia.MeshSimplification.Ndmf.Editor.Tests" },
+                assemblyNames = assemblyNames ?? new[]
+                {
+                    "Meshia.MeshSimplification.Runtime.Tests",
+                    "Meshia.MeshSimplification.Ndmf.Editor.Tests",
+                    "Meshia.MeshSimplification.VisualRegression.Tests",
+                },
                 testNames = string.IsNullOrEmpty(nameFilter) ? null : new[] { nameFilter },
+                categoryNames = categoryNames,
             }));
         }
 

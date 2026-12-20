@@ -66,3 +66,5 @@ dist/
 __pycache__/
 .idea
 .vscode
+VisualRegressionOutput~/
+
