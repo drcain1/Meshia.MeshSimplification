@@ -251,8 +251,6 @@ namespace MeshiaKai.MeshSimplification
             var originalMeshData = originalMeshDataArray[0];
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var meshSimplifier = new MeshSimplifier(allocator);
-            meshSimplifier.SetProtection(protection);
-            meshSimplifier.SetFaQemInputs(mesh, target, faQemInputs);
             var nativePreserveBorderEdgesBoneIndices = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var simplifiedMeshDataArray = Mesh.AllocateWritableMeshData(1);
             var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
@@ -261,6 +259,8 @@ namespace MeshiaKai.MeshSimplification
             JobHandle pending = default;
             try
             {
+                meshSimplifier.SetProtection(protection);
+                meshSimplifier.SetFaQemInputs(mesh, target, faQemInputs);
                 pending = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
                     target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
                 pending = meshSimplifier.ScheduleSimplifyWithDiagnostics(
@@ -329,8 +329,6 @@ namespace MeshiaKai.MeshSimplification
             using var original = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
             var simplifier = new MeshSimplifier(allocator) { RecordFaQemHistory = true };
-            simplifier.SetProtection(protection);
-            simplifier.SetFaQemInputs(mesh, target, faQemInputs);
             var preserve = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
             var output = Mesh.AllocateWritableMeshData(1);
             var outputBlendShapes = new NativeList<BlendShapeData>(allocator);
@@ -338,6 +336,8 @@ namespace MeshiaKai.MeshSimplification
             JobHandle pending = default;
             try
             {
+                simplifier.SetProtection(protection);
+                simplifier.SetFaQemInputs(mesh, target, faQemInputs);
                 pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve, false);
                 pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, pending);
                 pending = simplifier.ScheduleWriteMeshData(original[0], blendShapes, output[0], outputBlendShapes, pending);
@@ -685,11 +685,13 @@ namespace MeshiaKai.MeshSimplification
                             blendShapesList[w] = blendShapes;
 
                             var replay = replayEntries[idx];
-                            var simplifier = new MeshSimplifier(allocator)
+                            ref var simplifier = ref meshSimplifiers[w];
+                            simplifier = new MeshSimplifier(allocator)
                             {
                                 RecordFaQemCounts = replay == null && target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
                                 ReplayFaQem = replay != null,
                             };
+                            hasSimplifier[w] = true;
                             if (replay != null && replay.Steps.Length > 0)
                             {
                                 simplifier.FaQemReplaySteps.ResizeUninitialized(replay.Steps.Length);
@@ -697,17 +699,15 @@ namespace MeshiaKai.MeshSimplification
                             }
                             simplifier.SetProtection(protections?[idx]);
                             simplifier.SetFaQemInputs(mesh, target, faQemInputs?[idx]);
-                            meshSimplifiers[w] = simplifier;
-                            hasSimplifier[w] = true;
 
                             preserveBonesList[w] = CopyPreserveBones(preserve, allocator);
-                            var load = meshSimplifiers[w].ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[w],
+                            var load = simplifier.ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[w],
                                 target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
                             var simplifiedBlendShapes = new NativeList<BlendShapeData>(allocator);
                             simplifiedBlendShapesList[w] = simplifiedBlendShapes;
 
-                            var simplify = meshSimplifiers[w].ScheduleSimplify(originalMeshData, blendShapes, target, preserveBonesList[w], load);
-                            var write = meshSimplifiers[w].ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[w], simplifiedBlendShapes, simplify);
+                            var simplify = simplifier.ScheduleSimplify(originalMeshData, blendShapes, target, preserveBonesList[w], load);
+                            var write = simplifier.ScheduleWriteMeshData(originalMeshData, blendShapes, simplifiedMeshDataArray[w], simplifiedBlendShapes, simplify);
                             jobHandles[w] = write;
                             scheduledCount = w + 1;
                         }
@@ -785,7 +785,7 @@ namespace MeshiaKai.MeshSimplification
             => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null, cancellationToken, protection, useMeshUtility: false, faQemInputs: null);
 
         /// <summary>Asynchronously simplifies a mesh with optional vertex protection and auxiliary FA-QEM inputs.</summary>
-        public static Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, FaQemInputs? faQemInputs, CancellationToken cancellationToken = default)
+        public static Task SimplifyAsync(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, FaQemInputs? faQemInputs, CancellationToken cancellationToken)
             => SimplifyAsync(mesh, target, options, preserveBorderEdgesBoneIndices, destination, null, cancellationToken, protection, useMeshUtility: false, faQemInputs: faQemInputs);
 
         internal static Task SimplifyAsyncInternal(Mesh mesh, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBorderEdgesBoneIndices, Mesh destination, ProtectedVertexSelection? protection, bool useMeshUtility, CancellationToken cancellationToken = default, FaQemInputs? faQemInputs = null)

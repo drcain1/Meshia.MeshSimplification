@@ -61,6 +61,8 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Number of active non-zero blendshape entries.</summary>
         public int Count => entries.Length;
 
+        internal int EstimatedBytes => entries.Length * 16 + 48;
+
         /// <summary>True when no blendshapes have a weight exceeding <see cref="MinimumActiveWeight"/>.</summary>
         public bool IsEmpty => entries.Length == 0;
 

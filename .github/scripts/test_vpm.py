@@ -40,9 +40,11 @@ class DistributionTests(unittest.TestCase):
         self.assertNotIn(vpm.UPSTREAM, manifest.get("legacyPackages", []))
 
     def test_independent_package_rejects_upstream_legacy_packages(self):
-        manifest = dict(self.manifest, legacyPackages=[vpm.UPSTREAM])
-        with self.assertRaisesRegex(ValueError, "legacyPackages"):
-            vpm.validate(manifest, self.settings)
+        for forbidden in (vpm.UPSTREAM, self.settings["legacyPackageId"]):
+            with self.subTest(forbidden=forbidden):
+                manifest = dict(self.manifest, legacyPackages=[forbidden])
+                with self.assertRaisesRegex(ValueError, "legacyPackages"):
+                    vpm.validate(manifest, self.settings)
 
     def test_legacy_fork_release_remains_in_vpm_listing_alongside_new_package(self):
         legacy_id = self.settings["legacyPackageId"]

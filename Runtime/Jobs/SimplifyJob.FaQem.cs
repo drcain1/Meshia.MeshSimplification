@@ -188,7 +188,7 @@ namespace MeshiaKai.MeshSimplification
             {
                 for (var v = 0; v < VertexMaxDeviation.Length; v++)
                 {
-                    if (!IsDiscardedVertex(v) && math.isfinite(VertexMaxDeviation[v]) && VertexMaxDeviation[v] > 0f)
+                    if (!IsDiscardedVertex(v) && math.isfinite(VertexMaxDeviation[v]) && VertexMaxDeviation[v] >= 0f)
                     {
                         hasPerVertexDeviation = true;
                         break;
@@ -220,11 +220,12 @@ namespace MeshiaKai.MeshSimplification
                 if (candidate.IsSeamGroup)
                 {
                     if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
-                        candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B])
+                        candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
+                        (thinShell.HasPairs && (thinShell.Side[candidate.A] >= 0 || thinShell.Side[candidate.B] >= 0)))
                         continue;
                     if (!TryEvaluateSeamGroupDirection(
                             candidate.A, candidate.B, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
-                            in seamGroups, center, scale, settings, envelope, topologyWorkspace,
+                            in thinShell, in seamGroups, center, scale, settings, envelope, topologyWorkspace,
                             validateTopology: true, out var groupPairs, out _))
                         continue;
 
@@ -596,7 +597,7 @@ namespace MeshiaKai.MeshSimplification
             foreach (var pair in incidence)
             {
                 if (pair.Value != 1) continue;
-                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                     continue;
                 boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                 boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -729,7 +730,7 @@ namespace MeshiaKai.MeshSimplification
             foreach (var pair in incidence)
             {
                 if (pair.Value != 1) continue;
-                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                     continue;
                 boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                 boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -844,7 +845,7 @@ namespace MeshiaKai.MeshSimplification
                 foreach (var pair in incidence)
                 {
                     if (pair.Value != 1) continue;
-                    if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                    if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         continue;
                     boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                     boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -1109,6 +1110,7 @@ namespace MeshiaKai.MeshSimplification
             NativeArray<int> revisions,
             NativeArray<byte> seamFlags,
             NativeArray<float> localMaxDeviation,
+            in FaQemThinShellPairs thinShell,
             in FaQemSeamGroups seamGroups,
             double3 center,
             double scale,
@@ -1116,10 +1118,13 @@ namespace MeshiaKai.MeshSimplification
             FaQemSurfaceEnvelope envelope,
             FaQemTopology.Workspace topologyWorkspace,
             bool validateTopology,
-            out FixedList64Bytes<int2> pairs,
+            out FixedList128Bytes<int2> pairs,
             out FaQemCandidate candidate)
         {
             candidate = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
+            pairs = default;
+            if (thinShell.HasPairs && (thinShell.Side[stayRep] >= 0 || thinShell.Side[moveRep] >= 0))
+                return false;
             if (!seamGroups.TryResolveCollapsePairs(
                     stayRep, moveRep, DiscardedVertex, Triangles, DiscardedTriangle,
                     VertexContainingTriangles, out pairs))
@@ -1131,6 +1136,7 @@ namespace MeshiaKai.MeshSimplification
                 var q = pairs[i].x;
                 var p = pairs[i].y;
                 if (q == p || IsDiscardedVertex(q) || IsDiscardedVertex(p)) return false;
+                if (thinShell.HasPairs && (thinShell.Side[q] >= 0 || thinShell.Side[p] >= 0)) return false;
                 if (IsFaQemProtected(q, p, seamFlags, settings, in seamGroups)) return false;
                 if (validateTopology && !FaQemTopology.LinkConditionLocal(new int2(q, p), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace))
                     return false;
@@ -1194,17 +1200,20 @@ namespace MeshiaKai.MeshSimplification
 
             if (seamGroups.HasGroups && (seamGroups.IsWeldedSeamVertex(edge.x) || seamGroups.IsWeldedSeamVertex(edge.y)))
             {
+                // Never collapse an unlocked welded seam vertex against a thin-shell paired interior vertex;
+                // doing so would either desynchronize the thin-shell pair or tear the welded seam.
+                if (thinShell.HasPairs && (thinShell.Side[edge.x] >= 0 || thinShell.Side[edge.y] >= 0)) return;
                 var bestSeam = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
                 if (TryEvaluateSeamGroupDirection(
                         edge.x, edge.y, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
-                        in seamGroups, center, scale, settings, envelope, default,
+                        in thinShell, in seamGroups, center, scale, settings, envelope, default,
                         validateTopology: false, out _, out var dir1) && dir1.Cost < bestSeam.Cost)
                 {
                     bestSeam = dir1;
                 }
                 if (TryEvaluateSeamGroupDirection(
                         edge.y, edge.x, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
-                        in seamGroups, center, scale, settings, envelope, default,
+                        in thinShell, in seamGroups, center, scale, settings, envelope, default,
                         validateTopology: false, out _, out var dir2) && dir2.Cost < bestSeam.Cost)
                 {
                     bestSeam = dir2;
@@ -1258,8 +1267,8 @@ namespace MeshiaKai.MeshSimplification
             var optimal = pinToSurvivor ? a : q.TrySolve(out var solved) ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
             var best = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
             var hasLocalDeviation = localMaxDeviation.Length != 0 &&
-                (math.isfinite(localMaxDeviation[edge.x]) || math.isfinite(localMaxDeviation[edge.y]) ||
-                 (isPaired && (math.isfinite(localMaxDeviation[followerA]) || math.isfinite(localMaxDeviation[followerB]))));
+                (HasLocalDeviationInStar(edge.x, localMaxDeviation) || HasLocalDeviationInStar(edge.y, localMaxDeviation) ||
+                 (isPaired && (HasLocalDeviationInStar(followerA, localMaxDeviation) || HasLocalDeviationInStar(followerB, localMaxDeviation))));
             var hasEnvelopeCheck = !Options.AllowUnsafeGeometry &&
                 (settings.MaxSurfaceDeviation > 0f ||
                  hasLocalDeviation ||
@@ -1294,7 +1303,7 @@ namespace MeshiaKai.MeshSimplification
                     A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y],
                     Position = world, FollowerA = -1, FollowerB = -1, Cost = masterCost,
                 };
-                if ((hasEnvelopeCheck || displayed.HasPoses) && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                if ((hasEnvelopeCheck || displayed.HasAnyExtraShape) && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
                 if (isPaired)
                 {
                     var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
@@ -1530,11 +1539,11 @@ namespace MeshiaKai.MeshSimplification
                     if (t[j] != vertex) continue;
                     var edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 1) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         return true;
                     edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 2) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         return true;
                     break;
                 }
@@ -1636,19 +1645,41 @@ namespace MeshiaKai.MeshSimplification
 
             for (var p = 0; p < displayed.PoseCount; p++)
             {
+                var invPoseScale = 1d / math.max(1e-15d, displayed.PoseScales[p]);
                 var newPosed = SkinPointForPose(shapedMerged, mergedIndices, mergedWeights, p, displayed.PoseBoneCount);
                 if (!math.all(math.isfinite(newPosed))) return true;
+                var newNorm = (double3)newPosed * invPoseScale;
 
                 var oldPosedA = SkinPointForPose(shapedA, indicesA, weightsA, p, displayed.PoseBoneCount);
-                if (math.lengthsq(newPosed - oldPosedA) > 1e-16f &&
-                    WillFaQemStarPoseFlip(vertexA, vertexB, oldPosedA, newPosed, p, boneDim, allIndices, allWeights, in displayed))
+                var oldNormA = (double3)oldPosedA * invPoseScale;
+                if (math.lengthsq(newNorm - oldNormA) > 1e-16d &&
+                    WillFaQemStarPoseFlip(vertexA, vertexB, oldNormA, newNorm, invPoseScale, p, boneDim, allIndices, allWeights, in displayed))
                 {
                     return true;
                 }
 
                 var oldPosedB = SkinPointForPose(shapedB, indicesB, weightsB, p, displayed.PoseBoneCount);
-                if (math.lengthsq(newPosed - oldPosedB) > 1e-16f &&
-                    WillFaQemStarPoseFlip(vertexB, vertexA, oldPosedB, newPosed, p, boneDim, allIndices, allWeights, in displayed))
+                var oldNormB = (double3)oldPosedB * invPoseScale;
+                if (math.lengthsq(newNorm - oldNormB) > 1e-16d &&
+                    WillFaQemStarPoseFlip(vertexB, vertexA, oldNormB, newNorm, invPoseScale, p, boneDim, allIndices, allWeights, in displayed))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        readonly bool HasLocalDeviationInStar(int vertex, NativeArray<float> localMaxDeviation)
+        {
+            if (localMaxDeviation.Length == 0) return false;
+            if (math.isfinite(localMaxDeviation[vertex])) return true;
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.isfinite(localMaxDeviation[t.x]) ||
+                    math.isfinite(localMaxDeviation[t.y]) ||
+                    math.isfinite(localMaxDeviation[t.z]))
                 {
                     return true;
                 }
@@ -1659,8 +1690,9 @@ namespace MeshiaKai.MeshSimplification
         readonly bool WillFaQemStarPoseFlip(
             int vertex,
             int opponent,
-            float3 oldPosedV,
-            float3 newPosedV,
+            double3 oldNormV,
+            double3 newNormV,
+            double invPoseScale,
             int poseIndex,
             int boneDim,
             ReadOnlySpan<uint> allIndices,
@@ -1677,14 +1709,14 @@ namespace MeshiaKai.MeshSimplification
 
                 var s1 = displayed.Active ? VertexPositionBuffer[i1] + displayed.ActiveDeltas[i1] : VertexPositionBuffer[i1];
                 var s2 = displayed.Active ? VertexPositionBuffer[i2] + displayed.ActiveDeltas[i2] : VertexPositionBuffer[i2];
-                var p1 = SkinPointForPose(s1, allIndices.Slice(i1 * boneDim, boneDim), allWeights.Slice(i1 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount);
-                var p2 = SkinPointForPose(s2, allIndices.Slice(i2 * boneDim, boneDim), allWeights.Slice(i2 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount);
+                var p1 = (double3)SkinPointForPose(s1, allIndices.Slice(i1 * boneDim, boneDim), allWeights.Slice(i1 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount) * invPoseScale;
+                var p2 = (double3)SkinPointForPose(s2, allIndices.Slice(i2 * boneDim, boneDim), allWeights.Slice(i2 * boneDim, boneDim), poseIndex, displayed.PoseBoneCount) * invPoseScale;
 
-                var oldCross = math.cross((double3)p1 - (double3)oldPosedV, (double3)p2 - (double3)oldPosedV);
+                var oldCross = math.cross(p1 - oldNormV, p2 - oldNormV);
                 var oldLenSq = math.lengthsq(oldCross);
-                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-18d) continue;
+                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-24d) continue;
 
-                var newCross = math.cross((double3)p1 - (double3)newPosedV, (double3)p2 - (double3)newPosedV);
+                var newCross = math.cross(p1 - newNormV, p2 - newNormV);
                 var newLenSq = math.lengthsq(newCross);
                 if (!math.all(math.isfinite(newCross)) || newLenSq <= 1e-24d) return true;
                 if (math.dot(oldCross, newCross) <= 0d) return true;

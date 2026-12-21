@@ -1568,10 +1568,20 @@ msgstr "[Prefab-owned: old component disabled; open '{0}' to remove]"
 msgid "Advanced options"
 msgstr "Advanced options"
 
+msgid "[Conflict: Meshia Kai component already exists on this object; skipped to avoid overwriting]"
+msgstr "[Conflict: Meshia Kai component already exists on this object; skipped to avoid overwriting]"
 
+msgid "[Warning: {0} other Meshia Kai cascading component(s) already exist under the same parent and were kept; remove extras manually]"
+msgstr "[Warning: {0} other Meshia Kai cascading component(s) already exist under the same parent and were kept; remove extras manually]"
 
+msgid "No components were overwritten because {0} object(s) already have a Meshia Kai component:\n\n{1}"
+msgstr "No components were overwritten because {0} object(s) already have a Meshia Kai component:\n\n{1}"
 
+msgid "{0} legacy component(s) are already migrated and disabled; no changes were made."
+msgstr "{0} legacy component(s) are already migrated and disabled; no changes were made."
 
+msgid "Detected {0} conflict(s) with existing Meshia Kai component(s); existing settings were preserved."
+msgstr "Detected {0} conflict(s) with existing Meshia Kai component(s); existing settings were preserved."
 
-
-
+msgid "Skipped {0} already-migrated disabled legacy component(s)."
+msgstr "Skipped {0} already-migrated disabled legacy component(s)."

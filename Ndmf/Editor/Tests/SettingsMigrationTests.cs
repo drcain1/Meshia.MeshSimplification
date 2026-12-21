@@ -8,6 +8,7 @@ using nadena.dev.modular_avatar.core;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
 namespace MeshiaKai.MeshSimplification.Ndmf.Tests
@@ -88,7 +89,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             holder.transform.SetParent(avatar.transform, false);
             var strayHolder = new GameObject("ExtraHolder");
             strayHolder.transform.SetParent(avatar.transform, false);
-            strayHolder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            var strayComp = strayHolder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            strayComp.TargetTriangleCount = 54321;
 
             try
             {
@@ -163,9 +165,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 
                 Assert.That(ok, Is.True);
                 Assert.That(summary.MigratedCount, Is.EqualTo(1));
-                Assert.That(summary.StraysRemoved, Is.EqualTo(1));
+                Assert.That(summary.ConflictCount, Is.EqualTo(1));
                 Assert.That(holder.name, Is.EqualTo("Meshia Kai Avatar Mesh Simplifier"));
-                Assert.That(strayHolder == null, Is.True, "Dedicated duplicate empty holder should be removed.");
+                Assert.That(strayHolder != null, Is.True, "Independently existing sibling Meshia Kai component must be preserved and reported as a conflict rather than deleted.");
+                var preservedSibling = strayHolder!.GetComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                Assert.That(preservedSibling, Is.Not.Null, "Preserved sibling holder must retain its Meshia Kai component.");
+                Assert.That(preservedSibling.TargetTriangleCount, Is.EqualTo(54321), "Preserved sibling settings must remain unmodified.");
 
                 var migrated = holder.GetComponent<MeshiaCascadingAvatarMeshSimplifier>();
                 Assert.That(migrated, Is.Not.Null);
@@ -393,6 +398,186 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             }
             finally
             {
+                if (avatar != null) Object.DestroyImmediate(avatar);
+                if (mesh != null) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void ShouldSkipAlreadyMigratedDisabledLegacyAndPreserveExistingDestinationOnConflict()
+        {
+            var avatar = new GameObject("RepeatMigrationAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var holder = new GameObject("Settings");
+            holder.transform.SetParent(avatar.transform, false);
+            try
+            {
+                var legacy = holder.AddComponent<SimulatedLegacyKai138Cascading>();
+                legacy.TargetTriangleCount = 50000;
+                legacy.enabled = false;
+
+                var existingKai = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                existingKai.TargetTriangleCount = 65432;
+                existingKai.enabled = true;
+
+                // Disabled legacy alongside existing Meshia Kai must be skipped without overwriting or disabling existingKai.
+                var repeatSummary = new SettingsMigrationTool.MigrationSummary();
+                var repeatMigrated = SettingsMigrationTool.MigrateComponentCore(
+                    legacy, SettingsMigrationTool.LegacyComponentKind.Cascading, repeatSummary);
+                Assert.That(repeatMigrated, Is.False);
+                Assert.That(repeatSummary.MigratedCount, Is.EqualTo(0));
+                Assert.That(repeatSummary.SkippedCount, Is.EqualTo(1));
+                Assert.That(existingKai.enabled, Is.True);
+                Assert.That(existingKai.TargetTriangleCount, Is.EqualTo(65432));
+
+                // Enabled legacy alongside existing Meshia Kai must record a conflict instead of overwriting existingKai.
+                legacy.enabled = true;
+                var conflictSummary = new SettingsMigrationTool.MigrationSummary();
+                var conflictMigrated = SettingsMigrationTool.MigrateComponentCore(
+                    legacy, SettingsMigrationTool.LegacyComponentKind.Cascading, conflictSummary);
+                Assert.That(conflictMigrated, Is.False);
+                Assert.That(conflictSummary.MigratedCount, Is.EqualTo(0));
+                Assert.That(conflictSummary.ConflictCount, Is.EqualTo(1));
+                Assert.That(existingKai.TargetTriangleCount, Is.EqualTo(65432));
+            }
+            finally
+            {
+                Object.DestroyImmediate(avatar);
+            }
+        }
+
+        [Test]
+        public void ShouldNotModifyPersistentPrefabAssetOutsidePrefabMode()
+        {
+            var tempGo = new GameObject("PersistentPrefabMigrationTest");
+            var prefabPath = $"Assets/__TempMeshiaMigrationTest_{Guid.NewGuid():N}.prefab";
+            try
+            {
+                tempGo.AddComponent<nadena.dev.ndmf.runtime.components.NDMFAvatarRoot>();
+                var child = new GameObject("RendererWithKai");
+                child.transform.SetParent(tempGo.transform, false);
+                child.AddComponent<MeshiaMeshSimplifier>();
+
+                PrefabUtility.SaveAsPrefabAsset(tempGo, prefabPath);
+                Object.DestroyImmediate(tempGo);
+                tempGo = null!;
+
+                var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                Assert.That(prefabAsset, Is.Not.Null);
+                Assert.That(EditorUtility.IsPersistent(prefabAsset), Is.True);
+
+                var legacyComp = prefabAsset.GetComponent<nadena.dev.ndmf.runtime.components.NDMFAvatarRoot>();
+                Assert.That(legacyComp, Is.Not.Null);
+                Assert.That(EditorUtility.IsPersistent(legacyComp), Is.True);
+                Assert.That(legacyComp.enabled, Is.True);
+
+                SettingsMigrationTool.LegacyClassifierOverrideForTests =
+                    c => c is nadena.dev.ndmf.runtime.components.NDMFAvatarRoot
+                        ? SettingsMigrationTool.LegacyComponentKind.PerRenderer
+                        : SettingsMigrationTool.LegacyComponentKind.None;
+
+                // Header banner and inspector conflict banner must stay hidden for persistent prefab assets.
+                Assert.That(SettingsMigrationTool.HasLegacyComponent(prefabAsset), Is.False);
+                var uiRoot = new VisualElement();
+                SettingsMigrationTool.AddLegacyConflictBannerIfNeeded(uiRoot, prefabAsset.GetComponentInChildren<MeshiaMeshSimplifier>());
+                Assert.That(uiRoot.Q("LegacyConflictBanner"), Is.Null);
+
+                // Migration entry points must all refuse persistent prefab assets without mutating them.
+                var hierarchySummary = SettingsMigrationTool.MigrateHierarchy(prefabAsset);
+                Assert.That(hierarchySummary.MigratedCount, Is.EqualTo(0));
+                Assert.That(hierarchySummary.ConflictCount, Is.EqualTo(0));
+                Assert.That(hierarchySummary.PrefabDisabledCount, Is.EqualTo(0));
+
+                var objectsSummary = SettingsMigrationTool.MigrateGameObjects(new[] { prefabAsset });
+                Assert.That(objectsSummary.MigratedCount, Is.EqualTo(0));
+
+                var directSummary = new SettingsMigrationTool.MigrationSummary();
+                Assert.That(SettingsMigrationTool.MigrateComponentCore(legacyComp, SettingsMigrationTool.LegacyComponentKind.PerRenderer, directSummary), Is.False);
+                Assert.That(directSummary.MigratedCount, Is.EqualTo(0));
+
+                var (removed, prefabDisabled) = SettingsMigrationTool.RemoveLegacyComponentsInHierarchy(prefabAsset);
+                Assert.That(removed, Is.EqualTo(0));
+                Assert.That(prefabDisabled, Is.EqualTo(0));
+
+                Assert.That(prefabAsset.GetComponent<MeshiaMeshSimplifier>(), Is.Null);
+                Assert.That(legacyComp != null && legacyComp.enabled, Is.True,
+                    "Persistent prefab asset component must neither be destroyed nor disabled outside Prefab Mode.");
+            }
+            finally
+            {
+                SettingsMigrationTool.LegacyClassifierOverrideForTests = null;
+                if (tempGo != null) Object.DestroyImmediate(tempGo);
+                if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(prefabPath)))
+                {
+                    AssetDatabase.DeleteAsset(prefabPath);
+                }
+            }
+        }
+
+        [Test]
+        public void ShouldKeepConflictBannerAfterPartiallySuccessfulMigration()
+        {
+            var avatar = new GameObject("PartialMigrationAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var rendererA = new GameObject("RendererA");
+            var rendererB = new GameObject("RendererB");
+            rendererA.transform.SetParent(avatar.transform, false);
+            rendererB.transform.SetParent(avatar.transform, false);
+            var mesh = CreateQuadMesh("PartialMesh");
+            try
+            {
+                rendererA.AddComponent<MeshFilter>().sharedMesh = mesh;
+                rendererA.AddComponent<MeshRenderer>();
+                var legacyA = rendererA.AddComponent<SimulatedLegacyKai138PerRenderer>();
+                legacyA.target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 111f };
+
+                rendererB.AddComponent<MeshFilter>().sharedMesh = mesh;
+                rendererB.AddComponent<MeshRenderer>();
+                var legacyB = rendererB.AddComponent<SimulatedLegacyKai138PerRenderer>();
+                legacyB.target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 222f };
+                var existingKaiB = rendererB.AddComponent<MeshiaMeshSimplifier>();
+                existingKaiB.target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 999f };
+
+                SettingsMigrationTool.MigrationSummary? shownSummary = null;
+                SettingsMigrationTool.LegacyClassifierOverrideForTests =
+                    c => c is SimulatedLegacyKai138PerRenderer
+                        ? SettingsMigrationTool.LegacyComponentKind.PerRenderer
+                        : SettingsMigrationTool.LegacyComponentKind.None;
+                SettingsMigrationTool.ShowMigrationDialogOverrideForTests = s => shownSummary = s;
+
+                var root = new VisualElement();
+                SettingsMigrationTool.AddLegacyConflictBannerIfNeeded(root, existingKaiB);
+
+                var conflictBox = root.Q<VisualElement>("LegacyConflictBanner");
+                var helpBox = conflictBox?.Q<HelpBox>();
+                var migrateBtn = conflictBox?.Q<Button>("MigrateLegacyComponentsButton");
+                Assert.That(conflictBox, Is.Not.Null);
+                Assert.That(helpBox, Is.Not.Null);
+                Assert.That(migrateBtn, Is.Not.Null);
+                Assert.That(helpBox!.text, Does.Contain("2"));
+
+                // Run the banner migration: A migrates, B has an existing Kai destination and stays an unresolved conflict.
+                SettingsMigrationTool.RunConflictBannerMigration(avatar, conflictBox!, helpBox);
+
+                Assert.That(shownSummary, Is.Not.Null, "Inspector migration must show the migration summary dialog.");
+                Assert.That(shownSummary!.MigratedCount, Is.EqualTo(1));
+                Assert.That(shownSummary.ConflictCount, Is.EqualTo(1));
+                Assert.That(rendererA.GetComponent<MeshiaMeshSimplifier>(), Is.Not.Null);
+                Assert.That(rendererA.GetComponent<SimulatedLegacyKai138PerRenderer>(), Is.Null);
+                Assert.That(existingKaiB.target.Value, Is.EqualTo(999f), "Existing destination on B must not be overwritten.");
+                Assert.That(legacyB != null && legacyB.enabled, Is.True);
+
+                Assert.That(conflictBox!.style.display.value, Is.Not.EqualTo(DisplayStyle.None),
+                    "Conflict banner must remain visible while enabled legacy components remain.");
+                Assert.That(helpBox.text, Does.Contain("1"), "Conflict banner count must update to reflect remaining enabled legacy components.");
+
+                // Once the remaining conflict is resolved (legacy component disabled), re-running hides the banner.
+                legacyB!.enabled = false;
+                SettingsMigrationTool.RunConflictBannerMigration(avatar, conflictBox, helpBox);
+                Assert.That(conflictBox.style.display.value, Is.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                SettingsMigrationTool.LegacyClassifierOverrideForTests = null;
+                SettingsMigrationTool.ShowMigrationDialogOverrideForTests = null;
                 if (avatar != null) Object.DestroyImmediate(avatar);
                 if (mesh != null) Object.DestroyImmediate(mesh);
             }

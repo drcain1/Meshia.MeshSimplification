@@ -31,6 +31,12 @@ namespace MeshiaKai.MeshSimplification
             (PerVertexDeviationLimits == null || !PerVertexDeviationLimits.HasAnyLimit) &&
             (SampledPoses == null || SampledPoses.IsEmpty);
 
+        internal int EstimatedBytes =>
+            48 +
+            (ActiveBlendShapes?.EstimatedBytes ?? 0) +
+            (PerVertexDeviationLimits?.EstimatedBytes ?? 0) +
+            (SampledPoses?.EstimatedBytes ?? 0);
+
         /// <summary>Creates an immutable auxiliary input container.</summary>
         public FaQemInputs(
             ActiveBlendShapeWeights? activeBlendShapes = null,

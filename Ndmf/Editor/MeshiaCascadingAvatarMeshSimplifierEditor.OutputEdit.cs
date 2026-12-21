@@ -2,6 +2,7 @@
 #if ENABLE_MODULAR_AVATAR
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
@@ -529,12 +530,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, entry.GetTargetRenderer(target));
             }
 
-            // Role-weighted water-filling: reduces lower-priority accessories first and
-            // spends spare triangles on hero/deforming/primary clothing ahead of rigid props.
+            // Role-weighted water-filling using 64-bit aggregate totals and largest-remainder rounding
+            // so tiny adjustments always honor role priority instead of list order and huge shared-mesh
+            // aggregates never overflow 32-bit ints.
+            var candidates = new List<(int Index, int Current, int Capacity, double Weight, double Multiplier, long Floor, double Remainder)>(entries.Count);
             for (int iteration = 0; iteration < 5; iteration++)
             {
-                var currentTotal = 0;
-                var adjustableTotal = 0;
+                long currentTotal = 0L;
+                long adjustableTotal = 0L;
                 for (int i = 0; i < entries.Count; i++)
                 {
                     if (!entryValid[i]) continue;
@@ -550,13 +553,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                 // Excluded/locked meshes can consume the whole budget. Remaining
                 // allocations may reach zero; the simplifier still retains its guards.
-                var adjustableTargetCount = Math.Max(0, targetTotalCount - (currentTotal - adjustableTotal));
-                var delta = adjustableTargetCount - adjustableTotal;
-                if (delta == 0) break;
+                long adjustableTargetCount = Math.Max(0L, targetTotalCount - (currentTotal - adjustableTotal));
+                long delta = adjustableTargetCount - adjustableTotal;
+                if (delta == 0L) break;
 
-                if (delta < 0)
+                candidates.Clear();
+                if (delta < 0L)
                 {
-                    var need = -delta;
+                    long need = -delta;
                     double totalWeight = 0d;
                     for (int i = 0; i < entries.Count; i++)
                     {
@@ -565,34 +569,64 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         if (!entry.Enabled || entry.Fixed) continue;
                         TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
                         if (currentValue <= 0) continue;
-                        totalWeight += currentValue * AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
+                        var mult = AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
+                        var w = currentValue * mult;
+                        if (w <= 0d) continue;
+                        totalWeight += w;
+                        candidates.Add((i, currentValue, currentValue, w, mult, 0L, 0d));
                     }
-                    if (totalWeight <= 0d) break;
+                    if (totalWeight <= 0d || candidates.Count == 0) break;
+
+                    long allocated = 0L;
+                    for (int c = 0; c < candidates.Count; c++)
+                    {
+                        var item = candidates[c];
+                        var exact = need * (item.Weight / totalWeight);
+                        var floored = Math.Min((long)item.Capacity, (long)Math.Floor(exact));
+                        item.Floor = floored;
+                        item.Remainder = floored < item.Capacity ? exact - floored : -1d;
+                        candidates[c] = item;
+                        allocated += floored;
+                    }
+
+                    long residual = need - allocated;
+                    if (residual > 0L)
+                    {
+                        candidates.Sort((a, b) =>
+                        {
+                            var cmp = b.Remainder.CompareTo(a.Remainder);
+                            if (cmp != 0) return cmp;
+                            cmp = b.Multiplier.CompareTo(a.Multiplier);
+                            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+                        });
+                        for (int c = 0; c < candidates.Count && residual > 0L; c++)
+                        {
+                            var item = candidates[c];
+                            if (item.Floor >= item.Capacity) continue;
+                            item.Floor += 1L;
+                            candidates[c] = item;
+                            residual--;
+                        }
+                    }
 
                     var changedAny = false;
-                    var remaining = need;
-                    for (int i = 0; i < entries.Count && remaining > 0; i++)
+                    for (int c = 0; c < candidates.Count; c++)
                     {
-                        if (!entryValid[i] || i == fixedIndex) continue;
-                        var entry = entries[i];
-                        if (!entry.Enabled || entry.Fixed) continue;
-                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
-                        if (currentValue <= 0) continue;
-                        var w = currentValue * AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
-                        var cut = (int)Math.Min(remaining, Math.Min(currentValue, Math.Max(1L, (long)Math.Round(need * (w / totalWeight)))));
-                        var newValue = Mathf.Clamp(currentValue - cut, 0, entryOriginal[i]);
+                        var item = candidates[c];
+                        if (item.Floor <= 0L) continue;
+                        var entry = entries[item.Index];
+                        var newValue = (int)Math.Clamp((long)item.Current - item.Floor, 0L, (long)entryOriginal[item.Index]);
                         if (newValue != entry.TargetTriangleCount)
                         {
                             entry.TargetTriangleCount = newValue;
                             changedAny = true;
                         }
-                        remaining -= (currentValue - newValue);
                     }
                     if (!changedAny) break;
                 }
                 else
                 {
-                    var spare = delta;
+                    long spare = delta;
                     double totalWeight = 0d;
                     for (int i = 0; i < entries.Count; i++)
                     {
@@ -602,29 +636,58 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
                         var headroom = entryOriginal[i] - currentValue;
                         if (headroom <= 0) continue;
-                        totalWeight += headroom * AvatarProtectionPreset.GetIncreaseBudgetMultiplier(entryRoles[i]);
+                        var mult = AvatarProtectionPreset.GetIncreaseBudgetMultiplier(entryRoles[i]);
+                        var w = headroom * mult;
+                        if (w <= 0d) continue;
+                        totalWeight += w;
+                        candidates.Add((i, currentValue, headroom, w, mult, 0L, 0d));
                     }
-                    if (totalWeight <= 0d) break;
+                    if (totalWeight <= 0d || candidates.Count == 0) break;
+
+                    long allocated = 0L;
+                    for (int c = 0; c < candidates.Count; c++)
+                    {
+                        var item = candidates[c];
+                        var exact = spare * (item.Weight / totalWeight);
+                        var floored = Math.Min((long)item.Capacity, (long)Math.Floor(exact));
+                        item.Floor = floored;
+                        item.Remainder = floored < item.Capacity ? exact - floored : -1d;
+                        candidates[c] = item;
+                        allocated += floored;
+                    }
+
+                    long residual = spare - allocated;
+                    if (residual > 0L)
+                    {
+                        candidates.Sort((a, b) =>
+                        {
+                            var cmp = b.Remainder.CompareTo(a.Remainder);
+                            if (cmp != 0) return cmp;
+                            cmp = b.Multiplier.CompareTo(a.Multiplier);
+                            return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+                        });
+                        for (int c = 0; c < candidates.Count && residual > 0L; c++)
+                        {
+                            var item = candidates[c];
+                            if (item.Floor >= item.Capacity) continue;
+                            item.Floor += 1L;
+                            candidates[c] = item;
+                            residual--;
+                        }
+                    }
 
                     var changedAny = false;
-                    var remaining = spare;
-                    for (int i = 0; i < entries.Count && remaining > 0; i++)
+                    for (int c = 0; c < candidates.Count; c++)
                     {
-                        if (!entryValid[i] || i == fixedIndex) continue;
-                        var entry = entries[i];
-                        if (!entry.Enabled || entry.Fixed) continue;
-                        TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
-                        var headroom = entryOriginal[i] - currentValue;
-                        if (headroom <= 0) continue;
-                        var w = headroom * AvatarProtectionPreset.GetIncreaseBudgetMultiplier(entryRoles[i]);
-                        var add = (int)Math.Min(remaining, Math.Min(headroom, Math.Max(1L, (long)Math.Round(spare * (w / totalWeight)))));
-                        var newValue = Mathf.Clamp(currentValue + add, 0, entryOriginal[i]);
+                        var item = candidates[c];
+                        if (item.Floor <= 0L) continue;
+                        var entry = entries[item.Index];
+                        var newValue = (int)Math.Clamp((long)item.Current + item.Floor, 0L, (long)entryOriginal[item.Index]);
                         if (newValue != entry.TargetTriangleCount)
                         {
                             entry.TargetTriangleCount = newValue;
                             changedAny = true;
                         }
-                        remaining -= (newValue - currentValue);
                     }
                     if (!changedAny) break;
                 }

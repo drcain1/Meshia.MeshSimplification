@@ -13,6 +13,7 @@ using MeshiaKai.MeshSimplification.Editor.Localization;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
 namespace MeshiaKai.MeshSimplification.Ndmf.Editor
@@ -54,10 +55,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal sealed class MigrationSummary
         {
             public int MigratedCount;
-            public int StraysRemoved;
+            public int SkippedCount;
+            public int ConflictCount;
             public int PrefabDisabledCount;
             public readonly StringBuilder Report = new();
         }
+
+        internal static Func<Component, LegacyComponentKind>? LegacyClassifierOverrideForTests;
+        internal static Action<MigrationSummary>? ShowMigrationDialogOverrideForTests;
 
         static SettingsMigrationTool()
         {
@@ -85,6 +90,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return LegacyComponentKind.None;
             }
 #endif
+            if (LegacyClassifierOverrideForTests != null)
+            {
+                var overridden = LegacyClassifierOverrideForTests(component);
+                if (overridden != LegacyComponentKind.None)
+                {
+                    return overridden;
+                }
+            }
+
             var fullName = component.GetType().FullName;
             if (string.Equals(fullName, LegacyCascadingFullName, StringComparison.Ordinal))
             {
@@ -143,7 +157,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             var targets = editor.targets
                 .OfType<GameObject>()
-                .Where(go => go != null && HasLegacyComponent(go))
+                .Where(go => go != null && !EditorUtility.IsPersistent(go) && HasLegacyComponent(go))
                 .ToArray();
             if (targets.Length == 0)
             {
@@ -165,30 +179,69 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
-        private static bool HasLegacyComponent(GameObject go)
+        internal static bool HasLegacyComponent(GameObject go)
         {
+            if (go == null || EditorUtility.IsPersistent(go))
+            {
+                return false;
+            }
+
             foreach (var mb in go.GetComponents<MonoBehaviour>())
             {
-                if (IsLegacyComponent(mb))
+                var kind = ClassifyLegacyComponent(mb);
+                if (kind == LegacyComponentKind.None)
                 {
-                    return true;
+                    continue;
                 }
+
+                // A disabled legacy component on a GameObject that already holds the migrated Meshia Kai
+                // component (e.g. prefab-owned legacy component disabled by migration) needs no banner.
+                if (!mb.enabled && HasMatchingDestinationComponent(go, kind))
+                {
+                    continue;
+                }
+
+                return true;
             }
 
             return false;
+        }
+
+        private static bool HasMatchingDestinationComponent(GameObject go, LegacyComponentKind kind)
+        {
+            if (kind == LegacyComponentKind.PerRenderer)
+            {
+                return go.GetComponent<MeshiaMeshSimplifier>() != null;
+            }
+#if ENABLE_MODULAR_AVATAR
+            if (kind == LegacyComponentKind.Cascading)
+            {
+                return go.GetComponent<MeshiaCascadingAvatarMeshSimplifier>() != null;
+            }
+#endif
+            return false;
+        }
+
+        private static void RecordPrefabModificationsIfNeeded(Object obj)
+        {
+            if (obj != null && PrefabUtility.IsPartOfPrefabInstance(obj))
+            {
+                PrefabUtility.RecordPrefabInstancePropertyModifications(obj);
+            }
         }
 
         // ---------- Tools Menu ----------
 
         [MenuItem(MigrateMenuPath, true)]
         [MenuItem(CleanupMenuPath, true)]
-        private static bool ValidateSelection() => Selection.activeGameObject != null;
+        private static bool ValidateSelection() =>
+            Selection.activeGameObject != null && !EditorUtility.IsPersistent(Selection.activeGameObject);
 
         [MenuItem(MigrateMenuPath, false, 100)]
         private static void MigrateSelectedHierarchyMenu()
         {
             var root = Selection.activeGameObject;
-            if (root == null)
+            if (root == null || EditorUtility.IsPersistent(root))
             {
                 return;
             }
@@ -201,7 +254,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static void RemoveOldSelectedHierarchyMenu()
         {
             var root = Selection.activeGameObject;
-            if (root == null)
+            if (root == null || EditorUtility.IsPersistent(root))
             {
                 return;
             }
@@ -241,7 +294,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             foreach (var go in gameObjects)
             {
-                if (go == null)
+                if (go == null || EditorUtility.IsPersistent(go))
                 {
                     continue;
                 }
@@ -264,7 +317,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal static MigrationSummary MigrateHierarchy(GameObject root)
         {
             var summary = new MigrationSummary();
-            if (root == null)
+            if (root == null || EditorUtility.IsPersistent(root))
             {
                 return summary;
             }
@@ -291,7 +344,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             var removed = 0;
             var prefabDisabled = 0;
-            if (root == null)
+            if (root == null || EditorUtility.IsPersistent(root))
             {
                 return (0, 0);
             }
@@ -302,7 +355,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             foreach (var old in root.GetComponentsInChildren<MonoBehaviour>(true))
             {
-                if (!IsLegacyComponent(old))
+                if (!IsLegacyComponent(old) || EditorUtility.IsPersistent(old))
                 {
                     continue;
                 }
@@ -316,6 +369,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     Undo.RecordObject(old, Tr("Disable prefab-owned legacy Meshia component"));
                     old.enabled = false;
+                    RecordPrefabModificationsIfNeeded(old);
                     EditorUtility.SetDirty(old);
                     prefabDisabled++;
                 }
@@ -327,7 +381,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         internal static bool MigrateComponentCore(MonoBehaviour old, LegacyComponentKind kind, MigrationSummary summary)
         {
-            if (old == null || kind == LegacyComponentKind.None)
+            if (old == null || kind == LegacyComponentKind.None || EditorUtility.IsPersistent(old))
             {
                 return false;
             }
@@ -339,7 +393,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             if (kind == LegacyComponentKind.PerRenderer)
             {
-                var dst = go.GetComponent<MeshiaMeshSimplifier>() ?? Undo.AddComponent<MeshiaMeshSimplifier>(go);
+                var existingDst = go.GetComponent<MeshiaMeshSimplifier>();
+                if (existingDst != null)
+                {
+                    if (!wasEnabled)
+                    {
+                        summary.SkippedCount++;
+                        return false;
+                    }
+
+                    summary.ConflictCount++;
+                    var conflictNote = Tr("[Conflict: Meshia Kai component already exists on this object; skipped to avoid overwriting]");
+                    summary.Report.AppendLine($"  • {GetHierarchyPath(go)} {conflictNote}");
+                    return false;
+                }
+
+                var dst = Undo.AddComponent<MeshiaMeshSimplifier>(go);
                 Undo.RecordObject(dst, Tr("Migrate settings to Meshia Kai"));
                 dst.enabled = wasEnabled;
 
@@ -348,6 +417,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var dstSo = new SerializedObject(dst);
                     CopyRootPropertiesByName(srcSo, dstSo);
                     dstSo.ApplyModifiedPropertiesWithoutUndo();
+                    RecordPrefabModificationsIfNeeded(dst);
                     EditorUtility.SetDirty(dst);
                 }
                 else
@@ -363,9 +433,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 #if ENABLE_MODULAR_AVATAR
             if (kind == LegacyComponentKind.Cascading)
             {
+                var existingDst = go.GetComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                if (existingDst != null)
+                {
+                    if (!wasEnabled)
+                    {
+                        summary.SkippedCount++;
+                        return false;
+                    }
+
+                    summary.ConflictCount++;
+                    var conflictNote = Tr("[Conflict: Meshia Kai component already exists on this object; skipped to avoid overwriting]");
+                    summary.Report.AppendLine($"  • {GetHierarchyPath(go)} {conflictNote}");
+                    return false;
+                }
+
                 var scope = old.transform.parent;
-                var dst = go.GetComponent<MeshiaCascadingAvatarMeshSimplifier>()
-                    ?? Undo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>(go);
+                var existingSiblings = FindCascadingInScope(scope);
+                var dst = Undo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>(go);
                 Undo.RecordObject(dst, Tr("Migrate settings to Meshia Kai"));
                 dst.enabled = wasEnabled;
 
@@ -374,6 +459,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var dstSo = new SerializedObject(dst);
                     CopyRootPropertiesByName(srcSo, dstSo);
                     dstSo.ApplyModifiedPropertiesWithoutUndo();
+                    RecordPrefabModificationsIfNeeded(dst);
                     EditorUtility.SetDirty(dst);
                 }
                 else
@@ -388,28 +474,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     "Meshia Kai Cascading Avatar Mesh Simplifier",
                     isMeshiaKai1x);
 
-                // Deduplicate other Meshia Kai cascading components in the same scope.
-                foreach (var other in FindCascadingInScope(scope))
+                // Never destructively delete independently configured sibling Meshia Kai components;
+                // report a conflict so the user can review and decide which component to keep.
+                if (existingSiblings.Count > 0)
                 {
-                    if (other == null || other == dst)
-                    {
-                        continue;
-                    }
-
-                    var otherGo = other.gameObject;
-                    if (otherGo != dst.gameObject
-                        && otherGo.transform.childCount == 0
-                        && otherGo.GetComponents<Component>().Length == 2
-                        && CanDestroyGameObjectInCurrentContext(otherGo))
-                    {
-                        Undo.DestroyObjectImmediate(otherGo);
-                        summary.StraysRemoved++;
-                    }
-                    else if (CanDestroyComponentInCurrentContext(other))
-                    {
-                        Undo.DestroyObjectImmediate(other);
-                        summary.StraysRemoved++;
-                    }
+                    summary.ConflictCount += existingSiblings.Count;
+                    var siblingNote = Format("[Warning: {0} other Meshia Kai cascading component(s) already exist under the same parent and were kept; remove extras manually]", existingSiblings.Count);
+                    summary.Report.AppendLine($"    {siblingNote}");
                 }
 
                 // Rename old default holder GameObject if it has not been customized.
@@ -417,6 +488,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     Undo.RecordObject(go, Tr("Rename Meshia Kai holder object"));
                     go.name = "Meshia Kai Avatar Mesh Simplifier";
+                    RecordPrefabModificationsIfNeeded(go);
                     EditorUtility.SetDirty(go);
                 }
 
@@ -444,6 +516,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             Undo.RecordObject(old, Tr("Disable prefab-owned legacy Meshia component"));
             old.enabled = false;
+            RecordPrefabModificationsIfNeeded(old);
             EditorUtility.SetDirty(old);
             summary.PrefabDisabledCount++;
             var prefabPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(old);
@@ -454,22 +527,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private static bool CanDestroyComponentInCurrentContext(Component component)
         {
-            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
+            if (component == null || EditorUtility.IsPersistent(component))
             {
-                return true;
+                return false;
             }
 
+            // Even inside Prefab Mode, nested prefab instances belong to another prefab asset
+            // and must only be destroyed if the component is an added override in the current context.
             return !PrefabUtility.IsPartOfPrefabInstance(component) || PrefabUtility.IsAddedComponentOverride(component);
-        }
-
-        private static bool CanDestroyGameObjectInCurrentContext(GameObject go)
-        {
-            if (PrefabStageUtility.GetCurrentPrefabStage() != null)
-            {
-                return true;
-            }
-
-            return !PrefabUtility.IsPartOfPrefabInstance(go) || PrefabUtility.IsAddedGameObjectOverride(go);
         }
 
         internal static bool IsMeshiaKai1xSerialized(SerializedObject srcSo, bool isCascading)
@@ -559,6 +624,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             dstSo.Update();
+            RecordPrefabModificationsIfNeeded(dst);
             EditorUtility.SetDirty(dst);
         }
 
@@ -651,6 +717,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
             }
 
+            RecordPrefabModificationsIfNeeded(dst);
             EditorUtility.SetDirty(dst);
         }
 
@@ -871,10 +938,84 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 : unchecked((ulong)prop.longValue);
         }
 
-        private static void ShowMigrationDialog(MigrationSummary summary)
+        internal static void AddLegacyConflictBannerIfNeeded(VisualElement root, Component targetComp)
         {
+            var avatarRoot = FindAvatarRoot(targetComp);
+            if (avatarRoot == null || EditorUtility.IsPersistent(avatarRoot))
+            {
+                return;
+            }
+
+            var legacyConflicts = FindEnabledLegacyComponents(avatarRoot);
+            if (legacyConflicts.Count == 0)
+            {
+                return;
+            }
+
+            var conflictBox = new VisualElement { name = "LegacyConflictBanner" };
+            var helpBox = new HelpBox(
+                Format(
+                    "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed.",
+                    legacyConflicts.Count),
+                HelpBoxMessageType.Warning);
+            conflictBox.Add(helpBox);
+            var migrateBtn = new Button(() => RunConflictBannerMigration(avatarRoot, conflictBox, helpBox))
+            {
+                name = "MigrateLegacyComponentsButton",
+                text = Tr("Migrate legacy components on avatar"),
+            };
+            conflictBox.Add(migrateBtn);
+            root.Add(conflictBox);
+        }
+
+        internal static void RunConflictBannerMigration(GameObject avatarRoot, VisualElement conflictBox, HelpBox helpBox)
+        {
+            var summary = MigrateHierarchy(avatarRoot);
+            ShowMigrationDialog(summary);
+
+            var remaining = FindEnabledLegacyComponents(avatarRoot);
+            if (remaining.Count == 0)
+            {
+                conflictBox.style.display = DisplayStyle.None;
+            }
+            else
+            {
+                helpBox.text = Format(
+                    "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed.",
+                    remaining.Count);
+                conflictBox.style.display = DisplayStyle.Flex;
+            }
+        }
+
+        internal static void ShowMigrationDialog(MigrationSummary summary)
+        {
+            if (ShowMigrationDialogOverrideForTests != null)
+            {
+                ShowMigrationDialogOverrideForTests(summary);
+                return;
+            }
             if (summary.MigratedCount == 0)
             {
+                if (summary.ConflictCount > 0)
+                {
+                    EditorUtility.DisplayDialog(
+                        Tr("Meshia Kai Migration"),
+                        Format("No components were overwritten because {0} object(s) already have a Meshia Kai component:\n\n{1}",
+                            summary.ConflictCount,
+                            summary.Report.ToString().TrimEnd()),
+                        "OK");
+                    return;
+                }
+
+                if (summary.SkippedCount > 0)
+                {
+                    EditorUtility.DisplayDialog(
+                        Tr("Meshia Kai Migration"),
+                        Format("{0} legacy component(s) are already migrated and disabled; no changes were made.", summary.SkippedCount),
+                        "OK");
+                    return;
+                }
+
                 EditorUtility.DisplayDialog(
                     Tr("Meshia Kai Migration"),
                     Tr("No old Meshia components found.\n\nThe old package must remain installed while migrating so Unity can read the old component settings."),
@@ -883,10 +1024,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             var extra = new StringBuilder();
-            if (summary.StraysRemoved > 0)
+            if (summary.ConflictCount > 0)
             {
                 extra.AppendLine();
-                extra.Append(Format("Removed {0} duplicate Meshia Kai component(s).", summary.StraysRemoved));
+                extra.Append(Format("Detected {0} conflict(s) with existing Meshia Kai component(s); existing settings were preserved.", summary.ConflictCount));
+            }
+
+            if (summary.SkippedCount > 0)
+            {
+                extra.AppendLine();
+                extra.Append(Format("Skipped {0} already-migrated disabled legacy component(s).", summary.SkippedCount));
             }
 
             if (summary.PrefabDisabledCount > 0)

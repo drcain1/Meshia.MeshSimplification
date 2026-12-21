@@ -707,12 +707,41 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                 if (HasDeleteDuringUploadInHierarchy(renderer.transform, avatarRoot.transform)) continue;
 
+                // Walk upward to verify that toggling an MA ObjectToggle target or VRCFury toggle component
+                // can actually activate this renderer: every inactive ancestor between the renderer and
+                // avatarRoot must be controlled by a toggle (an independently disabled intermediate child
+                // below a toggled parent stays inactive even when the parent is turned on).
                 var isToggleable = false;
+                var encounteredIndependentInactive = false;
                 for (var cur = renderer.transform; cur != null && cur != avatarRoot.transform; cur = cur.parent)
                 {
-                    if (toggleableRoots.Contains(cur) || HasVrcFuryToggleOrOverlayComponent(cur.gameObject))
+                    if (!encounteredIndependentInactive &&
+                        (toggleableRoots.Contains(cur) || HasVrcFuryToggleComponent(cur.gameObject)))
                     {
-                        isToggleable = true;
+                        // Confirm all remaining ancestors above cur up to avatarRoot are active, or also toggled.
+                        var ancestorsReachable = true;
+                        for (var above = cur.parent; above != null && above != avatarRoot.transform; above = above.parent)
+                        {
+                            if (!above.gameObject.activeSelf &&
+                                !toggleableRoots.Contains(above) &&
+                                !HasVrcFuryToggleComponent(above.gameObject))
+                            {
+                                ancestorsReachable = false;
+                                break;
+                            }
+                        }
+                        if (ancestorsReachable)
+                        {
+                            isToggleable = true;
+                            break;
+                        }
+                    }
+
+                    if (!cur.gameObject.activeSelf)
+                    {
+                        // This node itself is inactive and was not a toggle root; enabling a higher
+                        // ancestor alone cannot activate the renderer.
+                        encounteredIndependentInactive = true;
                         break;
                     }
                 }
@@ -752,20 +781,44 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             return false;
         }
 
-        private static bool HasVrcFuryToggleOrOverlayComponent(GameObject go)
+        private static bool HasVrcFuryToggleComponent(GameObject go)
         {
             var components = go.GetComponents<Component>();
             for (var i = 0; i < components.Length; i++)
             {
                 var comp = components[i];
                 if (comp == null) continue;
-                var fullName = comp.GetType().FullName;
+                var type = comp.GetType();
+                var fullName = type.FullName;
                 if (string.IsNullOrEmpty(fullName)) continue;
-                if ((fullName!.StartsWith("VF.", StringComparison.Ordinal) ||
-                     fullName.StartsWith("VRCFury", StringComparison.Ordinal)) &&
-                    fullName.IndexOf("DeleteDuringUpload", StringComparison.OrdinalIgnoreCase) < 0)
+                if (!(fullName!.StartsWith("VF.", StringComparison.Ordinal) ||
+                      fullName.StartsWith("VRCFury", StringComparison.Ordinal)))
                 {
+                    continue;
+                }
+
+                // Positively identify VRCFury toggle features rather than matching arbitrary VF components
+                // (e.g. SPS, GestureManager, UnlimitedParameters, or DeleteDuringUpload).
+                if (type.Name.IndexOf("Toggle", StringComparison.OrdinalIgnoreCase) >= 0)
                     return true;
+
+                if (string.Equals(type.Name, "VRCFury", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        using var so = new SerializedObject(comp);
+                        var content = so.FindProperty("content");
+                        var managedType = content?.managedReferenceFullTypename;
+                        if (!string.IsNullOrEmpty(managedType) &&
+                            managedType!.IndexOf("Toggle", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return true;
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore unexpected VRCFury serialization shapes cleanly.
+                    }
                 }
             }
             return false;

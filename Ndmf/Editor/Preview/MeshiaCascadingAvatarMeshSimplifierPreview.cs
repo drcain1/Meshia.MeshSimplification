@@ -186,16 +186,30 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     .Where(c => context.ActiveAndEnabled(c)).ToArray();
                 if (components.Length == 0) continue;
 
-                var renderers = context.GetComponentsInChildren<Renderer>(root, true)
-                    .Where(r => r is MeshRenderer or SkinnedMeshRenderer &&
-                        !context.Observe(r.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g)) &&
-                        RendererUtility.GetMesh(r) is { } m && m.GetTriangleCount() > 0).ToArray();
+                var candidateRenderers = context.GetComponentsInChildren<Renderer>(root, true);
+                var rendererList = new List<Renderer>(candidateRenderers.Length);
+                foreach (var r in candidateRenderers)
+                {
+                    if (r == null || r is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                    if (context.Observe(r.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g))) continue;
+                    // Observe mesh assignment before filtering so an empty renderer that later receives a mesh invalidates group discovery.
+                    context.Observe(r);
+                    if (r is MeshRenderer)
+                    {
+                        var mf = context.GetComponent<MeshFilter>(r.gameObject);
+                        if (mf != null) context.Observe(mf);
+                    }
+                    var m = RendererUtility.GetMesh(r);
+                    if (m == null) continue;
+                    context.Observe(m);
+                    if (m.GetTriangleCount() > 0) rendererList.Add(r);
+                }
+                var renderers = rendererList.ToArray();
                 var hasLayerProximity = components.Any(c => context.Observe(c, x => x != null && x.AvoidLayerClipping));
                 var hasCuts = false;
                 foreach (var renderer in renderers)
                 {
                     var mesh = RendererUtility.GetRequiredMesh(renderer);
-                    context.Observe(renderer); context.Observe(mesh);
                     if (CutMeshPreparation.HasCuts(renderer, mesh,
                         new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = mesh.GetTriangleCount() },
                         MeshSimplifierOptions.Default, context))

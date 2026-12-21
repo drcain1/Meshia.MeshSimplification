@@ -32,6 +32,8 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Total number of stored matrices (<see cref="PoseCount"/> * <see cref="BoneCount"/>).</summary>
         public int MatrixCount => skinMatrices.Length;
 
+        internal int EstimatedBytes => skinMatrices.Length * 64 + 48;
+
         /// <summary>Gets the skinning matrix for <paramref name="poseIndex"/> and <paramref name="boneIndex"/>.</summary>
         public float4x4 GetMatrix(int poseIndex, int boneIndex)
             => skinMatrices[poseIndex * BoneCount + boneIndex];

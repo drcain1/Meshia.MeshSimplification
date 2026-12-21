@@ -310,6 +310,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 var toggleJacket = GameObject.CreatePrimitive(PrimitiveType.Sphere);
                 toggleJacket.name = "ToggleJacket";
                 toggleJacket.transform.SetParent(toggleOutfitRoot.transform, false);
+                var independentlyDisabledChild = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                independentlyDisabledChild.name = "DisabledSubProp";
+                independentlyDisabledChild.transform.SetParent(toggleOutfitRoot.transform, false);
+                independentlyDisabledChild.SetActive(false);
                 toggleOutfitRoot.SetActive(false);
 
                 var editorOnlyToggled = GameObject.CreatePrimitive(PrimitiveType.Cylinder);

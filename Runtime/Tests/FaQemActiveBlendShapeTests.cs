@@ -206,7 +206,7 @@ namespace MeshiaKai.MeshSimplification.Tests
                     new ActiveBlendShapeWeights(new[] { new ActiveBlendShapeWeight(0, 25f) }));
 
                 MeshSimplifier.Simplify(source, target, options, null, syncOut, null, inputs100);
-                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputs100);
+                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputs100, default);
                 MeshSimplifier.SimplifyBatch(
                     new[] { (source, target, options, (System.Collections.BitArray?)null, batchOut) },
                     countProfiles: null,

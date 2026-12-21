@@ -209,10 +209,39 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         internal static int SuppressHierarchyChangeDepth;
+        private static int s_pendingDeferredInternalHierarchyChanges;
+        private static bool s_deferredClearScheduled;
+
+        /// <summary>
+        /// Suppresses the single deferred <see cref="EditorApplication.hierarchyChanged"/> notification
+        /// emitted by Unity on the next editor loop tick after creating and destroying transient
+        /// <see cref="HideFlags.HideAndDontSave"/> scratch objects (e.g. skeleton mirrors).
+        /// Cleared automatically on <see cref="EditorApplication.delayCall"/> so subsequent user edits are never missed.
+        /// </summary>
+        internal static void MarkInternalHierarchyMutation()
+        {
+            s_pendingDeferredInternalHierarchyChanges++;
+            if (!s_deferredClearScheduled)
+            {
+                s_deferredClearScheduled = true;
+                EditorApplication.delayCall += ClearDeferredInternalHierarchySuppression;
+            }
+        }
+
+        private static void ClearDeferredInternalHierarchySuppression()
+        {
+            s_deferredClearScheduled = false;
+            s_pendingDeferredInternalHierarchyChanges = 0;
+        }
 
         private static void OnHierarchyChanged()
         {
             if (SuppressHierarchyChangeDepth > 0) return;
+            if (s_pendingDeferredInternalHierarchyChanges > 0)
+            {
+                s_pendingDeferredInternalHierarchyChanges--;
+                return;
+            }
             inspectorStateVersion++;
         }
 
@@ -837,34 +866,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private static void AddLegacyConflictBannerIfNeeded(VisualElement root, Component targetComp)
-        {
-            var avatarRoot = SettingsMigrationTool.FindAvatarRoot(targetComp);
-            var legacyConflicts = SettingsMigrationTool.FindEnabledLegacyComponents(avatarRoot);
-            if (legacyConflicts.Count == 0 || avatarRoot == null)
-            {
-                return;
-            }
-
-            var conflictBox = new VisualElement { name = "LegacyConflictBanner" };
-            conflictBox.Add(new HelpBox(
-                Format(
-                    "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed.",
-                    legacyConflicts.Count),
-                HelpBoxMessageType.Warning));
-            var migrateBtn = new Button(() =>
-            {
-                var summary = SettingsMigrationTool.MigrateHierarchy(avatarRoot);
-                if (summary.MigratedCount > 0)
-                {
-                    conflictBox.style.display = DisplayStyle.None;
-                }
-            })
-            {
-                text = Tr("Migrate legacy components on avatar"),
-            };
-            conflictBox.Add(migrateBtn);
-            root.Add(conflictBox);
-        }
+            => SettingsMigrationTool.AddLegacyConflictBannerIfNeeded(root, targetComp);
 
         public override VisualElement CreateInspectorGUI()
         {

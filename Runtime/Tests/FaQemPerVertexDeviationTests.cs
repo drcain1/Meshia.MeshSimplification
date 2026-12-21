@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Unity.Burst;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -182,7 +183,7 @@ namespace MeshiaKai.MeshSimplification.Tests
                 };
 
                 MeshSimplifier.Simplify(source, target, options, null, syncOut, null, inputs1);
-                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputs1);
+                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputs1, default);
                 MeshSimplifier.SimplifyBatch(
                     new[] { (source, target, options, (System.Collections.BitArray?)null, batchOut) },
                     countProfiles: null,
@@ -270,6 +271,93 @@ namespace MeshiaKai.MeshSimplification.Tests
             {
                 Object.DestroyImmediate(source);
                 Object.DestroyImmediate(output);
+            }
+        }
+
+        [Test]
+        public void ConservativeQuantizationNeverExceedsRequestedLimit()
+        {
+            // Include float32 ULP boundary value 0.000089999994f (just below 9 * 1e-5f).
+            var requested = new[] { 1e-6f, 1.6e-5f, 2.6e-5f, 0.000089999994f, float.PositiveInfinity };
+            var limits = PerVertexDeviationLimits.FromNormalizedLimits(requested);
+            Assert.IsNotNull(limits);
+            Assert.AreEqual(4, limits!.ConstrainedCount);
+            Assert.AreEqual(0f, limits[0], "Positive sub-step limit must tighten conservatively to 0f rather than loosening to 1e-5.");
+            Assert.That(limits[1], Is.LessThanOrEqualTo(requested[1]).And.EqualTo(1e-5f).Within(1e-7f));
+            Assert.That(limits[2], Is.LessThanOrEqualTo(requested[2]).And.EqualTo(2e-5f).Within(1e-7f));
+            Assert.That(limits[3], Is.LessThanOrEqualTo(requested[3]),
+                "Quantization must never round up past the requested limit at a float32 ULP boundary.");
+            Assert.That(limits[3], Is.EqualTo(8e-5f).Within(1e-7f));
+            Assert.IsTrue(float.IsPositiveInfinity(limits[4]));
+        }
+
+        [Test]
+        public void ShouldEnforceDeviationWhenAllFiniteLimitsAreSubStep()
+        {
+            var source = BuildCurvedCylinder(24, 12);
+            var freeOut = new Mesh();
+            var burstOut = new Mesh();
+            var managedOut = new Mesh();
+            var prevBurst = BurstCompiler.Options.EnableBurstCompilation;
+            try
+            {
+                var verts = source.vertices;
+                var limits = new float[verts.Length];
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    limits[i] = verts[i].y > 0f ? 1e-6f : float.PositiveInfinity;
+                }
+                var devLimits = PerVertexDeviationLimits.FromNormalizedLimits(limits);
+                Assert.IsNotNull(devLimits);
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (verts[i].y > 0f) Assert.AreEqual(0f, devLimits![i]);
+                    else Assert.IsTrue(float.IsPositiveInfinity(devLimits![i]));
+                }
+
+                var inputs = FaQemInputs.FromPerVertexDeviationLimits(devLimits);
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.MaxSurfaceDeviation = 0f;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = 80,
+                };
+
+                BurstCompiler.Options.EnableBurstCompilation = true;
+                MeshSimplifier.Simplify(source, target, options, null, freeOut, null, null);
+                MeshSimplifier.Simplify(source, target, options, null, burstOut, null, inputs);
+
+                BurstCompiler.Options.EnableBurstCompilation = false;
+                MeshSimplifier.Simplify(source, target, options, null, managedOut, null, inputs);
+
+                var freeTris = freeOut.triangles.Length / 3;
+                var burstTris = burstOut.triangles.Length / 3;
+                var managedTris = managedOut.triangles.Length / 3;
+
+                Assert.That(freeTris, Is.LessThanOrEqualTo(100));
+                Assert.That(burstTris, Is.GreaterThan(freeTris * 2),
+                    $"Sub-step (StrictZero) per-vertex limits must enforce the surface envelope in Burst even when MaxSurfaceDeviation == 0 (free={freeTris}, capped={burstTris}).");
+                Assert.AreEqual(burstTris, managedTris, "Burst and Managed outputs must match for StrictZero per-vertex limits.");
+                CollectionAssert.AreEqual(burstOut.vertices, managedOut.vertices);
+
+                var burstUpper = 0;
+                var burstLower = 0;
+                foreach (var v in burstOut.vertices)
+                {
+                    if (v.y > 0.02f) burstUpper++;
+                    else if (v.y < -0.02f) burstLower++;
+                }
+                Assert.That(burstUpper, Is.GreaterThan(burstLower * 2),
+                    $"Constrained upper half must retain far more vertices than unconstrained lower half ({burstUpper} vs {burstLower}).");
+            }
+            finally
+            {
+                BurstCompiler.Options.EnableBurstCompilation = prevBurst;
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(freeOut);
+                Object.DestroyImmediate(burstOut);
+                Object.DestroyImmediate(managedOut);
             }
         }
     }

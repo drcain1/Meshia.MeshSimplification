@@ -177,7 +177,8 @@ namespace MeshiaKai.MeshSimplification
         internal readonly FaQemSurfaceEnvelope WithTolerance(double tolerance)
         {
             var result = this;
-            result.toleranceSquared = math.min(toleranceSquared, tolerance * tolerance);
+            var clamped = math.max(0d, tolerance);
+            result.toleranceSquared = math.min(toleranceSquared, clamped * clamped);
             return result;
         }
 

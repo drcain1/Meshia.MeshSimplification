@@ -2,6 +2,7 @@
 #if ENABLE_MODULAR_AVATAR
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using UnityEditor;
@@ -379,7 +380,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                                 ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, options, bones, protection, useMeshUtility: true, faQemInputs: faQemInputs) : null,
                             targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                                ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, options, bones, protection: protection, useMeshUtility: true, faQemInputs: faQemInputs) : null,
+                                ? () => MeshSimplifier.MeasureFaQemCountsAsyncInternal(sourceCopy, 0, options, bones, protection: protection, useMeshUtility: true, faQemInputs: faQemInputs) : null,
                             cutOverlapVertexRanges: options.CutOverlapVertexRanges,
                             cutPrepared: cutPrepared,
                             batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
@@ -606,6 +607,76 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var bones = preserveBones == null ? null : (System.Collections.BitArray)preserveBones.Clone();
                 var unsupportedMaskedAlgorithm = protection != null && protection.Count > 0 &&
                     entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem;
+                FaQemInputs? faQemInputs = null;
+                if (!unsupportedMaskedAlgorithm && targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                {
+                    var activeShapes = ActiveBlendShapeWeights.FromRenderer(renderer, sourceCopy);
+                    PerVertexDeviationLimits? layerLimits = null;
+                    SampledPoseData? sampledPoses = null;
+                    if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry)
+                    {
+                        if (Target.AvoidLayerClipping)
+                        {
+                            var siblingRenderers = new List<Renderer>();
+                            var siblingMeshes = new List<Mesh>();
+                            var computeMask = new List<bool>();
+                            var extraPreparations = new List<CutMeshPreparation>();
+                            var selfIdx = -1;
+                            try
+                            {
+                                foreach (var sibling in avatarRoot.GetComponentsInChildren<Renderer>(true))
+                                {
+                                    if (sibling == null || sibling is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                                    if (RendererUtility.IsEditorOnlyInHierarchy(sibling.gameObject)) continue;
+                                    Mesh? siblingMesh;
+                                    if (sibling == renderer)
+                                    {
+                                        siblingMesh = sourceCopy;
+                                    }
+                                    else
+                                    {
+                                        var rawSiblingMesh = RendererUtility.GetMesh(sibling);
+                                        if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
+                                        var siblingPrepared = CutMeshPreparation.Prepare(
+                                            sibling,
+                                            rawSiblingMesh,
+                                            new MeshSimplificationTarget
+                                            {
+                                                Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                                                Value = rawSiblingMesh.GetTriangleCount(),
+                                            },
+                                            MeshSimplifierOptions.Default);
+                                        extraPreparations.Add(siblingPrepared);
+                                        siblingMesh = siblingPrepared.Mesh;
+                                    }
+                                    if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
+                                    if (sibling == renderer) selfIdx = siblingRenderers.Count;
+                                    siblingRenderers.Add(sibling);
+                                    siblingMeshes.Add(siblingMesh);
+                                    computeMask.Add(sibling == renderer);
+                                }
+                                if (selfIdx >= 0 && siblingRenderers.Count > 1)
+                                {
+                                    var calculated = LayerProximityProtection.Calculate(siblingRenderers, siblingMeshes, computeMask);
+                                    layerLimits = calculated[selfIdx];
+                                }
+                            }
+                            finally
+                            {
+                                foreach (var extraPrep in extraPreparations) extraPrep.Dispose();
+                            }
+                        }
+                        if (Target.PoseAwareJointSimplification)
+                        {
+                            var rigSnapshot = HumanoidPoseSampler.Capture(avatarRoot);
+                            if (rigSnapshot != null)
+                            {
+                                sampledPoses = rigSnapshot.BuildForRenderer(renderer, sourceCopy);
+                            }
+                        }
+                    }
+                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses));
+                }
                 MeasuredMeshResponse response;
                 if (unsupportedMaskedAlgorithm)
                 {
@@ -625,7 +696,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var trial = targetValue;
                             trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                 ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                            MeshSimplifier.SimplifyWithReportInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection, useMeshUtility: true);
+                            MeshSimplifier.SimplifyWithReportInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection, useMeshUtility: true, faQemInputs: faQemInputs);
                             return destination.GetTriangleCount();
                         }
                         finally { DestroyImmediate(destination); }
@@ -637,15 +708,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var trial = targetValue;
                             trial.Value = trial.Kind == MeshSimplificationTargetKind.BlenderDecimateRatio
                                 ? Mathf.Clamp01(count / (float)Math.Max(1, sourceCount)) : count;
-                            await MeshSimplifier.SimplifyAsyncInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection: protection, useMeshUtility: true);
+                            await MeshSimplifier.SimplifyAsyncInternal(sourceCopy, trial, resolvedOptions, bones, destination, protection: protection, useMeshUtility: true, faQemInputs: faQemInputs);
                             return destination.GetTriangleCount();
                         }
                         finally { DestroyImmediate(destination); }
                     }, null,
                         targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                            ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, resolvedOptions, bones, protection, useMeshUtility: true) : null,
+                            ? () => MeshSimplifier.MeasureFaQemCounts(sourceCopy, 0, resolvedOptions, bones, protection, useMeshUtility: true, faQemInputs: faQemInputs) : null,
                         targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
-                            ? () => MeshSimplifier.MeasureFaQemCountsAsync(sourceCopy, 0, resolvedOptions, bones, protection: protection, useMeshUtility: true) : null,
+                            ? () => MeshSimplifier.MeasureFaQemCountsAsyncInternal(sourceCopy, 0, resolvedOptions, bones, protection: protection, useMeshUtility: true, faQemInputs: faQemInputs) : null,
                         cutOverlapVertexRanges: resolvedOptions.CutOverlapVertexRanges,
                         cutPrepared: wantsCuts,
                         rendererInstanceId: rendererId, sourceMeshInstanceId: uncutSourceId, rendererReferencePath: refPath,

@@ -41,14 +41,14 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Asynchronously measures a reduction sequence constrained by an immutable selection.</summary>
         public static Task<FaQemCountProfile> MeasureFaQemCountsAsync(Mesh source, int minimumTarget,
             MeshSimplifierOptions options, BitArray? preserveBones, ProtectedVertexSelection? protection, CancellationToken cancellationToken = default)
-            => MeasureFaQemCountsAsync(source, minimumTarget, options, preserveBones, protection, useMeshUtility: false, cancellationToken, faQemInputs: null);
+            => MeasureFaQemCountsAsyncInternal(source, minimumTarget, options, preserveBones, protection, useMeshUtility: false, cancellationToken, faQemInputs: null);
 
         /// <summary>Asynchronously measures a reduction sequence with optional vertex protection and auxiliary FA-QEM inputs.</summary>
         public static Task<FaQemCountProfile> MeasureFaQemCountsAsync(Mesh source, int minimumTarget,
-            MeshSimplifierOptions options, BitArray? preserveBones, ProtectedVertexSelection? protection, FaQemInputs? faQemInputs, CancellationToken cancellationToken = default)
-            => MeasureFaQemCountsAsync(source, minimumTarget, options, preserveBones, protection, useMeshUtility: false, cancellationToken, faQemInputs: faQemInputs);
+            MeshSimplifierOptions options, BitArray? preserveBones, ProtectedVertexSelection? protection, FaQemInputs? faQemInputs, CancellationToken cancellationToken)
+            => MeasureFaQemCountsAsyncInternal(source, minimumTarget, options, preserveBones, protection, useMeshUtility: false, cancellationToken, faQemInputs: faQemInputs);
 
-        internal static async Task<FaQemCountProfile> MeasureFaQemCountsAsync(Mesh source, int minimumTarget,
+        internal static async Task<FaQemCountProfile> MeasureFaQemCountsAsyncInternal(Mesh source, int minimumTarget,
             MeshSimplifierOptions options, BitArray? preserveBones, ProtectedVertexSelection? protection, bool useMeshUtility, CancellationToken cancellationToken = default, FaQemInputs? faQemInputs = null)
         {
             cancellationToken.ThrowIfCancellationRequested();

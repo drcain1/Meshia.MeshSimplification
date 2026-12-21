@@ -313,11 +313,11 @@ namespace MeshiaKai.MeshSimplification
             internal readonly FaQemCountProfile Counts;
             internal readonly int EstimatedBytes;
 
-            internal Entry(FaQemReplayStep[] steps, FaQemCountProfile counts)
+            internal Entry(FaQemReplayStep[] steps, FaQemCountProfile counts, int keyBytes = 0)
             {
                 Steps = steps;
                 Counts = counts;
-                EstimatedBytes = steps.Length * 32 + counts.Count * 4 + 128;
+                EstimatedBytes = steps.Length * 32 + counts.Count * 4 + keyBytes + 128;
             }
         }
 
@@ -388,6 +388,12 @@ namespace MeshiaKai.MeshSimplification
                 cachedHash = HashCode.Combine(meshHash, options, preserveHash, protection, this.faQemInputs, this.activeBlendShapeDeltaHash);
             }
 
+            internal int EstimatedBytes =>
+                160 +
+                (preserveWords != null ? preserveWords.Length * sizeof(uint) : 0) +
+                (protection != null ? protection.Length * sizeof(bool) + 48 : 0) +
+                (faQemInputs?.EstimatedBytes ?? 0);
+
             public bool Equals(Key? other)
             {
                 if (ReferenceEquals(this, other)) return true;
@@ -444,7 +450,7 @@ namespace MeshiaKai.MeshSimplification
 
         internal static void Store(Key key, FaQemReplayStep[] steps, FaQemCountProfile counts)
         {
-            var entry = new Entry(steps, counts);
+            var entry = new Entry(steps, counts, key.EstimatedBytes);
             if (entry.EstimatedBytes > MaxBytes) return;
             lock (Gate)
             {

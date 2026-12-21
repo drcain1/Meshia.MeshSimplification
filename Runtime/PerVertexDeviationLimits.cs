@@ -18,8 +18,16 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Normalized limits above this value are treated as unconstrained.</summary>
         public const float MaxNormalizedLimit = 0.5f;
 
+        /// <summary>Maximum non-zero quantized bucket for limits at or below <see cref="MaxNormalizedLimit"/>.</summary>
+        private const ushort MaxLimitBucket = 50000;
+
+        /// <summary>Reserved bucket representing a strict zero cap for positive sub-step requests below <see cref="QuantizationStep"/>.</summary>
+        private const ushort StrictZeroBucket = ushort.MaxValue;
+
         private readonly ushort[] quantizedLimits;
         private readonly int hash;
+
+        internal int EstimatedBytes => quantizedLimits.Length * sizeof(ushort) + 48;
 
         /// <summary>Number of source vertices addressed by this table.</summary>
         public int Length => quantizedLimits.Length;
@@ -39,7 +47,9 @@ namespace MeshiaKai.MeshSimplification
             get
             {
                 var q = quantizedLimits[index];
-                return q == 0 ? float.PositiveInfinity : q * QuantizationStep;
+                if (q == 0) return float.PositiveInfinity;
+                if (q == StrictZeroBucket) return 0f;
+                return q * QuantizationStep;
             }
         }
 
@@ -87,9 +97,19 @@ namespace MeshiaKai.MeshSimplification
                     quantized[i] = 0;
                     continue;
                 }
-                var bucket = (int)math.round(limit / QuantizationStep);
-                var clamped = (ushort)math.clamp(bucket, 1, ushort.MaxValue);
-                quantized[i] = clamped;
+                // Quantize conservatively with floor in double precision, then verify against the
+                // exact float32 decoded product so the effective cap never exceeds the requested limit
+                // even at float32 ULP boundaries. Positive sub-step limits (< QuantizationStep) map to
+                // StrictZeroBucket (0f) rather than loosening up to 1e-5.
+                var bucket = (int)math.floor((double)limit / (double)QuantizationStep);
+                if (bucket > MaxLimitBucket) bucket = MaxLimitBucket;
+                while (bucket > 0 && bucket * QuantizationStep > limit)
+                {
+                    bucket--;
+                }
+                quantized[i] = bucket <= 0
+                    ? StrictZeroBucket
+                    : (ushort)bucket;
                 constrainedCount++;
             }
             return constrainedCount == 0 ? null : new PerVertexDeviationLimits(quantized, constrainedCount);

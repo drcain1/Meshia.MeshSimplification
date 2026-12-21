@@ -33,7 +33,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private sealed class LayerSurface
         {
             internal readonly Vector3[] Positions;
-            internal readonly float WorldDiagonal;
+            internal readonly float NormalizationScale;
             internal readonly Vector3 TargetMin;
             internal readonly Vector3 TargetMax;
             internal readonly bool HasValidTargetBounds;
@@ -46,7 +46,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             internal CutOverlapProtection.Tree Tree => tree ??= new CutOverlapProtection.Tree(Positions, ObstacleTriangles);
 
-            internal LayerSurface(Vector3[] positions, int[]? rawTriangles, bool isActiveObstacle)
+            internal LayerSurface(Vector3[] positions, float normalizationScale, int[]? rawTriangles, bool isActiveObstacle)
             {
                 Positions = positions;
                 IsActiveObstacle = isActiveObstacle;
@@ -69,7 +69,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 HasValidTargetBounds = anyFinite;
                 TargetMin = tMin;
                 TargetMax = tMax;
-                WorldDiagonal = anyFinite ? Vector3.Distance(tMin, tMax) : 0f;
+                NormalizationScale = float.IsFinite(normalizationScale) && normalizationScale > 1e-6f
+                    ? normalizationScale
+                    : (anyFinite ? Vector3.Distance(tMin, tMax) : 0f);
 
                 if (!isActiveObstacle || rawTriangles == null || rawTriangles.Length < 3)
                 {
@@ -146,9 +148,17 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         /// Works identically on non-Read/Write imported meshes.
         /// </summary>
         internal static Vector3[] ComputeWorldPositions(Renderer renderer, Mesh input)
+            => ComputeWorldPositions(renderer, input, out _);
+
+        private static Vector3[] ComputeWorldPositions(Renderer renderer, Mesh input, out float worldNormalizationScale)
         {
+            worldNormalizationScale = 0f;
             var vertices = MeshDataHelpers.ReadVerticesEditor(input);
             if (vertices.Length == 0) return vertices;
+
+            // Measure FA-QEM's exact mesh-space rest diagonal (rotation-invariant!) so normalized
+            // deviation caps never drift when the avatar is rotated in world space.
+            var restLocalDiag = ComputeAabbDiagonal(vertices);
 
             if (renderer is SkinnedMeshRenderer skinned)
             {
@@ -178,32 +188,41 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         var skinMatrices = new Matrix4x4[bindposes.Length];
                         var validBone = new bool[bindposes.Length];
                         var maxShared = Math.Min(bones.Length, bindposes.Length);
+                        var maxWorldScale = 0f;
                         for (var b = 0; b < maxShared; b++)
                         {
                             var bone = bones[b];
                             if (bone == null) continue;
-                            skinMatrices[b] = bone.localToWorldMatrix * bindposes[b];
+                            var m = bone.localToWorldMatrix * bindposes[b];
+                            skinMatrices[b] = m;
                             validBone[b] = true;
+                            maxWorldScale = MathF.Max(maxWorldScale, MaxColumnScale(m));
                         }
 
+                        var maxInfluences = ResolveEffectiveSkinInfluenceLimit(skinned.quality);
                         var fallback = skinned.localToWorldMatrix;
+                        if (maxWorldScale <= 1e-6f) maxWorldScale = MaxColumnScale(fallback);
+                        worldNormalizationScale = restLocalDiag * maxWorldScale;
+
                         var world = new Vector3[vertices.Length];
                         var offset = 0;
                         for (var v = 0; v < vertices.Length; v++)
                         {
                             var count = bonesPerVertex[v];
+                            var used = Math.Min(count, maxInfluences);
                             var p = vertices[v];
                             var acc = Vector3.zero;
                             var weightSum = 0f;
-                            for (var k = 0; k < count; k++)
+                            for (var k = 0; k < used; k++)
                             {
-                                var bw = boneWeights[offset++];
+                                var bw = boneWeights[offset + k];
                                 var w = bw.weight;
                                 var bi = bw.boneIndex;
                                 if (w <= 0f || (uint)bi >= (uint)validBone.Length || !validBone[bi]) continue;
                                 acc += skinMatrices[bi].MultiplyPoint3x4(p) * w;
                                 weightSum += w;
                             }
+                            offset += count;
                             if (weightSum > 1e-6f)
                             {
                                 world[v] = MathF.Abs(weightSum - 1f) > 1e-4f ? acc / weightSum : acc;
@@ -219,9 +238,56 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             var matrix = renderer.localToWorldMatrix;
+            worldNormalizationScale = restLocalDiag * MaxColumnScale(matrix);
             for (var i = 0; i < vertices.Length; i++)
                 vertices[i] = matrix.MultiplyPoint3x4(vertices[i]);
             return vertices;
+        }
+
+        private static float ComputeAabbDiagonal(Vector3[] points)
+        {
+            var min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            var any = false;
+            for (var i = 0; i < points.Length; i++)
+            {
+                var p = points[i];
+                if (!IsFinite(p)) continue;
+                any = true;
+                if (p.x < min.x) min.x = p.x;
+                if (p.y < min.y) min.y = p.y;
+                if (p.z < min.z) min.z = p.z;
+                if (p.x > max.x) max.x = p.x;
+                if (p.y > max.y) max.y = p.y;
+                if (p.z > max.z) max.z = p.z;
+            }
+            return any ? Vector3.Distance(min, max) : 0f;
+        }
+
+        private static float MaxColumnScale(in Matrix4x4 m)
+        {
+            var sx = new Vector3(m.m00, m.m10, m.m20).magnitude;
+            var sy = new Vector3(m.m01, m.m11, m.m21).magnitude;
+            var sz = new Vector3(m.m02, m.m12, m.m22).magnitude;
+            var max = MathF.Max(sx, MathF.Max(sy, sz));
+            return float.IsFinite(max) && max > 1e-6f ? max : 1f;
+        }
+
+        private static int ResolveEffectiveSkinInfluenceLimit(SkinQuality rendererQuality)
+        {
+            return rendererQuality switch
+            {
+                SkinQuality.Bone1 => 1,
+                SkinQuality.Bone2 => 2,
+                SkinQuality.Bone4 => 4,
+                _ => QualitySettings.skinWeights switch
+                {
+                    SkinWeights.OneBone => 1,
+                    SkinWeights.TwoBones => 2,
+                    SkinWeights.FourBones => 4,
+                    _ => int.MaxValue,
+                },
+            };
         }
 
         /// <summary>
@@ -263,9 +329,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                       !RendererUtility.IsEditorOnlyInHierarchy(renderer.gameObject);
                 if (!wantCompute && !isActiveObstacle) continue;
 
-                var positions = ComputeWorldPositions(renderer, input);
+                var positions = ComputeWorldPositions(renderer, input, out var normScale);
                 var tris = isActiveObstacle ? MeshDataHelpers.ReadAllTrianglesEditor(input) : null;
-                var surface = new LayerSurface(positions, tris, isActiveObstacle);
+                var surface = new LayerSurface(positions, normScale, tris, isActiveObstacle);
                 surfaces[i] = surface;
                 if (surface.HasObstacle) activeObstacleCount++;
             }
@@ -278,7 +344,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 if (computeForIndex != null && !computeForIndex[i]) continue;
                 var target = surfaces[i];
-                if (target == null || !target.HasValidTargetBounds || target.WorldDiagonal <= 1e-6f) continue;
+                if (target == null || !target.HasValidTargetBounds || target.NormalizationScale <= 1e-6f) continue;
 
                 overlappingObstacles.Clear();
                 for (var j = 0; j < count; j++)
@@ -300,7 +366,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
 
                 var positions = target.Positions;
-                var invWorldDiag = 1f / target.WorldDiagonal;
+                var invWorldDiag = 1f / target.NormalizationScale;
                 var limits = new float[positions.Length];
 
                 void EvaluateVertex(int v)

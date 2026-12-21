@@ -240,6 +240,7 @@ namespace MeshiaKai.MeshSimplification
         public readonly bool IsSeamEdge(
             int a,
             int b,
+            NativeArray<float3> positions,
             NativeArray<int3> triangles,
             NativeBitArray discardedTriangle,
             NativeParallelMultiHashMap<int, int> vertexContainingTriangles)
@@ -250,17 +251,20 @@ namespace MeshiaKai.MeshSimplification
             if (ga < 0 || gb < 0 || ga == gb || GroupLocked[ga] != 0 || GroupLocked[gb] != 0)
                 return false;
 
+            if (!TryGetUniqueBoundaryHalfEdge(a, b, positions, triangles, discardedTriangle, vertexContainingTriangles, out var dir1, out var normal1))
+                return false;
+
             foreach (var a2 in GroupMembers.GetValuesForKey(ga))
             {
                 if (a2 == a) continue;
                 foreach (var b2 in GroupMembers.GetValuesForKey(gb))
                 {
                     if (b2 == b) continue;
-                    if (FaQemTopology.CountIncidentFacesLocal(
-                            FaQemTopology.CanonicalEdge(a2, b2),
-                            triangles,
-                            discardedTriangle,
-                            vertexContainingTriangles) >= 1)
+                    if (!TryGetUniqueBoundaryHalfEdge(a2, b2, positions, triangles, discardedTriangle, vertexContainingTriangles, out var dir2, out var normal2))
+                        continue;
+                    // True welded seam counterparts must be single-face boundary half-edges
+                    // with opposing winding direction (dir1 == -dir2) and compatible face normals.
+                    if (dir1 == -dir2 && math.dot(normal1, normal2) > -0.5f)
                     {
                         return true;
                     }
@@ -268,6 +272,40 @@ namespace MeshiaKai.MeshSimplification
             }
 
             return false;
+        }
+
+        private static bool TryGetUniqueBoundaryHalfEdge(
+            int a,
+            int b,
+            NativeArray<float3> positions,
+            NativeArray<int3> triangles,
+            NativeBitArray discardedTriangle,
+            NativeParallelMultiHashMap<int, int> vertexContainingTriangles,
+            out int direction,
+            out float3 normal)
+        {
+            direction = 0;
+            normal = default;
+            var foundTriangle = -1;
+            foreach (var ti in vertexContainingTriangles.GetValuesForKey(a))
+            {
+                if (discardedTriangle.IsSet(ti)) continue;
+                var t = triangles[ti];
+                if (!math.any(t == b)) continue;
+                if (foundTriangle >= 0) return false; // Interior edge (2+ incident faces)
+                foundTriangle = ti;
+                if ((t.x == a && t.y == b) || (t.y == a && t.z == b) || (t.z == a && t.x == b))
+                    direction = 1;
+                else
+                    direction = -1;
+            }
+            if (foundTriangle < 0) return false;
+            var ft = triangles[foundTriangle];
+            var cross = math.cross(positions[ft.y] - positions[ft.x], positions[ft.z] - positions[ft.x]);
+            var lenSq = math.lengthsq(cross);
+            if (!math.isfinite(lenSq) || lenSq <= 1e-24f) return false;
+            normal = cross * math.rsqrt(lenSq);
+            return true;
         }
 
         /// <summary>
@@ -282,7 +320,7 @@ namespace MeshiaKai.MeshSimplification
             NativeArray<int3> triangles,
             NativeBitArray discardedTriangle,
             NativeParallelMultiHashMap<int, int> vertexContainingTriangles,
-            out FixedList64Bytes<int2> pairs)
+            out FixedList128Bytes<int2> pairs)
         {
             pairs = default;
             if (!HasGroups) return false;

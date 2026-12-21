@@ -207,7 +207,7 @@ namespace MeshiaKai.MeshSimplification.Tests
                 var inputsB = FaQemInputs.FromSampledPoses(poseB);
 
                 MeshSimplifier.Simplify(source, target, options, null, syncOut, null, inputsA);
-                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputsA);
+                await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut, null, inputsA, default);
                 MeshSimplifier.SimplifyBatch(
                     new[] { (source, target, options, (System.Collections.BitArray?)null, batchOut) },
                     countProfiles: null,

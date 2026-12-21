@@ -143,19 +143,32 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 }
 
                 // Targets only change the stopping count. Cuts, layer proximity, sampled poses and overlap regions
-                // remain valid until their observations, upstream geometry, visibility or pose change.
+                // remain valid until their observations, upstream geometry, visibility, pose, or per-renderer eligibility change.
                 var usesLayerProximity = UsesLayerProximity(context, group);
                 var usesPoseAwareJoints = UsesPoseAwareJoints(context, group);
                 var activeObstacles = usesLayerProximity
                     ? renderers.Select(r => r != null && r.gameObject.activeInHierarchy && r.enabled && !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject)).ToArray()
                     : Array.Empty<bool>();
+                var needLayerMask = new bool[pairs.Length];
+                var needPoseMask = new bool[pairs.Length];
+                for (var i = 0; i < pairs.Length; i++)
+                {
+                    if (!settings[i].Selected || settings[i].Options.AllowUnsafeGeometry) continue;
+                    // Check effective target kind (considering Protected Areas on non-FA-QEM algorithms).
+                    var isFaQem = settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
+                    if (!isFaQem) continue;
+                    needLayerMask[i] = usesLayerProximity && UsesLayerProximityForRenderer(context, group, renderers[i]);
+                    needPoseMask[i] = usesPoseAwareJoints && UsesPoseAwareJointsForRenderer(context, group, renderers[i]);
+                }
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
                 if (previous != null && changes == 0 &&
                     previous.Inputs.CanReuse(renderers, originals, originalRevisions, originalFingerprints,
-                        proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints))
+                        proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints,
+                        needLayerMask, needPoseMask))
                     prepared = previous.Inputs.Retain();
                 else prepared = new Prepared(pairs, originals, originalRevisions, originalFingerprints,
-                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints);
+                    proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints,
+                    needLayerMask, needPoseMask);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
@@ -377,13 +390,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             private readonly bool usesLayerProximity;
             private readonly bool[] activeObstacles;
             private readonly bool usesPoseAwareJoints;
+            private readonly bool[] layerComputedMask;
+            private readonly bool[] poseComputedMask;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
                 (ulong H1, ulong H2)?[] originalFingerprints,
                 SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
-                bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles, bool usesPoseAwareJoints)
+                bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles, bool usesPoseAwareJoints,
+                bool[] layerComputedMask, bool[] poseComputedMask)
             {
                 Originals = originals; OriginalRevisions = originalRevisions; OriginalFingerprints = originalFingerprints;
                 this.proxyRevisions = proxyRevisions; this.proxyFingerprints = proxyFingerprints;
@@ -391,6 +407,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 this.usesLayerProximity = usesLayerProximity;
                 this.activeObstacles = activeObstacles;
                 this.usesPoseAwareJoints = usesPoseAwareJoints;
+                this.layerComputedMask = layerComputedMask;
+                this.poseComputedMask = poseComputedMask;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
                 {
@@ -416,19 +434,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     var proxyRenderers = pairs.Select(p => p.Item2).ToArray();
                     var inputMeshes = Inputs.Select(p => p.Mesh).ToArray();
                     Protections = CutOverlapProtection.CalculateResolved(proxyRenderers, inputMeshes, originals);
-                    if (usesLayerProximity && pairs.Length > 1)
+                    if (usesLayerProximity && pairs.Length > 1 && layerComputedMask.Any(x => x))
                     {
-                        var computeMask = new bool[pairs.Length];
-                        for (var i = 0; i < pairs.Length; i++)
-                        {
-                            computeMask[i] = settings[i].Selected &&
-                                !settings[i].Options.AllowUnsafeGeometry &&
-                                settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
-                        }
                         LayerDeviationLimits = LayerProximityProtection.Calculate(
-                            proxyRenderers, inputMeshes, computeMask, activeObstacles);
+                            proxyRenderers, inputMeshes, layerComputedMask, activeObstacles);
                     }
-                    if (usesPoseAwareJoints && pairs.Length > 0 && pairs[0].Item1 != null)
+                    if (usesPoseAwareJoints && pairs.Length > 0 && pairs[0].Item1 != null && poseComputedMask.Any(x => x))
                     {
                         var avatarRoot = Context.GetAvatarRoot(pairs[0].Item1.gameObject);
                         var rigSnapshot = HumanoidPoseSampler.Capture(avatarRoot, Context);
@@ -437,9 +448,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             var sampled = new SampledPoseData?[pairs.Length];
                             for (var i = 0; i < pairs.Length; i++)
                             {
-                                if (settings[i].Selected &&
-                                    !settings[i].Options.AllowUnsafeGeometry &&
-                                    settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                                if (poseComputedMask[i])
                                 {
                                     sampled[i] = rigSnapshot.BuildForRenderer(pairs[i].Item1, inputMeshes[i]);
                                 }
@@ -459,12 +468,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 }
                 return true;
             }
+            private static bool CoversRequiredMask(bool[] computed, bool[] required)
+            {
+                if (computed.Length != required.Length) return false;
+                for (var i = 0; i < required.Length; i++)
+                {
+                    if (required[i] && !computed[i]) return false;
+                }
+                return true;
+            }
             internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals,
                 SourceMeshRevision[] currentOriginalRevisions, (ulong H1, ulong H2)?[] currentOriginalFingerprints,
                 SourceMeshRevision[] currentProxyRevisions, (ulong H1, ulong H2)?[] currentProxyFingerprints,
-                bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles, bool currentUsesPoseAwareJoints) =>
+                bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles, bool currentUsesPoseAwareJoints,
+                bool[] currentNeedLayerMask, bool[] currentNeedPoseMask) =>
                 !Context.IsInvalidated && usesLayerProximity == currentUsesLayerProximity &&
                 usesPoseAwareJoints == currentUsesPoseAwareJoints &&
+                CoversRequiredMask(layerComputedMask, currentNeedLayerMask) &&
+                CoversRequiredMask(poseComputedMask, currentNeedPoseMask) &&
                 activeObstacles.SequenceEqual(currentActiveObstacles) &&
                 renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&

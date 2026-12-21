@@ -38,8 +38,12 @@ def validate(manifest, settings, allow_legacy=False):
         if UPSTREAM not in manifest.get("legacyPackages", []):
             raise ValueError("Legacy fork releases require upstream replacement declaration")
     else:
-        if UPSTREAM in manifest.get("legacyPackages", []):
-            raise ValueError("Independent Meshia Kai package must not declare upstream in legacyPackages")
+        legacy_entries = set(manifest.get("legacyPackages", []))
+        forbidden = {UPSTREAM}
+        if settings.get("legacyPackageId"):
+            forbidden.add(settings["legacyPackageId"])
+        if legacy_entries & forbidden:
+            raise ValueError("Independent Meshia Kai package must not declare upstream or legacy Meshia Kai in legacyPackages")
     if UPSTREAM in manifest.get("vpmDependencies", {}):
         raise ValueError("The fork cannot depend on upstream Meshia")
     if "zipSHA256" in manifest:

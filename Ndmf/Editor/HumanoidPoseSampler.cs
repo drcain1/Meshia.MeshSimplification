@@ -71,6 +71,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var boneCount = bindposes.Length;
                 var nearestHumanoid = new Transform?[boneCount];
                 var distinctAncestors = new HashSet<Transform>();
+                var hasStationarySlot = false;
                 var pose0Map = humanoidPoseDeltas[0];
 
                 for (var b = 0; b < boneCount; b++)
@@ -81,11 +82,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var ancestor = FindNearestHumanoidAncestor(mapped, pose0Map);
                     nearestHumanoid[b] = ancestor;
                     if (ancestor != null) distinctAncestors.Add(ancestor);
+                    else hasStationarySlot = true;
                 }
 
-                // Single-bone / rigid accessories undergo a pure rigid motion in every pose,
-                // so pose QEM equals rest QEM and can be skipped with zero overhead.
-                if (distinctAncestors.Count < 2) return null;
+                // Single-motion rigid accessories (e.g. weighted solely to one humanoid bone, or purely stationary)
+                // undergo a rigid transform in every pose, so pose QEM equals rest QEM and can be skipped with zero overhead.
+                // Meshes blending a moving humanoid bone against a stationary non-humanoid bone still deform and are kept.
+                var motionGroups = distinctAncestors.Count + (hasStationarySlot ? 1 : 0);
+                if (distinctAncestors.Count == 0 || motionGroups < 2) return null;
 
                 var poseCount = humanoidPoseDeltas.Length;
                 var flat = new float4x4[poseCount * boneCount];
@@ -190,59 +194,71 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 restLocalByBone[bone] = avatarWorldToLocal * bone.localToWorldMatrix;
 
             GameObject? mirrorRoot = null;
+            var mirrorCreated = false;
 #if ENABLE_MODULAR_AVATAR
             MeshiaCascadingAvatarMeshSimplifierEditor.SuppressHierarchyChangeDepth++;
 #endif
             try
             {
-                mirrorRoot = new GameObject(avatarRoot.name) { hideFlags = HideFlags.HideAndDontSave };
-                mirrorRoot.transform.localPosition = Vector3.zero;
-                mirrorRoot.transform.localRotation = Quaternion.identity;
-                mirrorRoot.transform.localScale = rootTransform.localScale;
-
-                var mirrorByOrig = new Dictionary<Transform, Transform>(neededTransforms.Count)
+                try
                 {
-                    [rootTransform] = mirrorRoot.transform,
-                };
-                MirrorNeededChildren(rootTransform, mirrorRoot.transform, neededTransforms, mirrorByOrig);
+                    mirrorRoot = new GameObject(avatarRoot.name) { hideFlags = HideFlags.HideAndDontSave };
+                    mirrorCreated = true;
+                    mirrorRoot.transform.localPosition = Vector3.zero;
+                    mirrorRoot.transform.localRotation = Quaternion.identity;
+                    mirrorRoot.transform.localScale = rootTransform.localScale;
 
-                var mirrorAnimator = mirrorRoot.AddComponent<Animator>();
-                mirrorAnimator.avatar = avatar;
-
-                using var handler = new HumanPoseHandler(avatar, mirrorRoot.transform);
-                var restPose = default(HumanPose);
-                handler.GetHumanPose(ref restPose);
-                if (restPose.muscles == null || restPose.muscles.Length == 0) return null;
-
-                var poseConfigs = BuildRepresentativePoses(restPose);
-                var deltas = new Dictionary<Transform, Matrix4x4>[poseConfigs.Length];
-                var mirrorWorldToLocal = mirrorRoot.transform.worldToLocalMatrix;
-
-                for (var p = 0; p < poseConfigs.Length; p++)
-                {
-                    var pose = poseConfigs[p];
-                    handler.SetHumanPose(ref pose);
-                    var poseDeltas = new Dictionary<Transform, Matrix4x4>(humanoidBones.Count);
-                    foreach (var origBone in humanoidBones)
+                    var mirrorByOrig = new Dictionary<Transform, Transform>(neededTransforms.Count)
                     {
-                        if (!mirrorByOrig.TryGetValue(origBone, out var mirrorBone)) continue;
-                        var mPose = mirrorWorldToLocal * mirrorBone.localToWorldMatrix;
-                        var mRest = restLocalByBone[origBone];
-                        poseDeltas[origBone] = mPose * mRest.inverse;
-                    }
-                    deltas[p] = poseDeltas;
-                }
+                        [rootTransform] = mirrorRoot.transform,
+                    };
+                    MirrorNeededChildren(rootTransform, mirrorRoot.transform, neededTransforms, mirrorByOrig);
 
-                return new RigSnapshot(rootTransform, avatarWorldToLocal, deltas, clothingBoneMap);
-            }
-            catch (Exception)
-            {
-                return null;
+                    var mirrorAnimator = mirrorRoot.AddComponent<Animator>();
+                    mirrorAnimator.avatar = avatar;
+
+                    using var handler = new HumanPoseHandler(avatar, mirrorRoot.transform);
+                    var restPose = default(HumanPose);
+                    handler.GetHumanPose(ref restPose);
+                    if (restPose.muscles == null || restPose.muscles.Length == 0) return null;
+
+                    var poseConfigs = BuildRepresentativePoses(restPose);
+                    var deltas = new Dictionary<Transform, Matrix4x4>[poseConfigs.Length];
+                    var mirrorWorldToLocal = mirrorRoot.transform.worldToLocalMatrix;
+
+                    for (var p = 0; p < poseConfigs.Length; p++)
+                    {
+                        var pose = poseConfigs[p];
+                        handler.SetHumanPose(ref pose);
+                        var poseDeltas = new Dictionary<Transform, Matrix4x4>(humanoidBones.Count);
+                        foreach (var origBone in humanoidBones)
+                        {
+                            if (!mirrorByOrig.TryGetValue(origBone, out var mirrorBone)) continue;
+                            var mPose = mirrorWorldToLocal * mirrorBone.localToWorldMatrix;
+                            var mRest = restLocalByBone[origBone];
+                            poseDeltas[origBone] = mPose * mRest.inverse;
+                        }
+                        deltas[p] = poseDeltas;
+                    }
+
+                    return new RigSnapshot(rootTransform, avatarWorldToLocal, deltas, clothingBoneMap);
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+                finally
+                {
+                    if (mirrorRoot != null) UnityEngine.Object.DestroyImmediate(mirrorRoot);
+                }
             }
             finally
             {
-                if (mirrorRoot != null) UnityEngine.Object.DestroyImmediate(mirrorRoot);
 #if ENABLE_MODULAR_AVATAR
+                if (mirrorCreated)
+                {
+                    MeshiaCascadingAvatarMeshSimplifierEditor.MarkInternalHierarchyMutation();
+                }
                 MeshiaCascadingAvatarMeshSimplifierEditor.SuppressHierarchyChangeDepth =
                     Math.Max(0, MeshiaCascadingAvatarMeshSimplifierEditor.SuppressHierarchyChangeDepth - 1);
 #endif

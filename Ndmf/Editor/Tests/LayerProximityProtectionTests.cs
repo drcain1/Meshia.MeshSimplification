@@ -324,6 +324,47 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(topMesh);
             }
         }
+
+        [Test]
+        public void ProximityLimitsAreInvariantUnderRigidWorldRotation()
+        {
+            var bodyMesh = BuildCurvedShell("RotBody", 24, 12, 0f);
+            var topMesh = BuildCurvedShell("RotTop", 20, 10, 0.001f);
+            var root = new GameObject("RotationInvarianceAvatar");
+            try
+            {
+                var bodyGo = new GameObject("Body");
+                bodyGo.transform.SetParent(root.transform, false);
+                bodyGo.AddComponent<MeshFilter>().sharedMesh = bodyMesh;
+                var bodyR = bodyGo.AddComponent<MeshRenderer>();
+
+                var topGo = new GameObject("Top");
+                topGo.transform.SetParent(root.transform, false);
+                topGo.AddComponent<MeshFilter>().sharedMesh = topMesh;
+                var topR = topGo.AddComponent<MeshRenderer>();
+
+                var atZero = LayerProximityProtection.Calculate(
+                    new Renderer[] { bodyR, topR },
+                    new[] { bodyMesh, topMesh },
+                    new[] { false, true })[1];
+
+                root.transform.rotation = Quaternion.Euler(27f, 45f, -18f);
+                var atRotated = LayerProximityProtection.Calculate(
+                    new Renderer[] { bodyR, topR },
+                    new[] { bodyMesh, topMesh },
+                    new[] { false, true })[1];
+
+                Assert.IsNotNull(atZero);
+                Assert.IsNotNull(atRotated);
+                Assert.AreEqual(atZero, atRotated, "Rigid world rotation must not alter normalized per-vertex proximity caps.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(bodyMesh);
+                Object.DestroyImmediate(topMesh);
+            }
+        }
     }
 }
 #endif

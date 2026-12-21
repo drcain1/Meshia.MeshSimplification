@@ -99,6 +99,6 @@ namespace MeshiaKai.MeshSimplification.Editor
             ProtectedVertexSelection? protection = null,
             CancellationToken cancellationToken = default,
             FaQemInputs? faQemInputs = null)
-            => MeshSimplifier.MeasureFaQemCountsAsync(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true, cancellationToken, faQemInputs);
+            => MeshSimplifier.MeasureFaQemCountsAsyncInternal(source, minimumTarget, options, preserveBones, protection, useMeshUtility: true, cancellationToken, faQemInputs);
     }
 }

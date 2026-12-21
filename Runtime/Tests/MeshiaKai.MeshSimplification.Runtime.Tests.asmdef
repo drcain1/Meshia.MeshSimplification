@@ -4,6 +4,7 @@
     "references": [
         "MeshiaKai.MeshSimplification.Runtime",
         "MeshiaKai.MeshSimplification.Editor",
+        "Unity.Burst",
         "Unity.Collections",
         "Unity.Mathematics"
     ],
