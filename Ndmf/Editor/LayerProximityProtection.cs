@@ -16,13 +16,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
     internal static class LayerProximityProtection
     {
         /// <summary>World-space search radius (meters) within which neighboring layers tighten deviation limits.</summary>
-        internal const float DefaultSearchDistance = 0.004f;
+        internal const float DefaultSearchDistance = 0.003f;
 
-        /// <summary>Fraction of the inter-layer gap allowed per layer (0.25 leaves a 50% margin when both layers simplify).</summary>
-        internal const float DefaultGapRatio = 0.25f;
+        /// <summary>Fraction of the inter-layer gap allowed per layer (0.30 leaves a 40% margin when both layers simplify).</summary>
+        internal const float DefaultGapRatio = 0.30f;
 
         /// <summary>Minimum allowed world-space surface deviation (meters) for touching/nearly-touching vertices.</summary>
-        internal const float DefaultMinDeviationMeters = 0.0001f;
+        internal const float DefaultMinDeviationMeters = 0.00015f;
 
         /// <summary>World-space gap quantization bucket (0.05 mm) to avoid floating-point cache churn.</summary>
         internal const float WorldGapQuantizationMeters = 0.00005f;
@@ -413,6 +413,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             return results;
+        }
+
+        /// <summary>
+        /// Returns true when <paramref name="renderer"/> represents loose hair/ear/tail cards rather than a tight
+        /// layered garment, so swaying hair strands neither lock underlying jackets/coats nor self-lock at the scalp.
+        /// </summary>
+        internal static bool IsExcludedFromLayerProximity(
+            GameObject? avatarRoot,
+            Renderer? renderer,
+            ref object? cachedPresetContext)
+        {
+#if ENABLE_MODULAR_AVATAR
+            if (avatarRoot == null || renderer == null) return false;
+            var presetContext = cachedPresetContext as AvatarProtectionPreset.PresetContext;
+            if (presetContext == null)
+            {
+                presetContext = new AvatarProtectionPreset.PresetContext(avatarRoot);
+                cachedPresetContext = presetContext;
+            }
+            return AvatarProtectionPreset.ClassifyRenderer(presetContext, renderer) == AvatarMeshRole.Hair;
+#else
+            return false;
+#endif
         }
 
         private static bool IsFinite(Vector3 p)

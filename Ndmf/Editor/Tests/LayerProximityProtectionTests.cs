@@ -175,7 +175,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 
                 Assert.IsNotNull(resHalf[1], "0.5 mm gap should produce per-vertex proximity caps.");
                 Assert.IsNotNull(resTwo[1], "2.0 mm gap should produce per-vertex proximity caps.");
-                Assert.IsNull(resFive[1], "5.0 mm gap (> 4 mm search radius) must stay unconstrained.");
+                Assert.IsNull(resFive[1], "5.0 mm gap (> 3 mm search radius) must stay unconstrained.");
 
                 Assert.That(resHalf[1]!.ConstrainedCount, Is.EqualTo(outerHalfMm.vertexCount));
                 Assert.That(resTwo[1]!.ConstrainedCount, Is.EqualTo(outerTwoMm.vertexCount));
@@ -363,6 +363,104 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(root);
                 Object.DestroyImmediate(bodyMesh);
                 Object.DestroyImmediate(topMesh);
+            }
+        }
+
+        [Test]
+        public void HairAndDisableProtectionsRenderersAreExcludedFromLayerProximityObstacles()
+        {
+            var innerMesh = BuildCurvedShell("Inner", 32, 16, 0f, 0.06f);
+            var outerMesh = BuildCurvedShell("Outer", 28, 14, 0.0008f);
+            var avatarHairObs = new GameObject("AvatarHairObs", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var avatarDisabledObs = new GameObject("AvatarDisabledObs", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var avatarProtectedObs = new GameObject("AvatarProtectedObs", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            FaQemInputs? capturedHair = null;
+            FaQemInputs? capturedDisabled = null;
+            FaQemInputs? capturedProtected = null;
+            FaQemInputs? capturedHairTarget = null;
+            Action<GameObject, Renderer, Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray?, Mesh, FaQemCountProfile?, ProtectedVertexSelection?, FaQemInputs?> onMeasured =
+                (root, renderer, _, _, _, _, _, _, _, inputs) =>
+                {
+                    if (renderer.name == "Hair_back" && root == avatarHairObs) capturedHairTarget = inputs;
+                    if (renderer.name != "OuterCoat") return;
+                    if (root == avatarHairObs) capturedHair = inputs;
+                    else if (root == avatarDisabledObs) capturedDisabled = inputs;
+                    else if (root == avatarProtectedObs) capturedProtected = inputs;
+                };
+            try
+            {
+                void Setup(GameObject avatar, string innerName, bool disableInnerProtections)
+                {
+                    var innerGo = new GameObject(innerName);
+                    innerGo.transform.SetParent(avatar.transform, false);
+                    innerGo.AddComponent<MeshFilter>().sharedMesh = innerMesh;
+                    innerGo.AddComponent<MeshRenderer>();
+
+                    var outerGo = new GameObject("OuterCoat");
+                    outerGo.transform.SetParent(avatar.transform, false);
+                    outerGo.AddComponent<MeshFilter>().sharedMesh = outerMesh;
+                    outerGo.AddComponent<MeshRenderer>();
+
+                    var settingsGo = new GameObject("Settings");
+                    settingsGo.transform.SetParent(avatar.transform, false);
+                    var comp = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                    comp.AutoAdjustEnabled = false;
+                    comp.AvoidLayerClipping = true;
+                    comp.RefreshEntries();
+                    foreach (var entry in comp.Entries)
+                    {
+                        var targetGo = entry.RendererObjectReference.Get(comp)!;
+                        entry.Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                        var opts = MeshSimplifierOptions.Default;
+                        opts.FaQem.MaxSurfaceDeviation = 0.004f;
+                        entry.Options = opts;
+                        if (targetGo.name == innerName)
+                        {
+                            entry.DisableProtections = disableInnerProtections;
+                            entry.TargetTriangleCount = 260;
+                        }
+                        else
+                        {
+                            entry.TargetTriangleCount = 260;
+                        }
+                    }
+                }
+
+                Setup(avatarHairObs, "Hair_back", disableInnerProtections: false);
+                Setup(avatarDisabledObs, "UnderBody", disableInnerProtections: true);
+                Setup(avatarProtectedObs, "InnerBlouse", disableInnerProtections: false);
+
+                NdmfPlugin.MeshMeasured += onMeasured;
+                var simplify = typeof(NdmfPlugin).GetMethod("Simplify", BindingFlags.NonPublic | BindingFlags.Static)!;
+                simplify.Invoke(null, new object[] { new nadena.dev.ndmf.BuildContext(avatarHairObs, null, false) });
+                simplify.Invoke(null, new object[] { new nadena.dev.ndmf.BuildContext(avatarDisabledObs, null, false) });
+                simplify.Invoke(null, new object[] { new nadena.dev.ndmf.BuildContext(avatarProtectedObs, null, false) });
+
+                Assert.IsNull(capturedHair?.PerVertexDeviationLimits,
+                    "Hair-role renderers must not act as tight proximity obstacles against outer coats.");
+                Assert.IsNull(capturedHairTarget?.PerVertexDeviationLimits,
+                    "Hair-role renderers must not receive tight garment proximity caps.");
+                Assert.IsNull(capturedDisabled?.PerVertexDeviationLimits,
+                    "Renderers with DisableProtections=true must not act as tight proximity obstacles.");
+                Assert.IsNotNull(capturedProtected?.PerVertexDeviationLimits,
+                    "Protected inner garments must continue to constrain neighboring outer garments.");
+                Assert.That(capturedProtected!.PerVertexDeviationLimits!.ConstrainedCount, Is.EqualTo(outerMesh.vertexCount));
+            }
+            finally
+            {
+                NdmfPlugin.MeshMeasured -= onMeasured;
+                foreach (var root in new[] { avatarHairObs, avatarDisabledObs, avatarProtectedObs })
+                {
+                    if (root == null) continue;
+                    foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+                    {
+                        if (mf.sharedMesh != null && mf.sharedMesh != innerMesh && mf.sharedMesh != outerMesh && !EditorUtility.IsPersistent(mf.sharedMesh))
+                            Object.DestroyImmediate(mf.sharedMesh);
+                    }
+                    Object.DestroyImmediate(root);
+                }
+                Object.DestroyImmediate(innerMesh);
+                Object.DestroyImmediate(outerMesh);
             }
         }
     }

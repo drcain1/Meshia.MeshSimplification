@@ -363,12 +363,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             }
                             var anyLayerProximity = false;
                             var layerComputeMask = new bool[renderers.Count];
+                            object? layerRoleContext = null;
+                            var excludedHair = new bool[renderers.Count];
+                            for (var ri = 0; ri < renderers.Count; ri++)
+                            {
+                                excludedHair[ri] = LayerProximityProtection.IsExcludedFromLayerProximity(
+                                    context.AvatarRootObject, renderers[ri], ref layerRoleContext);
+                            }
                             foreach (var work in works)
                             {
                                 if (work.AvoidLayerClipping &&
                                     !work.Options.AllowUnsafeGeometry &&
                                     work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                                    indexByRenderer.TryGetValue(work.Renderer, out var index))
+                                    indexByRenderer.TryGetValue(work.Renderer, out var index) &&
+                                    !excludedHair[index])
                                 {
                                     layerComputeMask[index] = true;
                                     anyLayerProximity = true;
@@ -376,7 +384,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             }
                             if (anyLayerProximity)
                             {
-                                var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask);
+                                // Exclude meshes whose user explicitly disabled protections (AllowUnsafeGeometry,
+                                // e.g., hidden body/underwear layers) and loose Hair cards from acting as tight
+                                // proximity obstacles against visible outer garments.
+                                var layerObstacleMask = new bool[renderers.Count];
+                                for (var ri = 0; ri < renderers.Count; ri++)
+                                {
+                                    var r = renderers[ri];
+                                    var unsafeObstacle = workByRenderer.TryGetValue(r, out var workEntry) &&
+                                        workEntry.Options.AllowUnsafeGeometry;
+                                    layerObstacleMask[ri] = !unsafeObstacle &&
+                                        !excludedHair[ri] &&
+                                        r.gameObject.activeInHierarchy &&
+                                        r.enabled &&
+                                        !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
+                                }
+                                var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask, layerObstacleMask);
                                 foreach (var work in works)
                                 {
                                     if (work.AvoidLayerClipping &&

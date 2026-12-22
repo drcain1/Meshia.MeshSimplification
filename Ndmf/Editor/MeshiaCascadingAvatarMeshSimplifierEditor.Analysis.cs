@@ -617,53 +617,70 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     {
                         if (Target.AvoidLayerClipping)
                         {
-                            var siblingRenderers = new List<Renderer>();
-                            var siblingMeshes = new List<Mesh>();
-                            var computeMask = new List<bool>();
-                            var extraPreparations = new List<CutMeshPreparation>();
-                            var selfIdx = -1;
-                            try
+                            object? layerRoleContext = null;
+                            if (!LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, renderer, ref layerRoleContext))
                             {
-                                foreach (var sibling in avatarRoot.GetComponentsInChildren<Renderer>(true))
+                                var siblingRenderers = new List<Renderer>();
+                                var siblingMeshes = new List<Mesh>();
+                                var computeMask = new List<bool>();
+                                var obstacleMask = new List<bool>();
+                                var extraPreparations = new List<CutMeshPreparation>();
+                                var unsafeRenderers = new HashSet<Renderer>();
+                                foreach (var siblingEntry in Target.Entries)
                                 {
-                                    if (sibling == null || sibling is not (MeshRenderer or SkinnedMeshRenderer)) continue;
-                                    if (RendererUtility.IsEditorOnlyInHierarchy(sibling.gameObject)) continue;
-                                    Mesh? siblingMesh;
-                                    if (sibling == renderer)
-                                    {
-                                        siblingMesh = sourceCopy;
-                                    }
-                                    else
-                                    {
-                                        var rawSiblingMesh = RendererUtility.GetMesh(sibling);
-                                        if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
-                                        var siblingPrepared = CutMeshPreparation.Prepare(
-                                            sibling,
-                                            rawSiblingMesh,
-                                            new MeshSimplificationTarget
-                                            {
-                                                Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
-                                                Value = rawSiblingMesh.GetTriangleCount(),
-                                            },
-                                            MeshSimplifierOptions.Default);
-                                        extraPreparations.Add(siblingPrepared);
-                                        siblingMesh = siblingPrepared.Mesh;
-                                    }
-                                    if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
-                                    if (sibling == renderer) selfIdx = siblingRenderers.Count;
-                                    siblingRenderers.Add(sibling);
-                                    siblingMeshes.Add(siblingMesh);
-                                    computeMask.Add(sibling == renderer);
+                                    if (siblingEntry == null || !siblingEntry.Enabled) continue;
+                                    if (!siblingEntry.DisableProtections && !siblingEntry.Options.AllowUnsafeGeometry) continue;
+                                    var siblingEntryRenderer = siblingEntry.GetTargetRenderer(Target);
+                                    if (siblingEntryRenderer != null) unsafeRenderers.Add(siblingEntryRenderer);
                                 }
-                                if (selfIdx >= 0 && siblingRenderers.Count > 1)
+                                var selfIdx = -1;
+                                try
                                 {
-                                    var calculated = LayerProximityProtection.Calculate(siblingRenderers, siblingMeshes, computeMask);
-                                    layerLimits = calculated[selfIdx];
+                                    foreach (var sibling in avatarRoot.GetComponentsInChildren<Renderer>(true))
+                                    {
+                                        if (sibling == null || sibling is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                                        if (RendererUtility.IsEditorOnlyInHierarchy(sibling.gameObject)) continue;
+                                        var siblingExcludedHair = sibling != renderer &&
+                                            LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, sibling, ref layerRoleContext);
+                                        if (siblingExcludedHair) continue;
+                                        Mesh? siblingMesh;
+                                        if (sibling == renderer)
+                                        {
+                                            siblingMesh = sourceCopy;
+                                        }
+                                        else
+                                        {
+                                            var rawSiblingMesh = RendererUtility.GetMesh(sibling);
+                                            if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
+                                            var siblingPrepared = CutMeshPreparation.Prepare(
+                                                sibling,
+                                                rawSiblingMesh,
+                                                new MeshSimplificationTarget
+                                                {
+                                                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                                                    Value = rawSiblingMesh.GetTriangleCount(),
+                                                },
+                                                MeshSimplifierOptions.Default);
+                                            extraPreparations.Add(siblingPrepared);
+                                            siblingMesh = siblingPrepared.Mesh;
+                                        }
+                                        if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
+                                        if (sibling == renderer) selfIdx = siblingRenderers.Count;
+                                        siblingRenderers.Add(sibling);
+                                        siblingMeshes.Add(siblingMesh);
+                                        computeMask.Add(sibling == renderer);
+                                        obstacleMask.Add(sibling.gameObject.activeInHierarchy && sibling.enabled && !unsafeRenderers.Contains(sibling));
+                                    }
+                                    if (selfIdx >= 0 && siblingRenderers.Count > 1)
+                                    {
+                                        var calculated = LayerProximityProtection.Calculate(siblingRenderers, siblingMeshes, computeMask, obstacleMask);
+                                        layerLimits = calculated[selfIdx];
+                                    }
                                 }
-                            }
-                            finally
-                            {
-                                foreach (var extraPrep in extraPreparations) extraPrep.Dispose();
+                                finally
+                                {
+                                    foreach (var extraPrep in extraPreparations) extraPrep.Dispose();
+                                }
                             }
                         }
                         if (Target.PoseAwareJointSimplification)

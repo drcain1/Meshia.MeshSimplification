@@ -146,8 +146,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 // remain valid until their observations, upstream geometry, visibility, pose, or per-renderer eligibility change.
                 var usesLayerProximity = UsesLayerProximity(context, group);
                 var usesPoseAwareJoints = UsesPoseAwareJoints(context, group);
+                var excludedHair = new bool[pairs.Length];
+                if (usesLayerProximity && pairs.Length > 0)
+                {
+                    var avatarRoot = pairs[0].Item1 != null ? context.GetAvatarRoot(pairs[0].Item1.gameObject) : null;
+                    object? layerRoleContext = null;
+                    for (var i = 0; i < pairs.Length; i++)
+                    {
+                        excludedHair[i] = LayerProximityProtection.IsExcludedFromLayerProximity(
+                            avatarRoot, renderers[i], ref layerRoleContext);
+                    }
+                }
                 var activeObstacles = usesLayerProximity
-                    ? renderers.Select(r => r != null && r.gameObject.activeInHierarchy && r.enabled && !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject)).ToArray()
+                    ? renderers.Select((r, idx) => r != null && r.gameObject.activeInHierarchy && r.enabled &&
+                        !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject) &&
+                        !excludedHair[idx] &&
+                        !(settings[idx].Selected && settings[idx].Options.AllowUnsafeGeometry)).ToArray()
                     : Array.Empty<bool>();
                 var needLayerMask = new bool[pairs.Length];
                 var needPoseMask = new bool[pairs.Length];
@@ -157,7 +171,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     // Check effective target kind (considering Protected Areas on non-FA-QEM algorithms).
                     var isFaQem = settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
                     if (!isFaQem) continue;
-                    needLayerMask[i] = usesLayerProximity && UsesLayerProximityForRenderer(context, group, renderers[i]);
+                    needLayerMask[i] = usesLayerProximity && !excludedHair[i] && UsesLayerProximityForRenderer(context, group, renderers[i]);
                     needPoseMask[i] = usesPoseAwareJoints && UsesPoseAwareJointsForRenderer(context, group, renderers[i]);
                 }
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
