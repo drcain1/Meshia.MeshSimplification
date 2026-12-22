@@ -1539,8 +1539,8 @@ msgstr "分割された UV・法線シームのペアを同時に折りたたむ
 msgid "Avoid clipping between layers"
 msgstr "重ね着の貫通を防止"
 
-msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
-msgstr "他の有効なアバターメッシュと 4 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を引き締め、密着した重ね着の貫通を抑えます。"
+msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 3 mm, reducing poke-through on tight layered outfits."
+msgstr "他の有効なアバターメッシュと 3 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を引き締め、密着した重ね着の貫通を抑えます。"
 
 msgid "Pose-aware joint simplification"
 msgstr "ポーズ考慮の関節軽量化"

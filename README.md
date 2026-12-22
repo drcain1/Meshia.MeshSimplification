@@ -134,7 +134,7 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 
 - **Preserve Border Edges** helps keep open edges such as hems, necklines, and hair-card outlines intact. **Lock Coincident Split Vertices** helps prevent cracks at split seams. Both start on. Under **FA-QEM Options**, **Allow Synchronized Seam Collapse** lets FA-QEM collapse coincident UV/normal seam partners together without opening cracks while keeping true open borders protected.
 - **Maximum Surface Deviation** limits movement away from the original surface. Start at **0.0005** if a mesh develops holes or dents. Smaller positive values protect more; larger values allow more change. **0 disables this limit.** Values are relative to each mesh's size, so one value will not suit every mesh.
-- **Avoid clipping between layers** (under **Advanced options**; enabled by default for new components) measures world-space gaps to neighboring active avatar meshes and automatically tightens FA-QEM surface deviation per vertex wherever layers sit within 4 mm, reducing poke-through on tight layered outfits.
+- **Avoid clipping between layers** (under **Advanced options**; enabled by default for new components) measures world-space gaps to neighboring active avatar meshes and automatically tightens FA-QEM surface deviation per vertex wherever layers sit within 3 mm, reducing poke-through on tight layered outfits.
 - **Pose-aware joint simplification** (under **Advanced options**; enabled by default for new components) samples representative bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers, and FA-QEM also accounts for non-zero rest blendshapes active on the renderer.
 - **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
 - **Non-Read/Write meshes** are supported automatically in the Unity Editor and NDMF pipeline without requiring `Read/Write Enabled` on imported FBX assets.
@@ -291,7 +291,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 - **境界エッジを保持** は、裾・襟ぐり・板状の髪などの開いた境界を保ちます。**同じ位置にある分離頂点の固定** は、分離したシームに亀裂ができるのを抑えます。どちらも初期値はオンです。**FA-QEM 設定** の **シームの同期折りたたみを有効化** を使うと、真の開放境界を守ったまま UV・法線シームのペアを隙間なく同時に折りたためます。
 - **元の表面からのずれの上限（Maximum Surface Deviation）** は、元の表面からの移動を制限します。穴やへこみができる場合は **0.0005** を目安にしてください。小さい正の値ほど厳しく、大きい値ほど変化を許容します。**0 は制限なし**です。メッシュの大きさに対する比率なので、同じ値がすべてのメッシュに適するわけではありません。
-- **重ね着の貫通を防止**（**詳細設定**内、新規コンポーネントでは既定オン）は、他の有効なアバターメッシュと 4 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を自動で引き締め、密着した重ね着の貫通を抑えます。
+- **重ね着の貫通を防止**（**詳細設定**内、新規コンポーネントでは既定オン）は、他の有効なアバターメッシュと 3 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を自動で引き締め、密着した重ね着の貫通を抑えます。
 - **ポーズ考慮の関節軽量化**（**詳細設定**内、新規コンポーネントでは既定オン）は、肘・膝・手首・股関節・指などを曲げた代表的なヒューマノイドポーズを参照して FA-QEM の辺の折りたたみを誘導します。また、レンダラー上で有効になっている 0 以外のブレンドシェイプ形状も自動で考慮します。
 - **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
 - **Read/Write 無効メッシュ** も、Unity エディターおよび NDMF ビルド上で FBX の `Read/Write` をオンにすることなく自動で処理できます。

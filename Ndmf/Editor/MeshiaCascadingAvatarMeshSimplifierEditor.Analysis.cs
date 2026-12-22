@@ -625,14 +625,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 var computeMask = new List<bool>();
                                 var obstacleMask = new List<bool>();
                                 var extraPreparations = new List<CutMeshPreparation>();
-                                var unsafeRenderers = new HashSet<Renderer>();
-                                foreach (var siblingEntry in Target.Entries)
-                                {
-                                    if (siblingEntry == null || !siblingEntry.Enabled) continue;
-                                    if (!siblingEntry.DisableProtections && !siblingEntry.Options.AllowUnsafeGeometry) continue;
-                                    var siblingEntryRenderer = siblingEntry.GetTargetRenderer(Target);
-                                    if (siblingEntryRenderer != null) unsafeRenderers.Add(siblingEntryRenderer);
-                                }
+                                var unsafeRenderers = LayerProximityProtection.CollectUnsafeObstacleRenderers(avatarRoot);
                                 var selfIdx = -1;
                                 try
                                 {

@@ -147,21 +147,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 var usesLayerProximity = UsesLayerProximity(context, group);
                 var usesPoseAwareJoints = UsesPoseAwareJoints(context, group);
                 var excludedHair = new bool[pairs.Length];
+                HashSet<Renderer>? unsafeObstacles = null;
                 if (usesLayerProximity && pairs.Length > 0)
                 {
                     var avatarRoot = pairs[0].Item1 != null ? context.GetAvatarRoot(pairs[0].Item1.gameObject) : null;
                     object? layerRoleContext = null;
                     for (var i = 0; i < pairs.Length; i++)
                     {
+                        LayerProximityProtection.ObserveHairClassification(context, avatarRoot, renderers[i]);
                         excludedHair[i] = LayerProximityProtection.IsExcludedFromLayerProximity(
                             avatarRoot, renderers[i], ref layerRoleContext);
                     }
+                    unsafeObstacles = LayerProximityProtection.CollectUnsafeObstacleRenderers(avatarRoot, context);
                 }
                 var activeObstacles = usesLayerProximity
                     ? renderers.Select((r, idx) => r != null && r.gameObject.activeInHierarchy && r.enabled &&
                         !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject) &&
                         !excludedHair[idx] &&
-                        !(settings[idx].Selected && settings[idx].Options.AllowUnsafeGeometry)).ToArray()
+                        !(unsafeObstacles != null && unsafeObstacles.Contains(r))).ToArray()
                     : Array.Empty<bool>();
                 var needLayerMask = new bool[pairs.Length];
                 var needPoseMask = new bool[pairs.Length];
@@ -198,9 +201,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     {
                         setting.Options = CutOverlapProtection.ApplyResolved(setting.Options, prepared.Protections[i]);
                         var activeShapes = ActiveBlendShapeWeights.FromRenderer(pairs[i].Item2, prepared.Inputs[i].Mesh);
-                        var layerLimits = usesLayerProximity &&
-                            !setting.Options.AllowUnsafeGeometry &&
-                            UsesLayerProximityForRenderer(context, group, renderers[i]) &&
+                        var layerLimits = needLayerMask[i] &&
                             prepared.LayerDeviationLimits != null && i < prepared.LayerDeviationLimits.Length
                             ? prepared.LayerDeviationLimits[i]
                             : null;

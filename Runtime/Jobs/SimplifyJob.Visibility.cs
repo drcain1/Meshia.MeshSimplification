@@ -78,13 +78,14 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        readonly bool IsVisibilityCollapseValid(int a, int b, float3 position)
+        readonly bool IsVisibilityCollapseValid(int a, int b, float3 position, bool preserveVertexAAttributes = false)
         {
             if (!HasVisibilityBones || VertexBlendIndicesBuffer.Length == 0) return true;
             if (VertexPositionBuffer.Length == 0) return false;
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             if (dimension <= 0 || dimension > 32 || VertexBlendWeightBuffer.Length != VertexBlendIndicesBuffer.Length) return false;
             if (!SameVertexVisibility(a, b, dimension)) return false;
+            if (preserveVertexAAttributes) return true;
             var ia = VertexBlendIndicesBuffer.AsSpan().Slice(a * dimension, dimension);
             var ib = VertexBlendIndicesBuffer.AsSpan().Slice(b * dimension, dimension);
             var wa = VertexBlendWeightBuffer.AsSpan().Slice(a * dimension, dimension);

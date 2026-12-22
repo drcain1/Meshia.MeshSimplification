@@ -361,55 +361,81 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     indexByRenderer.TryGetValue(work.Renderer, out var index))
                                     work.Options = CutOverlapProtection.ApplyResolved(work.Options, masks[index]);
                             }
-                            var anyLayerProximity = false;
-                            var layerComputeMask = new bool[renderers.Count];
-                            object? layerRoleContext = null;
-                            var excludedHair = new bool[renderers.Count];
-                            for (var ri = 0; ri < renderers.Count; ri++)
-                            {
-                                excludedHair[ri] = LayerProximityProtection.IsExcludedFromLayerProximity(
-                                    context.AvatarRootObject, renderers[ri], ref layerRoleContext);
-                            }
+                            var anyLayerProximityRequested = false;
                             foreach (var work in works)
                             {
                                 if (work.AvoidLayerClipping &&
                                     !work.Options.AllowUnsafeGeometry &&
-                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                                    indexByRenderer.TryGetValue(work.Renderer, out var index) &&
-                                    !excludedHair[index])
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
                                 {
-                                    layerComputeMask[index] = true;
-                                    anyLayerProximity = true;
+                                    anyLayerProximityRequested = true;
+                                    break;
                                 }
                             }
-                            if (anyLayerProximity)
+                            if (anyLayerProximityRequested)
                             {
-                                // Exclude meshes whose user explicitly disabled protections (AllowUnsafeGeometry,
-                                // e.g., hidden body/underwear layers) and loose Hair cards from acting as tight
-                                // proximity obstacles against visible outer garments.
-                                var layerObstacleMask = new bool[renderers.Count];
-                                for (var ri = 0; ri < renderers.Count; ri++)
-                                {
-                                    var r = renderers[ri];
-                                    var unsafeObstacle = workByRenderer.TryGetValue(r, out var workEntry) &&
-                                        workEntry.Options.AllowUnsafeGeometry;
-                                    layerObstacleMask[ri] = !unsafeObstacle &&
-                                        !excludedHair[ri] &&
-                                        r.gameObject.activeInHierarchy &&
-                                        r.enabled &&
-                                        !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
-                                }
-                                var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask, layerObstacleMask);
+                                var anyLayerProximity = false;
+                                var layerComputeMask = new bool[renderers.Count];
+                                var excludedHair = new bool[renderers.Count];
+                                var hairEvaluated = new bool[renderers.Count];
+                                object? layerRoleContext = null;
                                 foreach (var work in works)
                                 {
                                     if (work.AvoidLayerClipping &&
                                         !work.Options.AllowUnsafeGeometry &&
                                         work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                                        indexByRenderer.TryGetValue(work.Renderer, out var index) &&
-                                        proximityLimits[index] is { HasAnyLimit: true } limits)
+                                        indexByRenderer.TryGetValue(work.Renderer, out var index))
                                     {
-                                        work.FaQemInputs = FaQemInputs.Normalize(
-                                            (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(limits));
+                                        if (!hairEvaluated[index])
+                                        {
+                                            excludedHair[index] = LayerProximityProtection.IsExcludedFromLayerProximity(
+                                                context.AvatarRootObject, renderers[index], ref layerRoleContext);
+                                            hairEvaluated[index] = true;
+                                        }
+                                        if (!excludedHair[index])
+                                        {
+                                            layerComputeMask[index] = true;
+                                            anyLayerProximity = true;
+                                        }
+                                    }
+                                }
+                                if (anyLayerProximity)
+                                {
+                                    // Exclude meshes whose effective simplifier configuration disables protections
+                                    // (AllowUnsafeGeometry/DisableProtections, e.g., hidden body/underwear layers) and
+                                    // loose Hair cards from acting as tight proximity obstacles against visible garments.
+                                    var unsafeObstacles = LayerProximityProtection.CollectUnsafeObstacleRenderers(context.AvatarRootObject);
+                                    var layerObstacleMask = new bool[renderers.Count];
+                                    for (var ri = 0; ri < renderers.Count; ri++)
+                                    {
+                                        var r = renderers[ri];
+                                        if (!r.gameObject.activeInHierarchy || !r.enabled ||
+                                            RendererUtility.IsEditorOnlyInHierarchy(r.gameObject) ||
+                                            unsafeObstacles.Contains(r))
+                                        {
+                                            continue;
+                                        }
+                                        if (!hairEvaluated[ri])
+                                        {
+                                            excludedHair[ri] = LayerProximityProtection.IsExcludedFromLayerProximity(
+                                                context.AvatarRootObject, r, ref layerRoleContext);
+                                            hairEvaluated[ri] = true;
+                                        }
+                                        layerObstacleMask[ri] = !excludedHair[ri];
+                                    }
+                                    var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask, layerObstacleMask);
+                                    foreach (var work in works)
+                                    {
+                                        if (work.AvoidLayerClipping &&
+                                            !work.Options.AllowUnsafeGeometry &&
+                                            work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                            indexByRenderer.TryGetValue(work.Renderer, out var index) &&
+                                            layerComputeMask[index] &&
+                                            proximityLimits[index] is { HasAnyLimit: true } limits)
+                                        {
+                                            work.FaQemInputs = FaQemInputs.Normalize(
+                                                (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(limits));
+                                        }
                                     }
                                 }
                             }

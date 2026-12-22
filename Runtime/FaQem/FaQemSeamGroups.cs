@@ -1,6 +1,7 @@
 using System;
 using Unity.Collections;
 using Unity.Mathematics;
+using UnityEngine;
 
 namespace MeshiaKai.MeshSimplification
 {
@@ -25,19 +26,22 @@ namespace MeshiaKai.MeshSimplification
         public NativeArray<byte> GroupLocked;
         public NativeArray<byte> GroupStayOnly;
         public NativeParallelMultiHashMap<int, int> GroupMembers;
+        public NativeArray<int> TriangleSubMesh;
+        public NativeArray<int> VertexSubMesh;
 
         private struct BoundaryHalfEdge
         {
             public int A;
             public int B;
+            public int SubMesh;
             public float3 Normal;
         }
 
         public FaQemSeamGroups(
+            Mesh.MeshData mesh,
             NativeArray<float3> positions,
             NativeArray<float4> normals,
             NativeArray<float4> texCoords,
-            NativeArray<uint> subMeshIndices,
             NativeArray<int3> triangles,
             NativeBitArray discardedVertex,
             NativeBitArray discardedTriangle,
@@ -60,9 +64,13 @@ namespace MeshiaKai.MeshSimplification
                 GroupLocked = new NativeArray<byte>(0, Allocator.Temp);
                 GroupStayOnly = new NativeArray<byte>(0, Allocator.Temp);
                 GroupMembers = new NativeParallelMultiHashMap<int, int>(0, Allocator.Temp);
+                TriangleSubMesh = new NativeArray<int>(0, Allocator.Temp);
+                VertexSubMesh = new NativeArray<int>(0, Allocator.Temp);
                 return;
             }
 
+            TriangleSubMesh = BuildTriangleSubMeshMap(mesh, triangles.Length);
+            VertexSubMesh = BuildVertexSubMeshMap(vertexCount, triangles, discardedTriangle, TriangleSubMesh);
             GroupId = new NativeArray<int>(vertexCount, Allocator.Temp);
             for (var i = 0; i < vertexCount; i++) GroupId[i] = -1;
 
@@ -159,7 +167,7 @@ namespace MeshiaKai.MeshSimplification
                     var ca = Find(clusterParent, a);
                     var cb = Find(clusterParent, b);
                     if (ca == cb) continue;
-                    var he = new BoundaryHalfEdge { A = a, B = b, Normal = normal };
+                    var he = new BoundaryHalfEdge { A = a, B = b, SubMesh = TriangleSubMesh[ti], Normal = normal };
                     halfEdgeMap.Add(new int2(ca, cb), he);
                     halfEdges.Add(he);
                 }
@@ -167,7 +175,6 @@ namespace MeshiaKai.MeshSimplification
 
             var hasNormals = normals.Length == vertexCount;
             var hasTexCoords = texCoords.Length == vertexCount;
-            var hasSubMeshes = subMeshIndices.Length == vertexCount;
 
             // Link coincident vertices ONLY when they share opposite-direction seam half-edges on smooth,
             // same-material sheets (rejecting 90-degree solidified rims, sharp creases, and submesh borders).
@@ -182,9 +189,8 @@ namespace MeshiaKai.MeshSimplification
                 foreach (var twin in halfEdgeMap.GetValuesForKey(reverseKey))
                 {
                     if (twin.A == he.B || twin.B == he.A) continue;
+                    if (he.SubMesh != twin.SubMesh) continue;
                     if (math.dot(he.Normal, twin.Normal) <= MinSeamNormalDot) continue;
-                    if (hasSubMeshes && (subMeshIndices[he.A] != subMeshIndices[twin.B] || subMeshIndices[he.B] != subMeshIndices[twin.A]))
-                        continue;
                     if (hasNormals &&
                         (!AreVertexNormalsCompatible(normals[he.A].xyz, normals[twin.B].xyz) ||
                          !AreVertexNormalsCompatible(normals[he.B].xyz, normals[twin.A].xyz)))
@@ -226,8 +232,8 @@ namespace MeshiaKai.MeshSimplification
             GroupLocked = new NativeArray<byte>(math.max(0, groupCount), Allocator.Temp, NativeArrayOptions.ClearMemory);
             GroupStayOnly = new NativeArray<byte>(math.max(0, groupCount), Allocator.Temp, NativeArrayOptions.ClearMemory);
             GroupMembers = new NativeParallelMultiHashMap<int, int>(math.max(1, groupCount * 3), Allocator.Temp);
-            using var groupSubMesh = new NativeArray<uint>(math.max(1, groupCount), Allocator.Temp, NativeArrayOptions.ClearMemory);
-            using var groupHasSubMesh = new NativeArray<byte>(math.max(1, groupCount), Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var groupSubMesh = new NativeArray<int>(math.max(1, groupCount), Allocator.Temp);
+            for (var g = 0; g < groupSubMesh.Length; g++) groupSubMesh.ElementAt(g) = -1;
 
             for (var v = 0; v < vertexCount; v++)
             {
@@ -248,17 +254,18 @@ namespace MeshiaKai.MeshSimplification
                     {
                         GroupLocked[g] = 1;
                     }
-                    if (hasSubMeshes)
+                    var vSubMesh = VertexSubMesh[v];
+                    if (vSubMesh < 0)
                     {
-                        if (groupHasSubMesh[g] == 0)
-                        {
-                            groupSubMesh.ElementAt(g) = subMeshIndices[v];
-                            groupHasSubMesh.ElementAt(g) = 1;
-                        }
-                        else if (groupSubMesh[g] != subMeshIndices[v])
-                        {
-                            GroupLocked[g] = 1;
-                        }
+                        GroupLocked[g] = 1;
+                    }
+                    else if (groupSubMesh[g] < 0)
+                    {
+                        groupSubMesh.ElementAt(g) = vSubMesh;
+                    }
+                    else if (groupSubMesh[g] != vSubMesh)
+                    {
+                        GroupLocked[g] = 1;
                     }
                 }
             }
@@ -355,6 +362,52 @@ namespace MeshiaKai.MeshSimplification
             if (GroupLocked.IsCreated) GroupLocked.Dispose();
             if (GroupStayOnly.IsCreated) GroupStayOnly.Dispose();
             if (GroupMembers.IsCreated) GroupMembers.Dispose();
+            if (TriangleSubMesh.IsCreated) TriangleSubMesh.Dispose();
+            if (VertexSubMesh.IsCreated) VertexSubMesh.Dispose();
+        }
+
+        public readonly bool HasSubMeshMismatch(
+            int a,
+            int b,
+            NativeBitArray discardedTriangle,
+            NativeParallelMultiHashMap<int, int> vertexContainingTriangles)
+        {
+            if (!VertexSubMesh.IsCreated || (uint)a >= (uint)VertexSubMesh.Length || (uint)b >= (uint)VertexSubMesh.Length)
+                return false;
+            var sa = VertexSubMesh[a];
+            var sb = VertexSubMesh[b];
+            if (sa >= 0 && sb >= 0) return sa != sb;
+            if (sa >= 0 || sb >= 0) return true;
+            // Both vertices touch multiple submeshes (-2): verify exact active submesh set equality.
+            foreach (var ti in vertexContainingTriangles.GetValuesForKey(a))
+            {
+                if (discardedTriangle.IsSet(ti)) continue;
+                var sm = TriangleSubMesh[ti];
+                if (!VertexHasActiveSubMesh(b, sm, discardedTriangle, vertexContainingTriangles))
+                    return true;
+            }
+            foreach (var ti in vertexContainingTriangles.GetValuesForKey(b))
+            {
+                if (discardedTriangle.IsSet(ti)) continue;
+                var sm = TriangleSubMesh[ti];
+                if (!VertexHasActiveSubMesh(a, sm, discardedTriangle, vertexContainingTriangles))
+                    return true;
+            }
+            return false;
+        }
+
+        private readonly bool VertexHasActiveSubMesh(
+            int vertex,
+            int subMesh,
+            NativeBitArray discardedTriangle,
+            NativeParallelMultiHashMap<int, int> vertexContainingTriangles)
+        {
+            foreach (var ti in vertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (!discardedTriangle.IsSet(ti) && TriangleSubMesh[ti] == subMesh)
+                    return true;
+            }
+            return false;
         }
 
         public readonly bool IsWeldedSeamVertex(int vertex)
@@ -370,8 +423,7 @@ namespace MeshiaKai.MeshSimplification
             NativeArray<float3> positions,
             NativeArray<int3> triangles,
             NativeBitArray discardedTriangle,
-            NativeParallelMultiHashMap<int, int> vertexContainingTriangles,
-            NativeArray<uint> subMeshIndices)
+            NativeParallelMultiHashMap<int, int> vertexContainingTriangles)
         {
             if (!HasGroups) return false;
             var ga = GroupId[a];
@@ -379,21 +431,20 @@ namespace MeshiaKai.MeshSimplification
             if (ga < 0 || gb < 0 || ga == gb || GroupLocked[ga] != 0 || GroupLocked[gb] != 0)
                 return false;
 
-            if (!TryGetUniqueBoundaryHalfEdge(a, b, positions, triangles, discardedTriangle, vertexContainingTriangles, out var dir1, out var normal1))
+            if (!TryGetUniqueBoundaryHalfEdge(a, b, positions, triangles, discardedTriangle, vertexContainingTriangles, out var tri1, out var dir1, out var normal1))
                 return false;
+            var subMesh1 = TriangleSubMesh[tri1];
 
-            var hasSubMeshes = subMeshIndices.Length == positions.Length;
             foreach (var a2 in GroupMembers.GetValuesForKey(ga))
             {
                 if (a2 == a) continue;
                 foreach (var b2 in GroupMembers.GetValuesForKey(gb))
                 {
                     if (b2 == b) continue;
-                    if (hasSubMeshes && (subMeshIndices[a] != subMeshIndices[a2] || subMeshIndices[b] != subMeshIndices[b2]))
+                    if (!TryGetUniqueBoundaryHalfEdge(a2, b2, positions, triangles, discardedTriangle, vertexContainingTriangles, out var tri2, out var dir2, out var normal2))
                         continue;
-                    if (!TryGetUniqueBoundaryHalfEdge(a2, b2, positions, triangles, discardedTriangle, vertexContainingTriangles, out var dir2, out var normal2))
-                        continue;
-                    // True welded seam counterparts must be single-face boundary half-edges
+                    if (TriangleSubMesh[tri2] != subMesh1) continue;
+                    // True welded seam counterparts must be single-face boundary half-edges on the same submesh
                     // with opposing winding direction (dir1 == -dir2) and smooth face normals.
                     if (dir1 == -dir2 && math.dot(normal1, normal2) > MinSeamNormalDot)
                     {
@@ -412,12 +463,13 @@ namespace MeshiaKai.MeshSimplification
             NativeArray<int3> triangles,
             NativeBitArray discardedTriangle,
             NativeParallelMultiHashMap<int, int> vertexContainingTriangles,
+            out int foundTriangle,
             out int direction,
             out float3 normal)
         {
+            foundTriangle = -1;
             direction = 0;
             normal = default;
-            var foundTriangle = -1;
             foreach (var ti in vertexContainingTriangles.GetValuesForKey(a))
             {
                 if (discardedTriangle.IsSet(ti)) continue;
@@ -452,7 +504,6 @@ namespace MeshiaKai.MeshSimplification
             NativeArray<int3> triangles,
             NativeBitArray discardedTriangle,
             NativeParallelMultiHashMap<int, int> vertexContainingTriangles,
-            NativeArray<uint> subMeshIndices,
             out FixedList128Bytes<int2> pairs)
         {
             pairs = default;
@@ -525,7 +576,7 @@ namespace MeshiaKai.MeshSimplification
 
                 if (matchedStay < 0 || (usedStayMask & (1u << matchedStaySlot)) != 0)
                     return false;
-                if (!IsSeamEdge(matchedStay, p, positions, triangles, discardedTriangle, vertexContainingTriangles, subMeshIndices))
+                if (!IsSeamEdge(matchedStay, p, positions, triangles, discardedTriangle, vertexContainingTriangles))
                     return false;
                 usedStayMask |= 1u << matchedStaySlot;
                 pairs.Add(new int2(matchedStay, p));
@@ -558,6 +609,53 @@ namespace MeshiaKai.MeshSimplification
             if (g < 0) return;
             GroupMembers.Remove(g, vertex);
             GroupId[vertex] = -1;
+        }
+
+        private static NativeArray<int> BuildTriangleSubMeshMap(Mesh.MeshData mesh, int triangleCount)
+        {
+            var map = new NativeArray<int>(triangleCount, Allocator.Temp);
+            for (var i = 0; i < triangleCount; i++) map[i] = 0;
+            var cursor = 0;
+            var subMeshCount = mesh.subMeshCount;
+            for (var s = 0; s < subMeshCount; s++)
+            {
+                var subMesh = mesh.GetSubMesh(s);
+                if (subMesh.topology != MeshTopology.Triangles) continue;
+                var count = subMesh.indexCount / 3;
+                var end = math.min(triangleCount, cursor + count);
+                for (; cursor < end; cursor++)
+                {
+                    map[cursor] = s;
+                }
+            }
+            return map;
+        }
+
+        private static NativeArray<int> BuildVertexSubMeshMap(
+            int vertexCount,
+            NativeArray<int3> triangles,
+            NativeBitArray discardedTriangle,
+            NativeArray<int> triangleSubMesh)
+        {
+            var map = new NativeArray<int>(vertexCount, Allocator.Temp);
+            for (var v = 0; v < vertexCount; v++) map[v] = -1;
+            for (var ti = 0; ti < triangles.Length; ti++)
+            {
+                if (discardedTriangle.IsSet(ti)) continue;
+                var s = triangleSubMesh[ti];
+                var t = triangles[ti];
+                RecordVertexSubMesh(ref map, t.x, s);
+                RecordVertexSubMesh(ref map, t.y, s);
+                RecordVertexSubMesh(ref map, t.z, s);
+            }
+            return map;
+        }
+
+        private static void RecordVertexSubMesh(ref NativeArray<int> map, int vertex, int subMesh)
+        {
+            var current = map[vertex];
+            if (current == -1) map[vertex] = subMesh;
+            else if (current != subMesh) map[vertex] = -2;
         }
 
         private static int Find(NativeArray<int> parent, int x)

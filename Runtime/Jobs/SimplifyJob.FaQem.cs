@@ -102,12 +102,16 @@ namespace MeshiaKai.MeshSimplification
                         VertexAIndex = step.A, VertexBIndex = step.B,
                         VertexAVersion = VertexVersions[step.A], VertexBVersion = VertexVersions[step.B],
                         Position = step.Position
-                    });
+                    }, preserveVertexAAttributes: step.PreserveSurvivorAttributes);
                     if (step.SolvedUv)
                     {
                         var uv = VertexTexCoord0Buffer[step.A];
                         uv.xy = step.Uv;
                         VertexTexCoord0Buffer[step.A] = uv;
+                        changed = true;
+                    }
+                    else if (step.PreserveSurvivorAttributes)
+                    {
                         changed = true;
                     }
                     pendingPairedFollowup = step.PairedWithNext;
@@ -142,7 +146,7 @@ namespace MeshiaKai.MeshSimplification
                 center, scale, !Options.AllowUnsafeGeometry,
                 VertexBlendIndicesBuffer, VertexBlendWeightBuffer);
             using var seamGroups = new FaQemSeamGroups(
-                VertexPositionBuffer, VertexNormalBuffer, VertexTexCoord0Buffer, VertexContainingSubMeshIndices,
+                Mesh, VertexPositionBuffer, VertexNormalBuffer, VertexTexCoord0Buffer,
                 Triangles, DiscardedVertex, DiscardedTriangle,
                 VertexContainingTriangles, VertexBlendIndicesBuffer, VertexBlendWeightBuffer,
                 BlendShapes, in thinShell, seamFlags, center, scale,
@@ -250,7 +254,7 @@ namespace MeshiaKai.MeshSimplification
                         var pairStay = groupPairs[pi].x;
                         var pairMove = groupPairs[pi].y;
                         var pairPos = VertexPositionBuffer[pairStay];
-                        var pairMergedDelta = displayed.Active ? PredictMergedActiveDelta(pairStay, pairMove, pairPos, activeDeltas) : default;
+                        var pairMergedDelta = displayed.Active ? activeDeltas[pairStay] : default;
                         var pairCand = new FaQemCandidate
                         {
                             A = pairStay, B = pairMove,
@@ -266,6 +270,7 @@ namespace MeshiaKai.MeshSimplification
                                 A = pairStay, B = pairMove, Position = pairPos,
                                 Uv = default, SolvedUv = false,
                                 PairedWithNext = pi < groupPairs.Length - 1,
+                                PreserveSurvivorAttributes = true,
                             });
                         }
                         seamFlags.ElementAt(pairStay) |= (byte)(seamFlags[pairMove] & FaQemCutOverlapVertex);
@@ -279,7 +284,7 @@ namespace MeshiaKai.MeshSimplification
                             VertexBVersion = VertexVersions[pairMove],
                             Position = pairPos,
                             Cost = (float)math.min(candidate.Cost, float.MaxValue),
-                        });
+                        }, preserveVertexAAttributes: true);
                         sourceQuadrics.ElementAt(pairStay) = sourceQuadrics[pairStay] + sourceQuadrics[pairMove];
                         if (displayed.Active)
                         {
@@ -598,7 +603,7 @@ namespace MeshiaKai.MeshSimplification
             foreach (var pair in incidence)
             {
                 if (pair.Value != 1) continue;
-                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles, VertexContainingSubMeshIndices))
+                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                     continue;
                 boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                 boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -731,7 +736,7 @@ namespace MeshiaKai.MeshSimplification
             foreach (var pair in incidence)
             {
                 if (pair.Value != 1) continue;
-                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles, VertexContainingSubMeshIndices))
+                if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                     continue;
                 boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                 boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -846,7 +851,7 @@ namespace MeshiaKai.MeshSimplification
                 foreach (var pair in incidence)
                 {
                     if (pair.Value != 1) continue;
-                    if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles, VertexContainingSubMeshIndices))
+                    if (seamGroups.HasGroups && seamGroups.IsSeamEdge(pair.Key.x, pair.Key.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         continue;
                     boundaryNeighbors.Add(pair.Key.x, pair.Key.y);
                     boundaryNeighbors.Add(pair.Key.y, pair.Key.x);
@@ -968,7 +973,8 @@ namespace MeshiaKai.MeshSimplification
             int vertexA,
             int vertexB,
             float3 restWorld,
-            in FaQemDisplayedShape displayed)
+            in FaQemDisplayedShape displayed,
+            bool preserveSurvivorAttributes = false)
         {
             var restCost = restQ.Evaluate(restNorm);
             if (!displayed.HasAnyExtraShape) return restCost;
@@ -976,7 +982,9 @@ namespace MeshiaKai.MeshSimplification
             var mergedDelta = float3.zero;
             if (displayed.Active)
             {
-                mergedDelta = PredictMergedActiveDelta(vertexA, vertexB, restWorld, displayed.ActiveDeltas);
+                mergedDelta = preserveSurvivorAttributes
+                    ? displayed.ActiveDeltas[vertexA]
+                    : PredictMergedActiveDelta(vertexA, vertexB, restWorld, displayed.ActiveDeltas);
                 var dispNorm = ((double3)restWorld + (double3)mergedDelta - displayed.Center) / displayed.Scale;
                 var dispCost = (displayed.Quadrics[vertexA] + displayed.Quadrics[vertexB]).Evaluate(dispNorm);
                 if (!math.isfinite(restCost) || !math.isfinite(dispCost)) return double.NaN;
@@ -989,14 +997,22 @@ namespace MeshiaKai.MeshSimplification
             var allIndices = VertexBlendIndicesBuffer.AsSpan();
             var allWeights = VertexBlendWeightBuffer.AsSpan();
             var indicesA = allIndices.Slice(vertexA * boneDim, boneDim);
-            var indicesB = allIndices.Slice(vertexB * boneDim, boneDim);
             var weightsA = allWeights.Slice(vertexA * boneDim, boneDim);
-            var weightsB = allWeights.Slice(vertexB * boneDim, boneDim);
-            var lerpFactor = ComputeLerpFactor(vertexA, vertexB, restWorld);
             Span<uint> mergedIndices = stackalloc uint[boneDim];
             Span<float> mergedWeights = stackalloc float[boneDim];
-            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
-                return double.NaN;
+            if (preserveSurvivorAttributes)
+            {
+                indicesA.CopyTo(mergedIndices);
+                weightsA.CopyTo(mergedWeights);
+            }
+            else
+            {
+                var indicesB = allIndices.Slice(vertexB * boneDim, boneDim);
+                var weightsB = allWeights.Slice(vertexB * boneDim, boneDim);
+                var lerpFactor = ComputeLerpFactor(vertexA, vertexB, restWorld);
+                if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
+                    return double.NaN;
+            }
 
             var shapedWorld = restWorld + mergedDelta;
             var poseCostSum = 0d;
@@ -1128,7 +1144,7 @@ namespace MeshiaKai.MeshSimplification
                 return false;
             if (!seamGroups.TryResolveCollapsePairs(
                     stayRep, moveRep, VertexPositionBuffer, DiscardedVertex, Triangles, DiscardedTriangle,
-                    VertexContainingTriangles, VertexContainingSubMeshIndices, out pairs))
+                    VertexContainingTriangles, out pairs))
                 return false;
 
             var totalCost = 0d;
@@ -1150,7 +1166,7 @@ namespace MeshiaKai.MeshSimplification
                 if (WillFaQemSeamVertexNormalInvert(q, p, stayWorld)) return false;
 
                 var pairQ = sourceQuadrics[q] + sourceQuadrics[p];
-                var cost = EvaluateFaQemGeometryCost(pairQ, stayNorm, q, p, stayWorld, in displayed);
+                var cost = EvaluateFaQemGeometryCost(pairQ, stayNorm, q, p, stayWorld, in displayed, preserveSurvivorAttributes: true);
                 if (settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                     cost += settings.AreaWeight * ComputeFaQemAreaCost(new int2(q, p), stayNorm, center, scale);
                 if (uvQuadrics.Length != 0)
@@ -1160,7 +1176,7 @@ namespace MeshiaKai.MeshSimplification
                     if (!math.isfinite(uvCost) || uvCost < -1e-8d) return false;
                     cost += settings.ExperimentalUvWeight * math.max(0d, uvCost);
                 }
-                if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale)) return false;
+                if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale, preserveVertexAAttributes: true)) return false;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinPenalty * skinPenalty;
                 if (!math.isfinite(cost)) return false;
@@ -1213,19 +1229,31 @@ namespace MeshiaKai.MeshSimplification
                     t.x == moveVertex ? uvStay : u0,
                     t.y == moveVertex ? uvStay : u1,
                     t.z == moveVertex ? uvStay : u2);
-                if (!math.isfinite(after) || before * after < 0d) return true;
-                if (math.abs(before) > 1e-12d && math.abs(after) < math.abs(before) * 0.05d) return true;
+                if (!math.isfinite(after) || before * after < 0d ||
+                    math.abs(after) < math.abs(before) * 0.05d) return true;
                 if (math.abs(before) < 1e-14d && math.abs(after) > 1e-14d) return true;
             }
             return false;
         }
 
+        static bool IsCornerVertexNormalInverted(float3 oldFaceN, float3 newFaceN, float3 oldVertexNormal, float3 newVertexNormal)
+        {
+            var oldLenSq = math.lengthsq(oldVertexNormal);
+            var newLenSq = math.lengthsq(newVertexNormal);
+            if (!math.isfinite(oldLenSq) || !math.isfinite(newLenSq) || oldLenSq <= 1e-12f || newLenSq <= 1e-12f)
+                return false;
+            var oldVn = oldVertexNormal * math.rsqrt(oldLenSq);
+            var newVn = newVertexNormal * math.rsqrt(newLenSq);
+            var oldDot = math.dot(oldFaceN, oldVn);
+            var newDot = math.dot(newFaceN, newVn);
+            return (oldDot > 0f && newDot < 0f) || (oldDot > 0.1f && newDot < 0.05f);
+        }
+
         readonly bool WillFaQemSeamVertexNormalInvert(int stayVertex, int moveVertex, float3 stayWorld)
         {
             if (VertexNormalBuffer.Length != VertexPositionBuffer.Length) return false;
-            var vnStay = math.normalizesafe(VertexNormalBuffer[stayVertex].xyz);
-            var vnMove = math.normalizesafe(VertexNormalBuffer[moveVertex].xyz);
-            if (math.lengthsq(vnStay) <= 1e-12f || math.lengthsq(vnMove) <= 1e-12f) return false;
+            var rawVnStay = VertexNormalBuffer[stayVertex].xyz;
+            var rawVnMove = VertexNormalBuffer[moveVertex].xyz;
             var oldPos = (double3)VertexPositionBuffer[moveVertex];
             var newPos = (double3)stayWorld;
             foreach (var ti in VertexContainingTriangles.GetValuesForKey(moveVertex))
@@ -1241,13 +1269,17 @@ namespace MeshiaKai.MeshSimplification
                 var oldLenSq = math.lengthsq(oldCross);
                 if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-24d) continue;
                 var oldFaceN = (float3)(oldCross * math.rsqrt(oldLenSq));
-                if (math.dot(oldFaceN, vnMove) <= 0.1f) continue;
 
                 var newCross = math.cross(p1 - newPos, p2 - newPos);
                 var newLenSq = math.lengthsq(newCross);
                 if (!math.isfinite(newLenSq) || newLenSq <= 1e-24d) return true;
                 var newFaceN = (float3)(newCross * math.rsqrt(newLenSq));
-                if (math.dot(newFaceN, vnStay) < 0.05f) return true;
+
+                if (IsCornerVertexNormalInverted(oldFaceN, newFaceN, rawVnMove, rawVnStay)) return true;
+                var vn1 = VertexNormalBuffer[i1].xyz;
+                if (IsCornerVertexNormalInverted(oldFaceN, newFaceN, vn1, vn1)) return true;
+                var vn2 = VertexNormalBuffer[i2].xyz;
+                if (IsCornerVertexNormalInverted(oldFaceN, newFaceN, vn2, vn2)) return true;
             }
             return false;
         }
@@ -1566,6 +1598,7 @@ namespace MeshiaKai.MeshSimplification
             if (((seamFlags[a] | seamFlags[b]) & (FaQemDeformableDegenerateVertex | FaQemJointTransitionVertex)) != 0) return true;
             if (IsFaQemPreservedBoundary(a, in seamGroups) || IsFaQemPreservedBoundary(b, in seamGroups)) return true;
             if (VertexContainingSubMeshIndices.Length == VertexPositionBuffer.Length && VertexContainingSubMeshIndices[a] != VertexContainingSubMeshIndices[b]) return true;
+            if (seamGroups.HasSubMeshMismatch(a, b, DiscardedTriangle, VertexContainingTriangles)) return true;
             return settings.PreserveAttributeSeams && (IsFaQemSeamVertex(a, seamFlags) || IsFaQemSeamVertex(b, seamFlags));
         }
 
@@ -1600,11 +1633,11 @@ namespace MeshiaKai.MeshSimplification
                     if (t[j] != vertex) continue;
                     var edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 1) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles, VertexContainingSubMeshIndices))
+                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         return true;
                     edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 2) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles, VertexContainingSubMeshIndices))
+                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
                         return true;
                     break;
                 }
@@ -1677,14 +1710,14 @@ namespace MeshiaKai.MeshSimplification
             {
                 return false;
             }
-            if (displayed.HasPoses && WillFaQemPoseFlip(candidate.A, candidate.B, candidate.Position, in displayed))
+            if (displayed.HasPoses && WillFaQemPoseFlip(candidate.A, candidate.B, candidate.Position, in displayed, preserveSurvivorAttributes: candidate.IsSeamGroup))
             {
                 return false;
             }
             return true;
         }
 
-        readonly bool WillFaQemPoseFlip(int vertexA, int vertexB, float3 mergedWorld, in FaQemDisplayedShape displayed)
+        readonly bool WillFaQemPoseFlip(int vertexA, int vertexB, float3 mergedWorld, in FaQemDisplayedShape displayed, bool preserveSurvivorAttributes = false)
         {
             var boneDim = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             var allIndices = VertexBlendIndicesBuffer.AsSpan();
@@ -1693,13 +1726,23 @@ namespace MeshiaKai.MeshSimplification
             var indicesB = allIndices.Slice(vertexB * boneDim, boneDim);
             var weightsA = allWeights.Slice(vertexA * boneDim, boneDim);
             var weightsB = allWeights.Slice(vertexB * boneDim, boneDim);
-            var lerpFactor = ComputeLerpFactor(vertexA, vertexB, mergedWorld);
             Span<uint> mergedIndices = stackalloc uint[boneDim];
             Span<float> mergedWeights = stackalloc float[boneDim];
-            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
-                return true;
+            if (preserveSurvivorAttributes)
+            {
+                indicesA.CopyTo(mergedIndices);
+                weightsA.CopyTo(mergedWeights);
+            }
+            else
+            {
+                var lerpFactor = ComputeLerpFactor(vertexA, vertexB, mergedWorld);
+                if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, lerpFactor, mergedIndices, mergedWeights, out _))
+                    return true;
+            }
 
-            var mergedDelta = displayed.Active ? PredictMergedActiveDelta(vertexA, vertexB, mergedWorld, displayed.ActiveDeltas) : float3.zero;
+            var mergedDelta = displayed.Active
+                ? (preserveSurvivorAttributes ? displayed.ActiveDeltas[vertexA] : PredictMergedActiveDelta(vertexA, vertexB, mergedWorld, displayed.ActiveDeltas))
+                : float3.zero;
             var shapedMerged = mergedWorld + mergedDelta;
             var shapedA = displayed.Active ? VertexPositionBuffer[vertexA] + displayed.ActiveDeltas[vertexA] : VertexPositionBuffer[vertexA];
             var shapedB = displayed.Active ? VertexPositionBuffer[vertexB] + displayed.ActiveDeltas[vertexB] : VertexPositionBuffer[vertexB];
@@ -1837,7 +1880,7 @@ namespace MeshiaKai.MeshSimplification
                     var tolMP1 = math.min(cutTol, math.min(tolM, tol1));
                     var tolMP2 = math.min(cutTol, math.min(tolM, tol2));
                     var tolP12 = math.min(cutTol, math.min(tol1, tol2));
-                    var tolCen = math.min(cutTol, math.min(tolM, math.max(tol1, tol2)));
+                    var tolCen = math.min(cutTol, math.min(tolM, math.min(tol1, tol2)));
                     if (!(double.IsPositiveInfinity(tolMP1) ? envelope : envelope.WithTolerance(tolMP1)).ContainsFacing((merged + p1) * 0.5d, newNormal) ||
                         !(double.IsPositiveInfinity(tolMP2) ? envelope : envelope.WithTolerance(tolMP2)).ContainsFacing((merged + p2) * 0.5d, newNormal) ||
                         !(double.IsPositiveInfinity(tolP12) ? envelope : envelope.WithTolerance(tolP12)).ContainsFacing((p1 + p2) * 0.5d, newNormal) ||

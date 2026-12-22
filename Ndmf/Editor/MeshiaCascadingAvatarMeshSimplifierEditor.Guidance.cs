@@ -1067,6 +1067,17 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     AddInt(meshRev.SubMeshCount);
                     AddInt(meshRev.BlendShapeCount);
                     AddInt(meshRev.BoundsHash);
+                    AddString(mesh != null ? mesh.name : null);
+                    var sharedMaterials = r.sharedMaterials;
+                    AddInt(sharedMaterials != null ? sharedMaterials.Length : -1);
+                    if (sharedMaterials != null)
+                    {
+                        for (var m = 0; m < sharedMaterials.Length; m++)
+                        {
+                            var mat = sharedMaterials[m];
+                            AddString(mat != null ? mat.name : null);
+                        }
+                    }
                     if (r is SkinnedMeshRenderer skin)
                     {
                         var bones = skin.bones;
@@ -1094,6 +1105,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var entries = Target.Entries;
             var counts = new int[entries.Count];
             var entrySettings = new string[entries.Count];
+            var avatarRoot = RuntimeUtil.FindAvatarInParents(Target.transform)?.gameObject
+                ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
+            var avatarState = CaptureAvatarState();
+            var proximitySignature = Target.AvoidLayerClipping
+                ? LayerProximityProtection.ComputeObstacleDependencySignature(avatarRoot, avatarState + "|ext:" + externalInputRevision)
+                : null;
             var maskSignatures = new System.Text.StringBuilder();
             for (var i = 0; i < entries.Count; i++)
             {
@@ -1101,13 +1118,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var maskSig = DecimationMasks.ContentSignature(entries[i].ProtectedAreas);
                 maskSignatures.Append(maskSig);
                 counts[i] = TryGetSimplifiedTriangleCount(entries[i], false, out var count) ? count : -1;
-                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig);
+                var entryProx = proximitySignature != null && !entries[i].DisableProtections && !entries[i].Options.AllowUnsafeGeometry
+                    ? "|prox:" + proximitySignature
+                    : "|prox:off";
+                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx;
             }
             var settings = EditorJsonUtility.ToJson(Target) + maskSignatures.ToString();
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
             settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
-            settings += "|state:" + CaptureAvatarState();
+            settings += "|state:" + avatarState + "|prox:" + (proximitySignature ?? "off");
             return new AllocationSnapshot
             {
                 Counts = counts,

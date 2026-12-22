@@ -1544,8 +1544,8 @@ msgstr "Collapses split UV and normal seams together with their partners while k
 msgid "Avoid clipping between layers"
 msgstr "Avoid clipping between layers"
 
-msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
-msgstr "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm, reducing poke-through on tight layered outfits."
+msgid "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 3 mm, reducing poke-through on tight layered outfits."
+msgstr "Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 3 mm, reducing poke-through on tight layered outfits."
 
 msgid "Pose-aware joint simplification"
 msgstr "Pose-aware joint simplification"

@@ -767,10 +767,10 @@ namespace MeshiaKai.MeshSimplification
             return math.isfinite(distance) && math.isfinite(discarded) && math.isfinite(penalty);
         }
 
-        readonly bool IsSkinningCollapseValid(int vertexA, int vertexB, float3 mergePosition, out float penalty, float normalizationScale = 1f)
+        readonly bool IsSkinningCollapseValid(int vertexA, int vertexB, float3 mergePosition, out float penalty, float normalizationScale = 1f, bool preserveVertexAAttributes = false)
         {
             penalty = 0f;
-            if (!IsVisibilityCollapseValid(vertexA, vertexB, mergePosition)) return false;
+            if (!IsVisibilityCollapseValid(vertexA, vertexB, mergePosition, preserveVertexAAttributes)) return false;
             if (!Options.SkinningProtection.Enabled || VertexBlendWeightBuffer.Length == 0 || VertexBlendIndicesBuffer.Length == 0) return true;
             if (VertexPositionBuffer.Length == 0) return false;
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
@@ -791,9 +791,13 @@ namespace MeshiaKai.MeshSimplification
             }
             if (!hasA && !hasB) return true;
             var distance = SkinningCollapseMetrics.TotalVariation(indicesA, weightsA, indicesB, weightsB);
-            Span<uint> mergedIndices = stackalloc uint[dimension];
-            Span<float> mergedWeights = stackalloc float[dimension];
-            if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out var discarded)) return false;
+            var discarded = 0f;
+            if (!preserveVertexAAttributes)
+            {
+                Span<uint> mergedIndices = stackalloc uint[dimension];
+                Span<float> mergedWeights = stackalloc float[dimension];
+                if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out discarded)) return false;
+            }
             if (distance > Options.SkinningProtection.MaxWeightDistance || discarded > Options.SkinningProtection.MaxDiscardedWeight) return false;
             var edgeLength = math.distance(VertexPositionBuffer[vertexA], VertexPositionBuffer[vertexB]);
             penalty = math.saturate(distance) * math.max(0f, edgeLength / math.max(normalizationScale, 1e-20f));

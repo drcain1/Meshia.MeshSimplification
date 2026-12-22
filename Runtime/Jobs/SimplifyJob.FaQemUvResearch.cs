@@ -51,8 +51,13 @@ namespace MeshiaKai.MeshSimplification
         // Blend-shape tangents remain deltas, never normalized direction vectors.
         unsafe void RebuildFaQemUvTangents()
         {
-            if (VertexTangentBuffer.Length == 0 || VertexNormalBuffer.Length == 0) return;
             var vertexCount = VertexPositionBuffer.Length;
+            if (VertexTangentBuffer.Length != vertexCount ||
+                VertexNormalBuffer.Length != vertexCount ||
+                VertexTexCoord0Buffer.Length != vertexCount)
+            {
+                return;
+            }
             var baseTangents = new NativeArray<double3>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
             var baseBitangents = new NativeArray<double3>(vertexCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
             var originalTangents = new NativeArray<float4>(VertexTangentBuffer, Allocator.Temp);

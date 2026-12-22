@@ -44,7 +44,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf
         public List<MeshiaCascadingAvatarMeshSimplifierRendererEntry> Entries = new();
         public int TargetTriangleCount = 70000;
         public bool AutoAdjustEnabled = true;
-        /// <summary>Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 4 mm.</summary>
+        /// <summary>Tightens FA-QEM surface deviation per vertex where neighboring active avatar layers are within 3 mm.</summary>
         public bool AvoidLayerClipping;
         /// <summary>Samples representative bent humanoid poses to guide FA-QEM collapse scoring around bending joints.</summary>
         public bool PoseAwareJointSimplification;

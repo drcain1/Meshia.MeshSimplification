@@ -1,7 +1,10 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
+using nadena.dev.ndmf.preview;
 using Unity.Collections;
 using Unity.Mathematics;
 using UnityEngine;
@@ -18,7 +21,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         /// <summary>World-space search radius (meters) within which neighboring layers tighten deviation limits.</summary>
         internal const float DefaultSearchDistance = 0.003f;
 
-        /// <summary>Fraction of the inter-layer gap allowed per layer (0.30 leaves a 40% margin when both layers simplify).</summary>
+        /// <summary>
+        /// Fraction of the inter-layer gap allowed per layer (0.30 leaves a 40% air margin when both layers simplify
+        /// above ~0.5 mm; below ~0.5 mm, <see cref="DefaultMinDeviationMeters"/> dominates).
+        /// </summary>
         internal const float DefaultGapRatio = 0.30f;
 
         /// <summary>Minimum allowed world-space surface deviation (meters) for touching/nearly-touching vertices.</summary>
@@ -436,6 +442,263 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 #else
             return false;
 #endif
+        }
+
+        /// <summary>
+        /// Resolves avatar-wide effective simplifier ownership (matching NDMF build precedence: standalone
+        /// <see cref="MeshiaMeshSimplifier"/> first, then <see cref="MeshiaCascadingAvatarMeshSimplifier"/>, first claim wins)
+        /// and returns renderers whose winning configuration disables geometry protections (<c>AllowUnsafeGeometry</c> or
+        /// <c>DisableProtections</c>) so they are excluded as layer-proximity obstacles.
+        /// When <paramref name="observeContext"/> is provided, observes only obstacle-eligibility state so unrelated
+        /// triangle-target slider changes do not invalidate preview preparation.
+        /// </summary>
+        internal static HashSet<Renderer> CollectUnsafeObstacleRenderers(
+            GameObject? avatarRoot,
+            ComputeContext? observeContext = null)
+        {
+            var unsafeRenderers = new HashSet<Renderer>();
+            if (avatarRoot == null) return unsafeRenderers;
+
+            var resolved = new HashSet<Renderer>();
+            var standaloneComponents = observeContext != null
+                ? observeContext.GetComponentsInChildren<MeshiaMeshSimplifier>(avatarRoot, true)
+                : avatarRoot.GetComponentsInChildren<MeshiaMeshSimplifier>(true);
+            for (var i = 0; i < standaloneComponents.Length; i++)
+            {
+                var component = standaloneComponents[i];
+                if (component == null) continue;
+                var enabled = observeContext != null
+                    ? observeContext.Observe(component, c => c != null && c.enabled)
+                    : component.enabled;
+                if (!enabled) continue;
+                var isEditorOnly = observeContext != null
+                    ? observeContext.Observe(component.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g))
+                    : RendererUtility.IsEditorOnlyInHierarchy(component.gameObject);
+                if (isEditorOnly) continue;
+                var renderer = observeContext != null
+                    ? observeContext.GetComponent<Renderer>(component.gameObject)
+                    : component.GetComponent<Renderer>();
+                if (renderer is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                var mesh = RendererUtility.GetMesh(renderer);
+                if (mesh == null || mesh.GetTriangleCount() == 0) continue;
+                var allowUnsafe = observeContext != null
+                    ? observeContext.Observe(component, c => c != null && c.options.AllowUnsafeGeometry)
+                    : component.options.AllowUnsafeGeometry;
+                if (resolved.Add(renderer) && allowUnsafe)
+                {
+                    unsafeRenderers.Add(renderer);
+                }
+            }
+
+#if ENABLE_MODULAR_AVATAR
+            var cascadingComponents = observeContext != null
+                ? observeContext.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(avatarRoot, true)
+                : avatarRoot.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true);
+            for (var i = 0; i < cascadingComponents.Length; i++)
+            {
+                var component = cascadingComponents[i];
+                if (component == null) continue;
+                var enabled = observeContext != null
+                    ? observeContext.Observe(component, c => c != null && c.enabled)
+                    : component.enabled;
+                if (!enabled) continue;
+                if (observeContext != null)
+                {
+                    observeContext.Observe(component, CaptureCascadingUnsafeSignature);
+                }
+                var entries = component.Entries;
+                for (var e = 0; e < entries.Count; e++)
+                {
+                    var entry = entries[e];
+                    if (entry == null || !entry.Enabled || !entry.IsValid(component)) continue;
+                    var renderer = entry.GetTargetRenderer(component);
+                    if (renderer == null) continue;
+                    if (resolved.Add(renderer) && (entry.DisableProtections || entry.Options.AllowUnsafeGeometry))
+                    {
+                        unsafeRenderers.Add(renderer);
+                    }
+                }
+            }
+#endif
+            return unsafeRenderers;
+        }
+
+#if ENABLE_MODULAR_AVATAR
+        private static string CaptureCascadingUnsafeSignature(MeshiaCascadingAvatarMeshSimplifier? component)
+        {
+            if (component == null || !component.enabled) return string.Empty;
+            var sb = new StringBuilder();
+            var entries = component.Entries;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry == null || !entry.Enabled) continue;
+                var renderer = entry.GetTargetRenderer(component);
+                var rendererId = renderer != null ? renderer.GetInstanceID() : 0;
+                var isUnsafe = entry.DisableProtections || entry.Options.AllowUnsafeGeometry;
+                sb.Append(rendererId).Append(':').Append(isUnsafe ? '1' : '0').Append(';');
+            }
+            return sb.ToString();
+        }
+#endif
+
+        /// <summary>
+        /// Observes renderer/mesh/ancestor/material/bone GameObject naming metadata read by
+        /// <see cref="IsExcludedFromLayerProximity"/> directly on the owning Unity objects so live preview
+        /// invalidates cleanly if a renderer is reclassified as Hair or non-Hair without repeated array allocations.
+        /// </summary>
+        internal static void ObserveHairClassification(
+            ComputeContext context,
+            GameObject? avatarRoot,
+            Renderer? renderer)
+        {
+#if ENABLE_MODULAR_AVATAR
+            if (avatarRoot == null || renderer == null) return;
+            context.Observe(renderer.gameObject, g => g != null ? g.name : string.Empty);
+            var mesh = RendererUtility.GetMesh(renderer);
+            if (mesh != null)
+            {
+                context.Observe(mesh, m => m != null ? m.name : string.Empty);
+            }
+            var parent = renderer.transform.parent;
+            var rootTransform = avatarRoot.transform;
+            while (parent != null && parent != rootTransform)
+            {
+                context.Observe(parent.gameObject, g => g != null ? g.name : string.Empty);
+                parent = parent.parent;
+            }
+            var materials = context.Observe(
+                renderer,
+                r =>
+                {
+                    if (r == null) return Array.Empty<Material>();
+                    var shared = r.sharedMaterials;
+                    return shared ?? Array.Empty<Material>();
+                },
+                (a, b) => a.SequenceEqual(b));
+            for (var i = 0; i < materials.Length; i++)
+            {
+                var mat = materials[i];
+                if (mat != null) context.Observe(mat, m => m != null ? m.name : string.Empty);
+            }
+            if (renderer is SkinnedMeshRenderer skinned)
+            {
+                var bones = context.Observe(
+                    skinned,
+                    s =>
+                    {
+                        if (s == null) return Array.Empty<Transform>();
+                        var b = s.bones;
+                        return b ?? Array.Empty<Transform>();
+                    },
+                    (a, b) => a.SequenceEqual(b));
+                if (bones.Length > 0)
+                {
+                    var observedBones = new HashSet<Transform>();
+                    for (var b = 0; b < bones.Length; b++)
+                    {
+                        var bone = bones[b];
+                        if (bone != null && observedBones.Add(bone))
+                        {
+                            context.Observe(bone.gameObject, g => g != null ? g.name : string.Empty);
+                        }
+                    }
+                }
+            }
+#endif
+        }
+
+        private sealed class HairMaskCacheEntry
+        {
+            internal string AvatarStateKey = string.Empty;
+            internal Dictionary<int, bool> HairByRendererId = new();
+        }
+
+        private static readonly Dictionary<int, HairMaskCacheEntry> HairMaskCache = new();
+        private const int MaxHairMaskCacheEntries = 16;
+
+        /// <summary>
+        /// Computes a compact signature over avatar-wide obstacle eligibility (active/enabled state, Hair exclusion,
+        /// effective unsafe-protection ownership, and obstacle source mesh revisions) so inspector build/on-demand caches
+        /// invalidate cleanly when sibling protections, obstacle visibility, or obstacle geometry change.
+        /// When <paramref name="avatarStateKey"/> is supplied, caches the expensive Hair role classification per avatar
+        /// state so repeated row-binding and slider-edit snapshots avoid re-scanning skinning weights.
+        /// </summary>
+        internal static string ComputeObstacleDependencySignature(GameObject? avatarRoot, string? avatarStateKey = null)
+        {
+            if (avatarRoot == null) return "none";
+            var unsafeObstacles = CollectUnsafeObstacleRenderers(avatarRoot);
+            Dictionary<int, bool>? cachedHairMap = null;
+            if (!string.IsNullOrEmpty(avatarStateKey))
+            {
+                var rootId = avatarRoot.GetInstanceID();
+                if (HairMaskCache.TryGetValue(rootId, out var existing) &&
+                    string.Equals(existing.AvatarStateKey, avatarStateKey, StringComparison.Ordinal))
+                {
+                    cachedHairMap = existing.HairByRendererId;
+                }
+                else
+                {
+                    if (HairMaskCache.Count >= MaxHairMaskCacheEntries) HairMaskCache.Clear();
+                    cachedHairMap = new Dictionary<int, bool>();
+                    HairMaskCache[rootId] = new HairMaskCacheEntry
+                    {
+                        AvatarStateKey = avatarStateKey!,
+                        HairByRendererId = cachedHairMap,
+                    };
+                }
+            }
+
+            object? layerRoleContext = null;
+            ulong hash1 = 14695981039346656037UL;
+            ulong hash2 = 1099511628211UL;
+            void AddInt(int value)
+            {
+                unchecked
+                {
+                    hash1 = (hash1 ^ (uint)value) * 1099511628211UL;
+                    hash2 = (hash2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
+                }
+            }
+            var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            AddInt(renderers.Length);
+            for (var i = 0; i < renderers.Length; i++)
+            {
+                var r = renderers[i];
+                if (r == null || r is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                var rendererId = r.GetInstanceID();
+                var isEditorOnly = RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
+                var isActive = !isEditorOnly && r.gameObject.activeInHierarchy && r.enabled;
+                var isUnsafe = !isEditorOnly && unsafeObstacles.Contains(r);
+                var isHair = false;
+                if (!isEditorOnly)
+                {
+                    if (cachedHairMap != null)
+                    {
+                        if (!cachedHairMap.TryGetValue(rendererId, out isHair))
+                        {
+                            isHair = IsExcludedFromLayerProximity(avatarRoot, r, ref layerRoleContext);
+                            cachedHairMap[rendererId] = isHair;
+                        }
+                    }
+                    else
+                    {
+                        isHair = IsExcludedFromLayerProximity(avatarRoot, r, ref layerRoleContext);
+                    }
+                }
+                AddInt(rendererId);
+                AddInt((isActive ? 1 : 0) | (isUnsafe ? 2 : 0) | (isHair ? 4 : 0));
+                if (isActive && !isUnsafe && !isHair)
+                {
+                    var rev = SourceMeshRevision.Capture(RendererUtility.GetMesh(r));
+                    AddInt(rev.InstanceId);
+                    AddInt(rev.DirtyCount);
+                    AddInt(rev.VertexCount);
+                    AddInt(rev.TriangleCount);
+                    AddInt(rev.BoundsHash);
+                }
+            }
+            return $"{hash1:x16}{hash2:x16}";
         }
 
         private static bool IsFinite(Vector3 p)

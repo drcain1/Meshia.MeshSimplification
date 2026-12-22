@@ -16,6 +16,7 @@ namespace MeshiaKai.MeshSimplification
         internal float2 Uv;
         internal bool SolvedUv;
         internal bool PairedWithNext;
+        internal bool PreserveSurvivorAttributes;
     }
 
     public partial struct MeshSimplifier
