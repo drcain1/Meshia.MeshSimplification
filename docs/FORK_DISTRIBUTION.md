@@ -116,7 +116,7 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
-Version `1.4.0` (in progress on `feat/1.4.0`, `package.json` version held at `1.3.8` until release) introduces independent VPM package identity and side-by-side coexistence, non-Read/Write Editor mesh support, role-weighted Auto Adjust budgeting, synchronized seam-group collapse, active rest blendshape awareness, cross-layer proximity deviation caps, sampled bent-pose FA-QEM joint simplification, inactive toggleable renderer discovery hints, and an automated visual regression harness:
+Version `1.4.0-beta.1` (pre-release) introduces independent VPM package identity and side-by-side coexistence, non-Read/Write Editor mesh support, role-weighted Auto Adjust budgeting, synchronized seam-group collapse, active rest blendshape awareness, cross-layer proximity deviation caps, sampled bent-pose FA-QEM joint simplification, inactive toggleable renderer discovery hints, and an automated visual regression harness:
 
 - **Automated Visual Regression Harness (`Editor/Tests/VisualRegression/`)**:
   9 deterministic code-generated synthetic fixtures (split UV seams, mirrored/tiled UV patches, double-walled skirts, nested layers at 0.5/2.0/5.0 mm, skinned bendable tube with active blendshape, small eyelet ring, and open strap tip) with isolated offscreen preview rendering, baseline metrics (`baseline-1.3.8.json`), and automatic exclusion from VPM release archives (`vpm.py`).
