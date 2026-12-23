@@ -1445,8 +1445,8 @@ msgstr "Multiple mask modes selected. Choose a Mode above to edit shared setting
 msgid "Multiple selection modes."
 msgstr "Multiple selection modes."
 
-msgid "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.8). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
-msgstr "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.8). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
+msgid "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.x). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
+msgstr "This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.x). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."
 
 msgid "Migrate to Meshia Kai"
 msgstr "Migrate to Meshia Kai"

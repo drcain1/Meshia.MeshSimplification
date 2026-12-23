@@ -27,7 +27,7 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 - **FA-QEM simplification with texture-mapping, seam, blendshape, pose, and layer awareness** to preserve clothing patterns, shading details, split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
 - **A shared avatar triangle budget with role-weighted Auto Adjust**, giving faces, hands, bodies, hair, and PhysBone clothing higher priority than rigid accessories based on actual NDMF build measurements, plus manual control over each mesh and non-destructive hints for inactive toggleable meshes.
 - **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, material slots, and bone weights).
-- **Non-Read/Write mesh support in Unity Editor**, **AAO and Modular Avatar cut preparation**, fast repeated slider edits through reusable FA-QEM previews, and **side-by-side coexistence** with Ram.Type-0's Meshia and Meshia Kai 1.0–1.3.8 via an independent package ID (`io.github.drcain1.meshia-kai`) and built-in settings migration tool.
+- **Non-Read/Write mesh support in Unity Editor**, **AAO and Modular Avatar cut preparation**, fast repeated slider edits through reusable FA-QEM previews, and **side-by-side coexistence** with Ram.Type-0's Meshia and Meshia Kai 1.0–1.3.x via an independent package ID (`io.github.drcain1.meshia-kai`) and built-in settings migration tool.
 
 Meshia keeps the existing material assignments and texture images. It changes geometry and can adjust UV coordinates; it does not bake, resize, or compress textures. Skin weights and blendshapes are carried through simplification, but their appearance can change, so check expressions and movement as well as the resting pose.
 
@@ -41,7 +41,7 @@ Use **Unity 2022.3 or later**. For VRChat projects, use the editor version suppo
    - [nadena](https://vpm.nadena.dev/vpm.json) for **NDMF** and **Modular Avatar**, used by the avatar workflow below.
 3. Install **Meshia Kai**.
 
-Meshia Kai 1.4+ uses its own package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), and Unity asset GUIDs, so it **coexists cleanly alongside upstream Meshia and legacy Meshia Kai 1.0–1.3.8** while you migrate existing avatars in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Back up an existing project before migrating, and see the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
+Meshia Kai 1.4+ uses its own package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), and Unity asset GUIDs, so it **coexists cleanly alongside upstream Meshia and legacy Meshia Kai 1.0–1.3.x** while you migrate existing avatars in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Back up an existing project before migrating, and see the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
 
 For Git/UPM installs, install the VPM dependencies separately: Unity Package Manager does not resolve `vpmDependencies`.
 
@@ -184,7 +184,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 - **テクスチャ・シーム・ブレンドシェイプ・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
 - **ロール優先度付きのアバター全体予算配分**：NDMF ビルドの実測値を使い、顔・手・素体・髪・揺れもの衣装を剛体アクセサリより優先して自動調整し、メッシュごとの手動調整や非表示の切替対象メッシュの検出ヒントも備えています。
 - **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）で部分的な保護ができます。
-- **Read/Write 無効メッシュ対応・AAO/MA カット対応・旧版との共存**：Unity エディター上で `Read/Write` がオフのメッシュをそのまま処理でき、FA-QEM のプレビュー再利用で高速に操作できます。独立したパッケージ ID（`io.github.drcain1.meshia-kai`）と内蔵の設定移行ツールにより、元の Meshia や Meshia 改 1.0–1.3.8 と共存しながら安全に移行できます。
+- **Read/Write 無効メッシュ対応・AAO/MA カット対応・旧版との共存**：Unity エディター上で `Read/Write` がオフのメッシュをそのまま処理でき、FA-QEM のプレビュー再利用で高速に操作できます。独立したパッケージ ID（`io.github.drcain1.meshia-kai`）と内蔵の設定移行ツールにより、元の Meshia や Meshia 改 1.0–1.3.x と共存しながら安全に移行できます。
 
 元のマテリアルの割り当てとテクスチャ画像を使います。形状や UV 座標は変わることがありますが、テクスチャのベイク・縮小・圧縮は行いません。ボーンウェイトやブレンドシェイプも引き継ぎますが、見た目が変わる場合があるため、静止状態だけでなく表情や動きも確認してください。
 
@@ -198,7 +198,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
    - [nadena](https://vpm.nadena.dev/vpm.json)：以下のアバター向け手順で使う **NDMF** と **Modular Avatar**。
 3. **Meshia Kai**（Meshia 改）をインストールします。
 
-Meshia 改 1.4 以降は独立したパッケージ ID（`io.github.drcain1.meshia-kai`）、名前空間（`MeshiaKai.MeshSimplification.*`）、アセット GUID を使用するため、**元の Meshia や旧 Meshia 改 1.0–1.3.8 と同じプロジェクトに共存**できます。既存アバターの設定はインスペクター上部のボタンまたは `Tools > Meshia Kai > Migrate old settings (selected hierarchy)` から移行してください（ビルド時に新旧両方のコンポーネントを同じアバター上で有効のままにしないでください）。移行前にプロジェクトをバックアップし、詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
+Meshia 改 1.4 以降は独立したパッケージ ID（`io.github.drcain1.meshia-kai`）、名前空間（`MeshiaKai.MeshSimplification.*`）、アセット GUID を使用するため、**元の Meshia や旧 Meshia 改 1.0–1.3.x と同じプロジェクトに共存**できます。既存アバターの設定はインスペクター上部のボタンまたは `Tools > Meshia Kai > Migrate old settings (selected hierarchy)` から移行してください（ビルド時に新旧両方のコンポーネントを同じアバター上で有効のままにしないでください）。移行前にプロジェクトをバックアップし、詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
 
 Git / UPM から導入する場合、VPM の依存パッケージは別途インストールしてください。Unity Package Manager は `vpmDependencies` を自動解決しません。
 

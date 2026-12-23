@@ -19,7 +19,7 @@ using Object = UnityEngine.Object;
 namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 {
     /// <summary>
-    /// Migrates legacy Meshia components (Ram.Type-0 upstream Meshia or Meshia Kai 1.0–1.3.8)
+    /// Migrates legacy Meshia components (Ram.Type-0 upstream Meshia or Meshia Kai 1.0–1.3.x)
     /// into independent Meshia Kai 1.4+ components without compile-time references to old assemblies.
     /// </summary>
     [InitializeOnLoad]
@@ -166,7 +166,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             EditorGUILayout.Space();
             EditorGUILayout.HelpBox(
-                Tr("This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.8). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."),
+                Tr("This object uses an older Meshia component (original Meshia or Meshia Kai 1.0–1.3.x). Migrate it to Meshia Kai to keep your settings and avoid duplicate simplification."),
                 MessageType.Info);
 
             if (GUILayout.Button(Tr("Migrate to Meshia Kai")))

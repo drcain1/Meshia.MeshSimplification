@@ -10,7 +10,7 @@ that the project has been abandoned.
 | Item | Fork |
 | --- | --- |
 | Display name | Meshia Kai |
-| Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.8: `io.github.drcain1.meshia.mesh-simplification`) |
+| Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.x: `io.github.drcain1.meshia.mesh-simplification`) |
 | Listing ID | `io.github.drcain1.meshia.repository` |
 | First stable version | `1.0.0` |
 | Release tags | `fork-v<package version>` |
@@ -20,7 +20,7 @@ Versions belong to this fork and do not compete with upstream's `3.x` sequence.
 The feed only accepts ZIPs bearing the fork package ID, with matching fork tags
 and manifest versions. Normally, published versions remain available. The initial beta was withdrawn because it packaged the superseded baking implementation and private benchmark assumptions; use beta.2 or later.
 
-Starting in 1.4.0, Meshia Kai ships under its own independent package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), assembly names, and Unity asset GUIDs, with `legacyPackages` removed. **It coexists cleanly alongside Ram.Type-0's original Meshia and legacy Meshia Kai 1.0–1.3.8** while you migrate components in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Do not add upstream as a dependency or publish fork versions under upstream's package ID.
+Starting in 1.4.0, Meshia Kai ships under its own independent package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), assembly names, and Unity asset GUIDs, with `legacyPackages` removed. **It coexists cleanly alongside Ram.Type-0's original Meshia and legacy Meshia Kai 1.0–1.3.x** while you migrate components in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Do not add upstream as a dependency or publish fork versions under upstream's package ID.
 
 ## Switching an existing project
 
@@ -34,7 +34,7 @@ Starting in 1.4.0, Meshia Kai ships under its own independent package ID (`io.gi
 4. Starting in `1.4.0`, `io.github.drcain1.meshia-kai` uses independent C# namespaces
    (`MeshiaKai.MeshSimplification.*`), assembly names, and Unity asset GUIDs, so it
    can be installed **side-by-side** alongside Ram.Type-0's upstream Meshia or
-   legacy Meshia Kai `1.0–1.3.8` (`io.github.drcain1.meshia.mesh-simplification`)
+   legacy Meshia Kai `1.0–1.3.x` (`io.github.drcain1.meshia.mesh-simplification`)
    without compile or GUID collisions.
 5. Reopen Unity and migrate existing components in place via the Inspector header
    migration button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`.
@@ -121,7 +121,7 @@ Version `1.4.0-beta.1` (pre-release) introduces independent VPM package identity
 - **Automated Visual Regression Harness (`Editor/Tests/VisualRegression/`)**:
   9 deterministic code-generated synthetic fixtures (split UV seams, mirrored/tiled UV patches, double-walled skirts, nested layers at 0.5/2.0/5.0 mm, skinned bendable tube with active blendshape, small eyelet ring, and open strap tip) with isolated offscreen preview rendering, baseline metrics (`baseline-1.3.8.json`), and automatic exclusion from VPM release archives (`vpm.py`).
 - **Independent Package ID, Side-by-Side Coexistence & Migration Tool (`package.json`, `*.asmdef`, `Ndmf/Editor/SettingsMigrationTool.cs`)**:
-  migrated to `io.github.drcain1.meshia-kai`, `MeshiaKai.*` namespaces/assemblies, and regenerated `.meta` GUIDs (0 collisions against `1.3.8`); removed `legacyPackages` so Meshia Kai coexists cleanly alongside Ram.Type-0 Meshia and legacy Meshia Kai `1.0–1.3.8`; added live Undo-capable `SettingsMigrationTool` and build-time coexistence conflict warnings.
+  migrated to `io.github.drcain1.meshia-kai`, `MeshiaKai.*` namespaces/assemblies, and regenerated `.meta` GUIDs (0 collisions against `1.3.8`); removed `legacyPackages` so Meshia Kai coexists cleanly alongside Ram.Type-0 Meshia and legacy Meshia Kai `1.0–1.3.x`; added live Undo-capable `SettingsMigrationTool` and build-time coexistence conflict warnings.
 - **Non-Read/Write Mesh Support in Unity Editor (`Runtime/MeshDataHelpers.cs`, `Editor/EditorMeshSimplifier.cs`)**:
   uses `MeshUtility.AcquireReadOnlyMeshData` across Editor, NDMF, preview, mask, and AAO estimator paths so meshes imported with `Read/Write Enabled = false` simplify directly with full skinning and blendshape preservation.
 - **Role-Weighted Auto Adjust Budget Distribution (`AvatarProtectionPreset.cs`, `MeasuredMeshBudget.cs`, `OutputEdit.cs`)**:

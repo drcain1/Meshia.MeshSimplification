@@ -392,8 +392,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <button class="copy-btn" type="button" id="copy-url">Copy / コピー</button>
   </div>
   <div class="notice">
-    <p><strong>Side-by-side &amp; migration:</strong> <code>io.github.drcain1.meshia-kai</code> uses independent namespaces and Unity GUIDs, so it installs cleanly alongside original Meshia (<code>com.ramtype0.meshia.mesh-simplification</code>) and legacy Meshia Kai 1.0–1.3.8 (<code>io.github.drcain1.meshia.mesh-simplification</code>). Enable prerelease packages to see beta versions. <a href="#uninstall">Migration &amp; uninstall guide ↓</a></p>
-    <p lang="ja"><strong>共存と移行について：</strong><code>io.github.drcain1.meshia-kai</code> は独立した名前空間と Unity GUID を使用しているため、元の Meshia（<code>com.ramtype0.meshia.mesh-simplification</code>）や旧 Meshia 改 1.0–1.3.8（<code>io.github.drcain1.meshia.mesh-simplification</code>）と同一プロジェクトに共存できます。ベータ版を表示するにはプレリリースを有効にしてください。<a href="#uninstall">移行・アンインストール手順 ↓</a></p>
+    <p><strong>Side-by-side &amp; migration:</strong> <code>io.github.drcain1.meshia-kai</code> uses independent namespaces and Unity GUIDs, so it installs cleanly alongside original Meshia (<code>com.ramtype0.meshia.mesh-simplification</code>) and legacy Meshia Kai 1.0–1.3.x (<code>io.github.drcain1.meshia.mesh-simplification</code>). Enable prerelease packages to see beta versions. <a href="#uninstall">Migration &amp; uninstall guide ↓</a></p>
+    <p lang="ja"><strong>共存と移行について：</strong><code>io.github.drcain1.meshia-kai</code> は独立した名前空間と Unity GUID を使用しているため、元の Meshia（<code>com.ramtype0.meshia.mesh-simplification</code>）や旧 Meshia 改 1.0–1.3.x（<code>io.github.drcain1.meshia.mesh-simplification</code>）と同一プロジェクトに共存できます。ベータ版を表示するにはプレリリースを有効にしてください。<a href="#uninstall">移行・アンインストール手順 ↓</a></p>
   </div>
 </section>
 
@@ -494,24 +494,24 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
 
 <section class="card bilingual" id="uninstall">
   <h2 class="section-title">Migrating from original Meshia or 1.3.x &amp; uninstalling / <span lang="ja">元の Meshia・1.3.x からの移行とアンインストール</span></h2>
-  <p><strong>Coexistence:</strong> <code>io.github.drcain1.meshia-kai</code> uses its own C# namespaces, assemblies, and Unity GUIDs, so it can stay installed alongside Ram.Type-0's original Meshia or legacy Meshia Kai 1.0–1.3.8 while you migrate settings. Do not leave both old and new simplifier components enabled on the same avatar at build time.</p>
-  <p class="ja" lang="ja"><strong>元の Meshia / 旧版との共存について：</strong><code>io.github.drcain1.meshia-kai</code> は独自の C# 名前空間・アセンブリ・Unity GUID を持つため、設定の移行中に Ram.Type-0 氏の本家 Meshia や旧 Meshia 改 1.0–1.3.8 と共存できます。ただしビルド時に同一アバターへ新旧両方のコンポーネントを有効なまま残さないでください。</p>
+  <p><strong>Coexistence:</strong> <code>io.github.drcain1.meshia-kai</code> uses its own C# namespaces, assemblies, and Unity GUIDs, so it can stay installed alongside Ram.Type-0's original Meshia or legacy Meshia Kai 1.0–1.3.x while you migrate settings. Do not leave both old and new simplifier components enabled on the same avatar at build time.</p>
+  <p class="ja" lang="ja"><strong>元の Meshia / 旧版との共存について：</strong><code>io.github.drcain1.meshia-kai</code> は独自の C# 名前空間・アセンブリ・Unity GUID を持つため、設定の移行中に Ram.Type-0 氏の本家 Meshia や旧 Meshia 改 1.0–1.3.x と共存できます。ただしビルド時に同一アバターへ新旧両方のコンポーネントを有効なまま残さないでください。</p>
   <div class="steps-grid">
     <div class="steps-box">
       <h3>English</h3>
       <ol>
-        <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM while keeping your existing <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code> (1.3.8) package installed.</li>
+        <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM while keeping your existing <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code> (1.3.x) package installed.</li>
         <li><strong>Open Unity</strong> and select your avatar or component. Click <strong>Migrate to Meshia Kai</strong> in the Inspector header (or run <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>).</li>
-        <li><strong>Verify your migrated settings</strong> and NDMF preview/build, then remove the old package in VCC or ALCOM when ready.</li>
+        <li><strong>Verify your migrated settings</strong> and NDMF preview/build, save your scenes and prefabs, then remove the old package in VCC or ALCOM when ready.</li>
         <li>To uninstall Meshia Kai at any time, close Unity and remove <code>io.github.drcain1.meshia-kai</code> in VCC or ALCOM. Because Meshia Kai is non-destructive (NDMF), your original avatar meshes remain untouched.</li>
       </ol>
     </div>
     <div class="steps-box ja" lang="ja">
       <h3>日本語</h3>
       <ol>
-        <li>既存の <code>com.ramtype0.meshia.mesh-simplification</code> または旧 <code>io.github.drcain1.meshia.mesh-simplification</code>（1.3.8）を入れたまま、VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します。</li>
+        <li>既存の <code>com.ramtype0.meshia.mesh-simplification</code> または旧 <code>io.github.drcain1.meshia.mesh-simplification</code>（1.3.x）を入れたまま、VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します。</li>
         <li><strong>Unity を開き</strong>、対象のアバターまたはコンポーネントを選択して、Inspector 上部の <strong>Migrate to Meshia Kai</strong> ボタン（または <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>）を実行します。</li>
-        <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認できたら、不要になった旧パッケージを VCC・ALCOM から削除してください。</li>
+        <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認し、シーンと Prefab を保存してから、不要になった旧パッケージを VCC・ALCOM から削除してください。</li>
         <li>Meshia Kai をアンインストールしたい場合は、Unity を閉じて VCC・ALCOM から <code>io.github.drcain1.meshia-kai</code> を削除してください。NDMF による非破壊ツールのため、元のアバターメッシュは変更されません。</li>
       </ol>
     </div>

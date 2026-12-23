@@ -49,7 +49,7 @@ gh release list --repo $Repo --limit 8
 | Item | Expected value |
 | --- | --- |
 | Repository | `drcain1/Meshia.MeshSimplification` |
-| Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.8: `io.github.drcain1.meshia.mesh-simplification`) |
+| Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.x: `io.github.drcain1.meshia.mesh-simplification`) |
 | Display name | `Meshia Kai` |
 | Tag | `fork-v<package.json version>` |
 | VPM page | https://drcain1.github.io/Meshia.MeshSimplification/vpm/ |
