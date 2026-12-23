@@ -16,6 +16,7 @@ namespace MeshiaKai.MeshSimplification
         internal NativeArray<int> Twin;
         internal NativeArray<sbyte> Side;
         internal NativeArray<float3> Offset;
+        internal NativeArray<float> UnpairedThickness;
         internal bool HasPairs;
 
         internal FaQemThinShellPairs(
@@ -37,6 +38,8 @@ namespace MeshiaKai.MeshSimplification
 
             const double maxSolidTubeCurvatureRatio = 0.75d;
             const double propagationThicknessGrowthFactor = 1.75d;
+            const float maxSeedTwinBoneWeightDistance = 0.35f;
+            const float maxPropagatedTwinBoneWeightDistance = 0.85f;
 
             var maxThick = scale * 0.0055d;
             var minThick = math.max(1e-6d, scale * 1e-4d);
@@ -128,7 +131,7 @@ namespace MeshiaKai.MeshSimplification
                         // surfaces separated by an air gap never pair as a solid shell.
                         if (math.dot(dir, -nv) <= 0.5d || math.dot(-dir, -no) <= 0.5d) continue;
                         if (math.min(maxInwardCurvature[v], maxInwardCurvature[other]) * dist >= maxSolidTubeCurvatureRatio) continue;
-                        if (!AreSkinWeightsCompatible(v, other, blendIndices, blendWeights, blendDimension)) continue;
+                        if (!AreSkinWeightsCompatible(v, other, blendIndices, blendWeights, blendDimension, maxSeedTwinBoneWeightDistance)) continue;
                         bestDistSq = distSq;
                         best = other;
                     }
@@ -180,7 +183,7 @@ namespace MeshiaKai.MeshSimplification
                         var localMaxThick = math.min(propMaxThick, math.max(maxThick, refDist * propagationThicknessGrowthFactor));
                         if (matchedTb >= 0 && twin[matchedTb] < 0 && !discardedVertices.IsSet(matchedTb) &&
                             IsValidPropagatedPair(b, matchedTb, positions, normals, maxInwardCurvature,
-                                blendIndices, blendWeights, blendDimension,
+                                blendIndices, blendWeights, blendDimension, maxPropagatedTwinBoneWeightDistance,
                                 triangles, discardedTriangles, containingTriangles,
                                 minThickSq, localMaxThick * localMaxThick, maxSolidTubeCurvatureRatio))
                         {
@@ -197,7 +200,7 @@ namespace MeshiaKai.MeshSimplification
                         var localMaxThick = math.min(propMaxThick, math.max(maxThick, refDist * propagationThicknessGrowthFactor));
                         if (matchedTc >= 0 && twin[matchedTc] < 0 && !discardedVertices.IsSet(matchedTc) &&
                             IsValidPropagatedPair(c, matchedTc, positions, normals, maxInwardCurvature,
-                                blendIndices, blendWeights, blendDimension,
+                                blendIndices, blendWeights, blendDimension, maxPropagatedTwinBoneWeightDistance,
                                 triangles, discardedTriangles, containingTriangles,
                                 minThickSq, localMaxThick * localMaxThick, maxSolidTubeCurvatureRatio))
                         {
@@ -334,12 +337,110 @@ namespace MeshiaKai.MeshSimplification
             Twin = new NativeArray<int>(vCount, Allocator.Temp);
             Side = new NativeArray<sbyte>(vCount, Allocator.Temp);
             Offset = new NativeArray<float3>(vCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            UnpairedThickness = new NativeArray<float>(vCount, Allocator.Temp);
             NativeArray<int>.Copy(twin, Twin);
             NativeArray<sbyte>.Copy(side, Side);
             for (var v = 0; v < vCount; v++)
             {
                 if (Side[v] == SideMaster && Twin[v] >= 0)
                     Offset[v] = positions[Twin[v]] - positions[v];
+                UnpairedThickness.ElementAt(v) = float.PositiveInfinity;
+            }
+            // Propagate local thin-shell wall thickness onto 1-ring unpaired boundary vertices
+            // (such as solidified cloth rims and asymmetric UV-seam splits) directly incident to
+            // paired walls — but only when the unpaired vertex actually faces or rims an opposite
+            // wall (never locking single-sided cloth that merely attaches to a double-walled trim).
+            using var adjSideMask = new NativeArray<byte>(vCount, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var candidateThick = new NativeArray<float>(vCount, Allocator.Temp);
+            for (var v = 0; v < vCount; v++) candidateThick.ElementAt(v) = float.PositiveInfinity;
+            for (var ti = 0; ti < triangles.Length; ti++)
+            {
+                if (discardedTriangles.IsSet(ti)) continue;
+                var t = triangles[ti];
+                var s0 = Side[t.x];
+                var s1 = Side[t.y];
+                var s2 = Side[t.z];
+                if ((s0 >= 0 && s1 >= 0 && s2 >= 0) || (s0 < 0 && s1 < 0 && s2 < 0)) continue;
+                var minTriThick = float.PositiveInfinity;
+                byte mask = 0;
+                if (s0 >= 0)
+                {
+                    mask |= (byte)(1 << s0);
+                    var m0 = s0 == SideMaster ? t.x : Twin[t.x];
+                    if (m0 >= 0) minTriThick = math.min(minTriThick, math.length(Offset[m0]));
+                }
+                if (s1 >= 0)
+                {
+                    mask |= (byte)(1 << s1);
+                    var m1 = s1 == SideMaster ? t.y : Twin[t.y];
+                    if (m1 >= 0) minTriThick = math.min(minTriThick, math.length(Offset[m1]));
+                }
+                if (s2 >= 0)
+                {
+                    mask |= (byte)(1 << s2);
+                    var m2 = s2 == SideMaster ? t.z : Twin[t.z];
+                    if (m2 >= 0) minTriThick = math.min(minTriThick, math.length(Offset[m2]));
+                }
+                if (!math.isfinite(minTriThick) || minTriThick <= 0f) continue;
+                if (s0 == SideUnpaired) { adjSideMask.ElementAt(t.x) |= mask; if (minTriThick < candidateThick[t.x]) candidateThick.ElementAt(t.x) = minTriThick; }
+                if (s1 == SideUnpaired) { adjSideMask.ElementAt(t.y) |= mask; if (minTriThick < candidateThick[t.y]) candidateThick.ElementAt(t.y) = minTriThick; }
+                if (s2 == SideUnpaired) { adjSideMask.ElementAt(t.z) |= mask; if (minTriThick < candidateThick[t.z]) candidateThick.ElementAt(t.z) = minTriThick; }
+            }
+            for (var v = 0; v < vCount; v++)
+            {
+                if (Side[v] != SideUnpaired || !math.isfinite(candidateThick[v])) continue;
+                var h = candidateThick[v];
+                var mask = adjSideMask[v];
+                // Case A: Vertex already bridges both sides directly (rim vertex shared by both walls).
+                var hasOppositeWall = mask == 3;
+                // Case B: Solidified rim or asymmetric UV-seam vertex directly across from the
+                // opposite wall (within 1.5x local wall thickness), including across UV-seam
+                // splits where the rim cap vertex and front-wall vertex are coincident copies.
+                var rimDistSq = (double)(1.5f * h) * (double)(1.5f * h);
+                var pv = (double3)positions[v];
+                var oppBit = (byte)(mask ^ 3);
+                if (!hasOppositeWall)
+                {
+                    foreach (var ti in containingTriangles.GetValuesForKey(v))
+                    {
+                        if (discardedTriangles.IsSet(ti)) continue;
+                        var tri = triangles[ti];
+                        for (var k = 0; k < 3; k++)
+                        {
+                            var nb = tri[k];
+                            if (nb == v) continue;
+                            var nbOpp = Side[nb] >= 0 ? ((1 << Side[nb]) & oppBit) != 0 : (adjSideMask[nb] & oppBit) != 0;
+                            if (nbOpp && math.lengthsq((double3)positions[nb] - pv) <= rimDistSq)
+                            {
+                                hasOppositeWall = true;
+                                break;
+                            }
+                        }
+                        if (hasOppositeWall) break;
+                    }
+                }
+                if (!hasOppositeWall)
+                {
+                    var cell = (int3)math.floor((pv - center) / maxThick);
+                    for (var dx = -1; dx <= 1 && !hasOppositeWall; dx++)
+                    for (var dy = -1; dy <= 1 && !hasOppositeWall; dy++)
+                    for (var dz = -1; dz <= 1 && !hasOppositeWall; dz++)
+                    {
+                        foreach (var other in buckets.GetValuesForKey(cell + new int3(dx, dy, dz)))
+                        {
+                            if (other == v) continue;
+                            var otherOpp = Side[other] >= 0 ? ((1 << Side[other]) & oppBit) != 0 : (adjSideMask[other] & oppBit) != 0;
+                            if (!otherOpp) continue;
+                            var distSq = math.lengthsq((double3)positions[other] - pv);
+                            if (distSq <= rimDistSq)
+                            {
+                                hasOppositeWall = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (hasOppositeWall) UnpairedThickness.ElementAt(v) = h;
             }
             HasPairs = true;
         }
@@ -383,10 +484,9 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        static bool AreSkinWeightsCompatible(int u, int v, NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int dimension)
+        static bool AreSkinWeightsCompatible(int u, int v, NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int dimension, float maxTwinBoneWeightDistance)
         {
             if (dimension <= 0) return true;
-            const float maxTwinBoneWeightDistance = 0.35f;
             var indices = blendIndices.AsSpan();
             var weights = blendWeights.AsSpan();
             var tv = SkinningCollapseMetrics.TotalVariation(
@@ -397,7 +497,7 @@ namespace MeshiaKai.MeshSimplification
 
         static bool IsValidPropagatedPair(int u, int v, NativeArray<float3> positions, NativeArray<double3> normals,
             NativeArray<double> maxInwardCurvature,
-            NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int blendDimension,
+            NativeArray<uint> blendIndices, NativeArray<float> blendWeights, int blendDimension, float maxBoneWeightDistance,
             NativeArray<int3> triangles, NativeBitArray discardedTriangles, NativeParallelMultiHashMap<int, int> containingTriangles,
             double minThickSq, double maxThickSq, double maxSolidTubeCurvatureRatio)
         {
@@ -415,7 +515,7 @@ namespace MeshiaKai.MeshSimplification
                 if (math.dot(dir, -nu) <= 0.1d || math.dot(-dir, -nv) <= 0.1d) return false;
             }
             if (math.min(maxInwardCurvature[u], maxInwardCurvature[v]) * dist >= maxSolidTubeCurvatureRatio) return false;
-            if (!AreSkinWeightsCompatible(u, v, blendIndices, blendWeights, blendDimension)) return false;
+            if (!AreSkinWeightsCompatible(u, v, blendIndices, blendWeights, blendDimension, maxBoneWeightDistance)) return false;
             return FaQemTopology.CountIncidentFacesLocal(new int2(u, v), triangles, discardedTriangles, containingTriangles) == 0;
         }
 
@@ -424,6 +524,7 @@ namespace MeshiaKai.MeshSimplification
             if (Twin.IsCreated) Twin.Dispose();
             if (Side.IsCreated) Side.Dispose();
             if (Offset.IsCreated) Offset.Dispose();
+            if (UnpairedThickness.IsCreated) UnpairedThickness.Dispose();
         }
     }
 }

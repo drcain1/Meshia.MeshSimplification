@@ -856,5 +856,405 @@ namespace MeshiaKai.MeshSimplification.Tests
             var wCoord = vc * denom;
             return a + ab * vCoord + ac * wCoord;
         }
+
+        [Test]
+        public void SurfaceEnvelopeFacingInwardLimitAllowsOutwardAndRejectsInwardCrossing()
+        {
+            using var positions = new NativeArray<float3>(8, Allocator.Temp);
+            // Front wall (+Z normal) at z = 0
+            positions.ElementAt(0) = new float3(0f, 0f, 0f);
+            positions.ElementAt(1) = new float3(1f, 0f, 0f);
+            positions.ElementAt(2) = new float3(1f, 1f, 0f);
+            positions.ElementAt(3) = new float3(0f, 1f, 0f);
+            // Back wall (-Z normal) at z = -0.001 (1 mm behind front wall)
+            positions.ElementAt(4) = new float3(0f, 0f, -0.001f);
+            positions.ElementAt(5) = new float3(1f, 0f, -0.001f);
+            positions.ElementAt(6) = new float3(1f, 1f, -0.001f);
+            positions.ElementAt(7) = new float3(0f, 1f, -0.001f);
+
+            using var triangles = new NativeArray<int3>(4, Allocator.Temp);
+            triangles.ElementAt(0) = new int3(0, 1, 2);
+            triangles.ElementAt(1) = new int3(0, 2, 3);
+            triangles.ElementAt(2) = new int3(4, 6, 5);
+            triangles.ElementAt(3) = new int3(4, 7, 6);
+
+            using var discarded = new NativeBitArray(4, Allocator.Temp);
+            // Loose global envelope (10 mm) so ContainsFacing alone would accept crossing through the 1 mm shell.
+            using var envelope = new FaQemSurfaceEnvelope(positions, triangles, discarded, double3.zero, 1d, 0.01d);
+            const double maxInward = 0.00048d;
+            var frontN = new double3(0d, 0d, 1d);
+            var backN = new double3(0d, 0d, -1d);
+
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, 0.004d), frontN, maxInward), Is.True,
+                "Outward convex displacement within global tolerance must be allowed.");
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, -0.0004d), frontN, maxInward), Is.True,
+                "Small inward displacement within maxInwardDistance must be allowed.");
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, -0.0009d), frontN, maxInward), Is.False,
+                "Inward drift deeper than maxInwardDistance must be rejected even though the opposite-facing back wall is nearby.");
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, -0.002d), frontN, maxInward), Is.False,
+                "Crossing completely behind the back wall must be rejected.");
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, 0.02d), frontN, maxInward), Is.False,
+                "Outward displacement beyond the global envelope tolerance must still be rejected.");
+
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, -0.005d), backN, maxInward), Is.True,
+                "Back wall outward displacement along -Z within global tolerance must be allowed.");
+            Assert.That(envelope.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, -0.0002d), backN, maxInward), Is.False,
+                "Back wall inward drift toward the front wall deeper than maxInwardDistance must be rejected.");
+
+            var zeroTol = envelope.WithTolerance(0d);
+            Assert.That(zeroTol.ContainsFacingInwardLimit(new double3(0.5d, 0.5d, 0d), frontN, maxInward), Is.True,
+                "Exact on-surface hit must succeed even when tolerance is zero.");
+        }
+
+        [Test]
+        public void ThinShellPairingPropagatesAcrossShiftedInteriorSkinWeightsWithoutPinholes()
+        {
+            var mesh = CreateCurvedThinShellMesh(gridX: 6, gridY: 6, thickness: 0.0015f, facingInwardAirGap: false);
+            try
+            {
+                var lv = mesh.vertices;
+                var ln = mesh.normals;
+                var lt = mesh.triangles;
+                var cols = 7;
+                var half = lv.Length / 2;
+                const int blendDim = 2;
+
+                using var positions = new NativeArray<float3>(lv.Length, Allocator.Temp);
+                using var normals = new NativeArray<float4>(lv.Length, Allocator.Temp);
+                using var nativeTris = new NativeArray<int3>(lt.Length / 3, Allocator.Temp);
+                using var discardedV = new NativeBitArray(lv.Length, Allocator.Temp);
+                using var discardedT = new NativeBitArray(nativeTris.Length, Allocator.Temp);
+                using var containing = new NativeParallelMultiHashMap<int, int>(lt.Length, Allocator.Temp);
+                using var blendIndices = new NativeArray<uint>(lv.Length * blendDim, Allocator.Temp);
+                using var blendWeights = new NativeArray<float>(lv.Length * blendDim, Allocator.Temp);
+
+                for (var i = 0; i < lv.Length; i++)
+                {
+                    positions.ElementAt(i) = lv[i];
+                    normals.ElementAt(i) = new float4(ln[i], 0f);
+                    blendIndices.ElementAt(i * blendDim) = 0u;
+                    blendIndices.ElementAt(i * blendDim + 1) = 1u;
+                    blendWeights.ElementAt(i * blendDim) = 0.9f;
+                    blendWeights.ElementAt(i * blendDim + 1) = 0.1f;
+                }
+
+                // Interior pair with shifted PhysBone falloff (TV = 0.55: above 0.35 seed limit, within 0.85 propagation limit).
+                var shiftedFront = 3 * cols + 3;
+                var shiftedBack = half + shiftedFront;
+                blendWeights.ElementAt(shiftedFront * blendDim) = 0.80f;
+                blendWeights.ElementAt(shiftedFront * blendDim + 1) = 0.20f;
+                blendWeights.ElementAt(shiftedBack * blendDim) = 0.25f;
+                blendWeights.ElementAt(shiftedBack * blendDim + 1) = 0.75f;
+
+                // Interior pair weighted to completely disjoint bones (TV = 1.0 > 0.85): must still stay unpaired.
+                var disjointFront = 2 * cols + 2;
+                var disjointBack = half + disjointFront;
+                blendWeights.ElementAt(disjointFront * blendDim) = 1f;
+                blendWeights.ElementAt(disjointFront * blendDim + 1) = 0f;
+                blendWeights.ElementAt(disjointBack * blendDim) = 0f;
+                blendWeights.ElementAt(disjointBack * blendDim + 1) = 1f;
+
+                for (var ti = 0; ti < nativeTris.Length; ti++)
+                {
+                    var t = new int3(lt[ti * 3], lt[ti * 3 + 1], lt[ti * 3 + 2]);
+                    nativeTris.ElementAt(ti) = t;
+                    containing.Add(t.x, ti); containing.Add(t.y, ti); containing.Add(t.z, ti);
+                }
+
+                var bounds = mesh.bounds;
+                using var pairs = new FaQemThinShellPairs(
+                    positions, normals, nativeTris, discardedV, discardedT, containing,
+                    (double3)(float3)bounds.center, math.length((double3)(float3)bounds.size), enabled: true,
+                    blendIndices, blendWeights);
+
+                Assert.That(pairs.HasPairs, Is.True);
+                Assert.That(pairs.Twin[shiftedFront], Is.EqualTo(shiftedBack),
+                    "Topological propagation must pair interior cloth vertices with slightly shifted PhysBone falloff instead of punching a pinhole.");
+                Assert.That(pairs.Twin[shiftedBack], Is.EqualTo(shiftedFront));
+                Assert.That(pairs.Side[disjointFront], Is.EqualTo(FaQemThinShellPairs.SideUnpaired),
+                    "Topological propagation must still reject completely disjoint bone weights (TV = 1.0).");
+                Assert.That(pairs.Side[disjointBack], Is.EqualTo(FaQemThinShellPairs.SideUnpaired));
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ThinShellPreventsPairedWallCrossingAndSolidifiedRimPokeThrough(bool allowWeldedSeamCollapse)
+        {
+            var source = CreateSolidifiedRuffleWithRimUvSeamMesh(gridX: 12, gridY: 6, thickness: 0.0006f, out var rimStartIndex);
+            var output = new Mesh { name = "SimplifiedSolidifiedRuffle" };
+            try
+            {
+                // First verify that FaQemThinShellPairs pairs the walls and tags the UV-split solidified rim vertices.
+                {
+                    var sv = source.vertices;
+                    var sn = source.normals;
+                    var st = source.triangles;
+                    using var positions = new NativeArray<float3>(sv.Length, Allocator.Temp);
+                    using var normals = new NativeArray<float4>(sv.Length, Allocator.Temp);
+                    using var nativeTris = new NativeArray<int3>(st.Length / 3, Allocator.Temp);
+                    using var discardedV = new NativeBitArray(sv.Length, Allocator.Temp);
+                    using var discardedT = new NativeBitArray(nativeTris.Length, Allocator.Temp);
+                    using var containing = new NativeParallelMultiHashMap<int, int>(st.Length, Allocator.Temp);
+                    for (var i = 0; i < sv.Length; i++)
+                    {
+                        positions.ElementAt(i) = sv[i];
+                        normals.ElementAt(i) = new float4(sn[i], 0f);
+                    }
+                    for (var ti = 0; ti < nativeTris.Length; ti++)
+                    {
+                        var t = new int3(st[ti * 3], st[ti * 3 + 1], st[ti * 3 + 2]);
+                        nativeTris.ElementAt(ti) = t;
+                        containing.Add(t.x, ti); containing.Add(t.y, ti); containing.Add(t.z, ti);
+                    }
+                    var bounds = source.bounds;
+                    using var pairs = new FaQemThinShellPairs(
+                        positions, normals, nativeTris, discardedV, discardedT, containing,
+                        (double3)(float3)bounds.center, math.length((double3)(float3)bounds.size), enabled: true);
+
+                    Assert.That(pairs.HasPairs, Is.True, "Double-walled ruffle must detect thin-shell pairs.");
+                    var taggedUnpairedVerts = 0;
+                    for (var v = 0; v < sv.Length; v++)
+                    {
+                        if (pairs.Side[v] == FaQemThinShellPairs.SideUnpaired && math.isfinite(pairs.UnpairedThickness[v]))
+                            taggedUnpairedVerts++;
+                    }
+                    Assert.That(taggedUnpairedVerts, Is.GreaterThan(0),
+                        "Unpaired solidified rim vertices split by a UV seam must still receive local UnpairedThickness.");
+                }
+
+                // Simplify aggressively with a loose surface deviation (8 mm >> 0.6 mm wall thickness).
+                var options = MeshSimplifierOptions.ConservativeAvatar;
+                options.FaQem.MaxSurfaceDeviation = 0.008f;
+                options.FaQem.AllowWeldedSeamCollapse = allowWeldedSeamCollapse;
+                var sourceTriCount = source.triangles.Length / 3;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = sourceTriCount * 2 / 5,
+                };
+
+                MeshSimplifier.Simplify(source, target, options, output);
+
+                var outVerts = output.vertices;
+                var outTris = output.triangles;
+                var outTriCount = outTris.Length / 3;
+                Assert.That(outTriCount, Is.LessThan(sourceTriCount), "Ruffle should still simplify cleanly.");
+
+                // Collect front-wall (+Z) and back-wall (-Z) triangles in XY projection.
+                var frontTris = new List<(double3 a, double3 b, double3 c)>();
+                var backTris = new List<(double3 a, double3 b, double3 c)>();
+                for (var t = 0; t < outTris.Length; t += 3)
+                {
+                    double3 a = (float3)outVerts[outTris[t]];
+                    double3 b = (float3)outVerts[outTris[t + 1]];
+                    double3 c = (float3)outVerts[outTris[t + 2]];
+                    var n = math.cross(b - a, c - a);
+                    var len = math.length(n);
+                    if (len <= 1e-12d) continue;
+                    var nz = n.z / len;
+                    if (nz > 0.25d) frontTris.Add((a, b, c));
+                    else if (nz < -0.25d) backTris.Add((a, b, c));
+                }
+
+                Assert.That(frontTris.Count, Is.GreaterThan(0));
+                Assert.That(backTris.Count, Is.GreaterThan(0));
+
+                // Check that at every sampled (x, y) covered by both walls (all output vertices, centroids,
+                // and a dense XY grid across the ruffle), the front wall stays strictly in front of the back wall.
+                var crossingCount = 0;
+                var minSeparation = double.PositiveInfinity;
+                void CheckPoint(double x, double y)
+                {
+                    var hasFront = TryEvaluateMaxZOnTriangles(x, y, frontTris, out var frontZ);
+                    var hasBack = TryEvaluateMinZOnTriangles(x, y, backTris, out var backZ);
+                    if (!hasFront || !hasBack) return;
+                    // Also check max backZ vs min frontZ to catch any fold or poke-through.
+                    TryEvaluateMinZOnTriangles(x, y, frontTris, out var minFrontZ);
+                    TryEvaluateMaxZOnTriangles(x, y, backTris, out var maxBackZ);
+                    var sep = minFrontZ - maxBackZ;
+                    if (sep < minSeparation) minSeparation = sep;
+                    if (sep <= 0d) crossingCount++;
+                }
+
+                for (var i = 0; i < outVerts.Length; i++) CheckPoint(outVerts[i].x, outVerts[i].y);
+                for (var i = 0; i < frontTris.Count; i++)
+                {
+                    var tri = frontTris[i];
+                    CheckPoint((tri.a.x + tri.b.x + tri.c.x) / 3d, (tri.a.y + tri.b.y + tri.c.y) / 3d);
+                }
+                for (var i = 0; i < backTris.Count; i++)
+                {
+                    var tri = backTris[i];
+                    CheckPoint((tri.a.x + tri.b.x + tri.c.x) / 3d, (tri.a.y + tri.b.y + tri.c.y) / 3d);
+                }
+                for (var gy = 1; gy < 20; gy++)
+                for (var gx = 1; gx < 40; gx++)
+                {
+                    CheckPoint(gx / 40d * 0.24d, gy / 20d * 0.14d);
+                }
+
+                Assert.That(crossingCount, Is.EqualTo(0),
+                    $"Detected {crossingCount} front/back wall crossings (min sep = {minSeparation * 1000d:0.000} mm, weld={allowWeldedSeamCollapse}).");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        private static Mesh CreateSolidifiedRuffleWithRimUvSeamMesh(int gridX, int gridY, float thickness, out int rimStartIndex)
+        {
+            // Rippled double-walled cloth heightfield z(x, y) with steep pleats and a Blender-style
+            // solidified closed bottom rim (y = 0) split across a UV seam along the rim corners.
+            var cols = gridX + 1;
+            var rows = gridY + 1;
+            var sideVerts = cols * rows;
+            const float width = 0.24f;
+            const float height = 0.14f;
+            const float amplitude = 0.012f;
+            const float waves = 3f;
+
+            var verts = new List<Vector3>(sideVerts * 2 + cols * 2);
+            var norms = new List<Vector3>(sideVerts * 2 + cols * 2);
+            var uvs = new List<Vector2>(sideVerts * 2 + cols * 2);
+
+            static void EvalSurface(float u, float v, float thickness, out Vector3 front, out Vector3 back, out Vector3 frontN)
+            {
+                var x = u * width;
+                var y = v * height;
+                var phase = u * Mathf.PI * 2f * waves;
+                var amp = amplitude * (1f - 0.35f * v);
+                var z = amp * Mathf.Sin(phase);
+                var dzdx = amp * Mathf.Cos(phase) * (Mathf.PI * 2f * waves / width);
+                var dzdy = -amplitude * 0.35f / height * Mathf.Sin(phase);
+                frontN = new Vector3(-dzdx, -dzdy, 1f).normalized;
+                front = new Vector3(x, y, z) + frontN * (thickness * 0.5f);
+                back = new Vector3(x, y, z) - frontN * (thickness * 0.5f);
+            }
+
+            // Front wall: [0 .. sideVerts - 1]
+            for (var y = 0; y < rows; y++)
+            for (var x = 0; x < cols; x++)
+            {
+                var u = x / (float)gridX;
+                var v = y / (float)gridY;
+                EvalSurface(u, v, thickness, out var front, out _, out var frontN);
+                verts.Add(front);
+                norms.Add(frontN);
+                uvs.Add(new Vector2(u * 0.45f, v));
+            }
+            // Back wall: [sideVerts .. 2*sideVerts - 1]
+            // Row y = 0 shares vertices with the solidified bottom rim and receives a smooth rim-tilted
+            // normal (matching Blender Solidify Fill Rim), leaving it unpaired right next to the paired wall.
+            for (var y = 0; y < rows; y++)
+            for (var x = 0; x < cols; x++)
+            {
+                var u = x / (float)gridX;
+                var v = y / (float)gridY;
+                EvalSurface(u, v, thickness, out _, out var back, out var frontN);
+                verts.Add(back);
+                norms.Add(y == 0 ? (-frontN + new Vector3(0f, -2.5f, 0f)).normalized : -frontN);
+                uvs.Add(new Vector2(0.55f + u * 0.45f, v));
+            }
+
+            // Solidified bottom rim (y = 0) with UV seam split on the front rim row (separate UV island)
+            // while sharing the back rim row directly with the back wall (mirrors Blender Solidify Fill Rim).
+            rimStartIndex = verts.Count;
+            for (var x = 0; x < cols; x++)
+            {
+                var u = x / (float)gridX;
+                EvalSurface(u, 0f, thickness, out var front, out _, out _);
+                verts.Add(front);
+                norms.Add(new Vector3(0f, -1f, 0f));
+                uvs.Add(new Vector2(u * 0.45f, -0.1f));
+            }
+
+            var tris = new List<int>(gridX * gridY * 12 + gridX * 6);
+            for (var y = 0; y < gridY; y++)
+            for (var x = 0; x < gridX; x++)
+            {
+                var i00 = y * cols + x;
+                var i10 = i00 + 1;
+                var i01 = i00 + cols;
+                var i11 = i01 + 1;
+                // Front wall (+Z)
+                tris.Add(i00); tris.Add(i10); tris.Add(i01);
+                tris.Add(i10); tris.Add(i11); tris.Add(i01);
+                // Back wall (-Z)
+                tris.Add(sideVerts + i00); tris.Add(sideVerts + i01); tris.Add(sideVerts + i10);
+                tris.Add(sideVerts + i10); tris.Add(sideVerts + i01); tris.Add(sideVerts + i11);
+            }
+            // Bottom rim cap bridging rimStartIndex (coincident with front y=0 across UV seam) to back y=0.
+            for (var x = 0; x < gridX; x++)
+            {
+                var rf0 = rimStartIndex + x;
+                var rf1 = rf0 + 1;
+                var rb0 = sideVerts + x;
+                var rb1 = rb0 + 1;
+                tris.Add(rf0); tris.Add(rb0); tris.Add(rf1);
+                tris.Add(rf1); tris.Add(rb0); tris.Add(rb1);
+            }
+
+            var mesh = new Mesh { name = "SolidifiedRuffleWithRimUvSeam" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(norms);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static bool TryEvaluateMinZOnTriangles(double x, double y, List<(double3 a, double3 b, double3 c)> tris, out double minZ)
+        {
+            minZ = double.PositiveInfinity;
+            var found = false;
+            for (var i = 0; i < tris.Count; i++)
+            {
+                if (TryInterpolateZInTriangleXy(x, y, tris[i].a, tris[i].b, tris[i].c, out var z))
+                {
+                    if (z < minZ) minZ = z;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private static bool TryEvaluateMaxZOnTriangles(double x, double y, List<(double3 a, double3 b, double3 c)> tris, out double maxZ)
+        {
+            maxZ = double.NegativeInfinity;
+            var found = false;
+            for (var i = 0; i < tris.Count; i++)
+            {
+                if (TryInterpolateZInTriangleXy(x, y, tris[i].a, tris[i].b, tris[i].c, out var z))
+                {
+                    if (z > maxZ) maxZ = z;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private static bool TryInterpolateZInTriangleXy(double x, double y, double3 a, double3 b, double3 c, out double z)
+        {
+            z = 0d;
+            var v0x = b.x - a.x; var v0y = b.y - a.y;
+            var v1x = c.x - a.x; var v1y = c.y - a.y;
+            var denom = v0x * v1y - v1x * v0y;
+            if (math.abs(denom) <= 1e-12d) return false;
+            var px = x - a.x; var py = y - a.y;
+            var u = (px * v1y - v1x * py) / denom;
+            var v = (v0x * py - px * v0y) / denom;
+            var w = 1d - u - v;
+            const double eps = -1e-6d;
+            if (u < eps || v < eps || w < eps) return false;
+            z = w * a.z + u * b.z + v * c.z;
+            return true;
+        }
     }
 }

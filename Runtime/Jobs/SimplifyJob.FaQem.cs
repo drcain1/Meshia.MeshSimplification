@@ -200,6 +200,18 @@ namespace MeshiaKai.MeshSimplification
                     }
                 }
             }
+            var hasThinShellUnpairedFringe = false;
+            if (!Options.AllowUnsafeGeometry && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated)
+            {
+                for (var v = 0; v < thinShell.UnpairedThickness.Length; v++)
+                {
+                    if (!IsDiscardedVertex(v) && math.isfinite(thinShell.UnpairedThickness[v]) && thinShell.UnpairedThickness[v] > 0f)
+                    {
+                        hasThinShellUnpairedFringe = true;
+                        break;
+                    }
+                }
+            }
             using var localMaxDeviation = new NativeArray<float>(hasPerVertexDeviation ? VertexPositionBuffer.Length : 0, Allocator.Temp);
             if (hasPerVertexDeviation) localMaxDeviation.CopyFrom(VertexMaxDeviation);
             using var uvQuadrics = new NativeArray<FaQemUvQuadric>(
@@ -208,7 +220,7 @@ namespace MeshiaKai.MeshSimplification
             if (uvQuadrics.Length != 0) InitializeFaQemUvQuadrics(uvQuadrics, center, scale);
             using var envelope = new FaQemSurfaceEnvelope(VertexPositionBuffer, Triangles, DiscardedTriangle,
                 center, scale, settings.MaxSurfaceDeviation > 0 ? settings.MaxSurfaceDeviation :
-                    (hasCutOverlap || hasPerVertexDeviation) ? double.PositiveInfinity : 0);
+                    (hasCutOverlap || hasPerVertexDeviation || hasThinShellUnpairedFringe) ? double.PositiveInfinity : 0);
             UseFaQem = true;
             using var revisions = new NativeArray<int>(VertexPositionBuffer.Length, Allocator.Temp, NativeArrayOptions.ClearMemory);
             // The queue can grow as stale candidates await removal. Reclaim
@@ -276,6 +288,8 @@ namespace MeshiaKai.MeshSimplification
                         seamFlags.ElementAt(pairStay) |= (byte)(seamFlags[pairMove] & FaQemCutOverlapVertex);
                         if (localMaxDeviation.Length != 0)
                             localMaxDeviation.ElementAt(pairStay) = math.min(localMaxDeviation[pairStay], localMaxDeviation[pairMove]);
+                        if (thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated)
+                            thinShell.UnpairedThickness.ElementAt(pairStay) = math.min(thinShell.UnpairedThickness[pairStay], thinShell.UnpairedThickness[pairMove]);
                         ApplyMerge(new VertexMerge
                         {
                             VertexAIndex = pairStay,
@@ -326,7 +340,9 @@ namespace MeshiaKai.MeshSimplification
                     IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings, in seamGroups) ||
                     (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
                     !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
-                    !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                    !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation) ||
+                    (!candidate.HasFollower && !Options.AllowUnsafeGeometry &&
+                        WillFaQemUnpairedThinShellCross(candidate.A, candidate.B, candidate.Position, center, scale, envelope, in thinShell))) continue;
 
                 FaQemCandidate followerCandidate = default;
                 if (candidate.HasFollower)
@@ -346,6 +362,9 @@ namespace MeshiaKai.MeshSimplification
                         Cost = candidate.Cost,
                     };
                     if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                    if (!Options.AllowUnsafeGeometry &&
+                        WillFaQemThinShellWallsCross(candidate.A, candidate.B, candidate.Position,
+                            candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, in thinShell)) continue;
                 }
 
                 RecordFaQemCollapse(candidate);
@@ -361,6 +380,8 @@ namespace MeshiaKai.MeshSimplification
                 seamFlags.ElementAt(survivor) |= (byte)(seamFlags[removed] & FaQemCutOverlapVertex);
                 if (localMaxDeviation.Length != 0)
                     localMaxDeviation.ElementAt(survivor) = math.min(localMaxDeviation[survivor], localMaxDeviation[removed]);
+                if (!candidate.HasFollower && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated && thinShell.Side[survivor] == FaQemThinShellPairs.SideUnpaired)
+                    thinShell.UnpairedThickness.ElementAt(survivor) = math.min(thinShell.UnpairedThickness[survivor], thinShell.UnpairedThickness[removed]);
                 affectedVertices.Clear();
                 CollectFaQemStarVertices(survivor, affectedVertices);
                 CollectFaQemStarVertices(removed, affectedVertices);
@@ -1188,6 +1209,7 @@ namespace MeshiaKai.MeshSimplification
                     Cost = math.max(0d, cost),
                 };
                 if (!IsFaQemPlacementValid(pairCand, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
+                if (!Options.AllowUnsafeGeometry && WillFaQemUnpairedThinShellCross(q, p, stayWorld, center, scale, envelope, in thinShell)) return false;
                 totalCost += pairCand.Cost;
             }
 
@@ -1333,7 +1355,8 @@ namespace MeshiaKai.MeshSimplification
                     if (sideA >= 0 && sideB >= 0) return;
                     // On a boundary between a paired thin-shell vertex and an unpaired vertex,
                     // merge the unpaired vertex into the paired vertex without moving the paired
-                    // vertex, preserving thin-shell spacing without creating a frozen fence.
+                    // vertex; WillFaQemUnpairedThinShellCross bounds inward drift to 0.48x wall
+                    // thickness and checks paired-corner separation so curved pleats cannot cross.
                     if (sideB >= 0) edge = new int2(edge.y, edge.x);
                     pinToSurvivor = true;
                 }
@@ -1362,9 +1385,12 @@ namespace MeshiaKai.MeshSimplification
             var hasLocalDeviation = localMaxDeviation.Length != 0 &&
                 (HasLocalDeviationInStar(edge.x, localMaxDeviation) || HasLocalDeviationInStar(edge.y, localMaxDeviation) ||
                  (isPaired && (HasLocalDeviationInStar(followerA, localMaxDeviation) || HasLocalDeviationInStar(followerB, localMaxDeviation))));
+            var hasUnpairedThinTol = !isPaired && !Options.AllowUnsafeGeometry && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated &&
+                (math.isfinite(thinShell.UnpairedThickness[edge.x]) || math.isfinite(thinShell.UnpairedThickness[edge.y]));
             var hasEnvelopeCheck = !Options.AllowUnsafeGeometry &&
                 (settings.MaxSurfaceDeviation > 0f ||
                  hasLocalDeviation ||
+                 hasUnpairedThinTol ||
                  ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
             var attemptCount = pinToSurvivor ? 1 : (hasEnvelopeCheck || isPaired || displayed.HasAnyExtraShape ? 4 : 1);
@@ -1397,12 +1423,15 @@ namespace MeshiaKai.MeshSimplification
                     Position = world, FollowerA = -1, FollowerB = -1, Cost = masterCost,
                 };
                 if ((hasEnvelopeCheck || displayed.HasAnyExtraShape) && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                if (hasUnpairedThinTol && WillFaQemUnpairedThinShellCross(edge.x, edge.y, world, center, scale, envelope, in thinShell)) continue;
                 if (isPaired)
                 {
                     var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                     var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                     if (!TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, in displayed, uvQuadrics,
                         seamFlags, localMaxDeviation, center, scale, settings, envelope, out var followerCost)) continue;
+                    if (!Options.AllowUnsafeGeometry &&
+                        WillFaQemThinShellWallsCross(edge.x, edge.y, world, followerA, followerB, followerWorld, in thinShell)) continue;
                     candidate.FollowerA = followerA;
                     candidate.FollowerB = followerB;
                     candidate.FollowerRevisionA = revisions[followerA];
@@ -1444,13 +1473,16 @@ namespace MeshiaKai.MeshSimplification
                             FollowerA = -1, FollowerB = -1, Cost = masterCost,
                         };
                         var valid = math.isfinite(cost) &&
-                            IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation);
+                            IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation) &&
+                            (!hasUnpairedThinTol || !WillFaQemUnpairedThinShellCross(edge.x, edge.y, world, center, scale, envelope, in thinShell));
                         if (valid && isPaired)
                         {
                             var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                             var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                             valid = TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, in displayed, uvQuadrics,
-                                seamFlags, localMaxDeviation, center, scale, settings, envelope, out var followerCost);
+                                seamFlags, localMaxDeviation, center, scale, settings, envelope, out var followerCost) &&
+                                (Options.AllowUnsafeGeometry ||
+                                 !WillFaQemThinShellWallsCross(edge.x, edge.y, world, followerA, followerB, followerWorld, in thinShell));
                             if (valid)
                             {
                                 candidate.FollowerA = followerA;
@@ -1889,6 +1921,192 @@ namespace MeshiaKai.MeshSimplification
                 }
             }
             return false;
+        }
+
+        readonly bool WillFaQemThinShellWallsCross(
+            int masterA,
+            int masterB,
+            float3 masterWorld,
+            int followerA,
+            int followerB,
+            float3 followerWorld,
+            in FaQemThinShellPairs thinShell)
+        {
+            if (!thinShell.HasPairs) return false;
+            var offA = (double3)thinShell.Offset[masterA];
+            var offB = (double3)thinShell.Offset[masterB];
+            var newOff = (double3)followerWorld - (double3)masterWorld;
+            if (!math.all(math.isfinite(newOff))) return true;
+            var newLen = math.length(newOff);
+            var minOldLen = math.min(math.length(offA), math.length(offB));
+            if (newLen <= 1e-9d || newLen < 0.25d * minOldLen) return true;
+
+            return WillFaQemThinShellStarCross(masterA, masterB, masterWorld, newOff, isMasterStar: true, in thinShell) ||
+                   WillFaQemThinShellStarCross(masterB, masterA, masterWorld, newOff, isMasterStar: true, in thinShell) ||
+                   WillFaQemThinShellStarCross(followerA, followerB, followerWorld, -newOff, isMasterStar: false, in thinShell) ||
+                   WillFaQemThinShellStarCross(followerB, followerA, followerWorld, -newOff, isMasterStar: false, in thinShell);
+        }
+
+        readonly bool WillFaQemUnpairedThinShellCross(
+            int a,
+            int b,
+            float3 mergedWorld,
+            double3 center,
+            double scale,
+            FaQemSurfaceEnvelope envelope,
+            in FaQemThinShellPairs thinShell)
+        {
+            if (!thinShell.HasPairs || !thinShell.UnpairedThickness.IsCreated) return false;
+            var h = math.min(thinShell.UnpairedThickness[a], thinShell.UnpairedThickness[b]);
+            if (!math.isfinite(h) || h <= 0f) return false;
+            // Limit inward drift of unpaired thin-shell rim/fringe wall triangles toward the
+            // opposite wall to 0.48x local wall thickness (0.48 + 0.48 = 0.96 < 1.0) while
+            // letting outward convex motion simplify within the global envelope, and verify
+            // live offset separation at every paired corner touching the star.
+            const double unpairedThinShellMarginFactor = 0.48d;
+            var maxInward = (unpairedThinShellMarginFactor * h) / scale;
+            var mergedNorm = ((double3)mergedWorld - center) / scale;
+
+            return WillFaQemUnpairedStarCross(a, b, mergedWorld, mergedNorm, center, scale, envelope, maxInward, in thinShell) ||
+                   WillFaQemUnpairedStarCross(b, a, mergedWorld, mergedNorm, center, scale, envelope, maxInward, in thinShell);
+        }
+
+        readonly bool WillFaQemUnpairedStarCross(
+            int vertex,
+            int opponent,
+            float3 mergedWorld,
+            double3 mergedNorm,
+            double3 center,
+            double scale,
+            FaQemSurfaceEnvelope envelope,
+            double maxInward,
+            in FaQemThinShellPairs thinShell)
+        {
+            if (math.all(mergedWorld == VertexPositionBuffer[vertex])) return false;
+            var oldPos = (double3)VertexPositionBuffer[vertex];
+            var newPos = (double3)mergedWorld;
+            var oppSide = thinShell.Side[opponent];
+            var hasOppOffset = oppSide >= 0;
+            var oppOffset = hasOppOffset
+                ? GetThinShellSelfToTwin(opponent, oppSide == FaQemThinShellPairs.SideMaster, in thinShell)
+                : double3.zero;
+            var thinEnv = envelope.WithTolerance(maxInward);
+            var mergedAnchored = !hasOppOffset || thinEnv.Contains(mergedNorm);
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.any(t == opponent)) continue;
+                var i1 = t.x == vertex ? t.y : t.y == vertex ? t.z : t.x;
+                var i2 = t.x == vertex ? t.z : t.y == vertex ? t.x : t.y;
+                var s1 = thinShell.Side[i1];
+                var s2 = thinShell.Side[i2];
+                // Skip pure rim-cap triangles (all three corners unpaired) so solidified bottom
+                // scallops can simplify along the hem without false Euclidean rejections; only
+                // guard triangles that actually belong to a paired front/back wall.
+                if (!hasOppOffset && s1 < 0 && s2 < 0) continue;
+                var p1 = (double3)VertexPositionBuffer[i1];
+                var p2 = (double3)VertexPositionBuffer[i2];
+                var oldCross = math.cross(p1 - oldPos, p2 - oldPos);
+                var oldLenSq = math.lengthsq(oldCross);
+                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-24d) continue;
+                var newCross = math.cross(p1 - newPos, p2 - newPos);
+                var newLenSq = math.lengthsq(newCross);
+                if (!math.all(math.isfinite(newCross)) || newLenSq <= 1e-24d) return true;
+                var oldN = oldCross * math.rsqrt(oldLenSq);
+                var newN = newCross * math.rsqrt(newLenSq);
+
+                if (hasOppOffset && IsThinShellCornerCrossing(oldN, newN, oppOffset, oppOffset)) return true;
+                if (s1 >= 0)
+                {
+                    var off1 = GetThinShellSelfToTwin(i1, s1 == FaQemThinShellPairs.SideMaster, in thinShell);
+                    if (IsThinShellCornerCrossing(oldN, newN, off1, off1)) return true;
+                }
+                if (s2 >= 0)
+                {
+                    var off2 = GetThinShellSelfToTwin(i2, s2 == FaQemThinShellPairs.SideMaster, in thinShell);
+                    if (IsThinShellCornerCrossing(oldN, newN, off2, off2)) return true;
+                }
+                var n1 = (p1 - center) / scale;
+                var n2 = (p2 - center) / scale;
+                var p1Anchored = s1 < 0 || thinEnv.Contains(n1);
+                var p2Anchored = s2 < 0 || thinEnv.Contains(n2);
+                if (mergedAnchored && p1Anchored && !envelope.ContainsFacingInwardLimit((mergedNorm + n1) * 0.5d, newN, maxInward)) return true;
+                if (mergedAnchored && p2Anchored && !envelope.ContainsFacingInwardLimit((mergedNorm + n2) * 0.5d, newN, maxInward)) return true;
+                if (mergedAnchored && p1Anchored && p2Anchored && !envelope.ContainsFacingInwardLimit((mergedNorm + n1 + n2) / 3d, newN, maxInward)) return true;
+            }
+            return false;
+        }
+
+        readonly bool WillFaQemThinShellStarCross(
+            int vertex,
+            int opponent,
+            float3 newPosWorld,
+            double3 newSelfToTwin,
+            bool isMasterStar,
+            in FaQemThinShellPairs thinShell)
+        {
+            var expectedSide = isMasterStar ? FaQemThinShellPairs.SideMaster : FaQemThinShellPairs.SideFollower;
+            var oldPos = (double3)VertexPositionBuffer[vertex];
+            var newPos = (double3)newPosWorld;
+            var oldSelfToTwin = GetThinShellSelfToTwin(vertex, isMasterStar, in thinShell);
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.any(t == opponent)) continue;
+                var i1 = t.x == vertex ? t.y : t.y == vertex ? t.z : t.x;
+                var i2 = t.x == vertex ? t.z : t.y == vertex ? t.x : t.y;
+                var p1 = (double3)VertexPositionBuffer[i1];
+                var p2 = (double3)VertexPositionBuffer[i2];
+                var oldCross = math.cross(p1 - oldPos, p2 - oldPos);
+                var oldLenSq = math.lengthsq(oldCross);
+                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-24d) continue;
+                var newCross = math.cross(p1 - newPos, p2 - newPos);
+                var newLenSq = math.lengthsq(newCross);
+                if (!math.all(math.isfinite(newCross)) || newLenSq <= 1e-24d) return true;
+                var oldN = oldCross * math.rsqrt(oldLenSq);
+                var newN = newCross * math.rsqrt(newLenSq);
+
+                if (IsThinShellCornerCrossing(oldN, newN, oldSelfToTwin, newSelfToTwin)) return true;
+                if (thinShell.Side[i1] == expectedSide)
+                {
+                    var off1 = GetThinShellSelfToTwin(i1, isMasterStar, in thinShell);
+                    if (IsThinShellCornerCrossing(oldN, newN, off1, off1)) return true;
+                }
+                if (thinShell.Side[i2] == expectedSide)
+                {
+                    var off2 = GetThinShellSelfToTwin(i2, isMasterStar, in thinShell);
+                    if (IsThinShellCornerCrossing(oldN, newN, off2, off2)) return true;
+                }
+            }
+            return false;
+        }
+
+        static double3 GetThinShellSelfToTwin(int vertex, bool isMaster, in FaQemThinShellPairs thinShell)
+        {
+            if (isMaster) return (double3)thinShell.Offset[vertex];
+            var master = thinShell.Twin[vertex];
+            return master >= 0 ? -(double3)thinShell.Offset[master] : double3.zero;
+        }
+
+        static bool IsThinShellCornerCrossing(double3 oldN, double3 newN, double3 oldSelfToTwin, double3 newSelfToTwin)
+        {
+            var oldLen = math.length(oldSelfToTwin);
+            if (!math.isfinite(oldLen) || oldLen <= 1e-9d) return false;
+            var newLen = math.length(newSelfToTwin);
+            if (!math.isfinite(newLen) || newLen <= 1e-9d) return true;
+            var oldSep = math.dot(oldSelfToTwin, -oldN);
+            if (oldSep <= 0d) return false;
+            var newSep = math.dot(newSelfToTwin, -newN);
+            if (newSep <= 0d) return true;
+            var oldCos = oldSep / oldLen;
+            var newCos = newSep / newLen;
+            // Always reject literal wall inversion (newSep <= 0 above). Additionally reject
+            // steep shear into the near-tangential (< 0.09, ~5 deg) danger zone while allowing
+            // already-oblique sharp creases unless they lose more than half their cosine margin.
+            var minCos = math.min(0.09d, oldCos * 0.5d);
+            return newCos < minCos;
         }
 
         void RecordFaQemCollapse(FaQemCandidate candidate)

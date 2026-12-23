@@ -211,6 +211,100 @@ namespace MeshiaKai.MeshSimplification
             return ContainsFacingUncached(point, unitNormal);
         }
 
+        // One-sided inward depth check against the nearest same-hemisphere source triangle:
+        // allows outward convexity (moving away from the opposite wall, still bounded by the
+        // global envelope) while rejecting inward drift deeper than maxInwardDistance toward
+        // the opposite wall of a thin double-walled shell.
+        [SkipLocalsInit]
+        internal readonly bool ContainsFacingInwardLimit(double3 point, double3 unitNormal, double maxInwardDistance)
+        {
+            if (!nodes.IsCreated) return true;
+            if (nodes.Length == 0 || !math.all(math.isfinite(point))) return false;
+            if (!math.all(math.isfinite(unitNormal)) || math.lengthsq(unitNormal) <= 1e-24d)
+                return true;
+            var bestDistSq = double.IsPositiveInfinity(toleranceSquared) ? double.PositiveInfinity : toleranceSquared;
+            if (BoundsDistanceSquared(nodes[0], point) > bestDistSq) return false;
+
+            var found = false;
+            var bestDiff = double3.zero;
+            var bestNormal = double3.zero;
+            var bestInvNormalLenSq = 0d;
+
+            Span<int> stack = stackalloc int[64];
+            var stackCount = 0;
+            stack[stackCount++] = 0;
+            while (stackCount > 0)
+            {
+                var node = nodes[stack[--stackCount]];
+                if (BoundsDistanceSquared(node, point) > bestDistSq) continue;
+                if (node.Count == 0)
+                {
+                    var left = BoundsDistanceSquared(nodes[node.Left], point);
+                    var right = BoundsDistanceSquared(nodes[node.Right], point);
+                    if (left <= right)
+                    {
+                        if (right <= bestDistSq) stack[stackCount++] = node.Right;
+                        if (left <= bestDistSq) stack[stackCount++] = node.Left;
+                    }
+                    else
+                    {
+                        if (left <= bestDistSq) stack[stackCount++] = node.Left;
+                        if (right <= bestDistSq) stack[stackCount++] = node.Right;
+                    }
+                    continue;
+                }
+                var end = node.Start + node.Count;
+                for (var i = node.Start; i < end; i++)
+                {
+                    var tri = packedTriangles[i];
+                    if (tri.NormalLengthSq <= 0d || math.dot(tri.Normal, unitNormal) <= 0d) continue;
+                    var diff = PointToPackedTriangleVector(point, tri);
+                    var dSq = math.lengthsq(diff);
+                    if (dSq < bestDistSq || (!found && dSq <= bestDistSq))
+                    {
+                        bestDistSq = dSq;
+                        bestDiff = diff;
+                        bestNormal = tri.Normal;
+                        bestInvNormalLenSq = tri.InvNormalLengthSq;
+                        found = true;
+                    }
+                }
+            }
+            if (!found) return false;
+            var signedHeight = math.dot(bestDiff, bestNormal) * math.sqrt(bestInvNormalLenSq);
+            return signedHeight >= -maxInwardDistance;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static double3 PointToPackedTriangleVector(double3 p, in PackedTriangle tri)
+        {
+            var ap = p - tri.A;
+            if (tri.NormalLengthSq > 0d)
+            {
+                var v = math.dot(math.cross(ap, tri.AC), tri.Normal) * tri.InvNormalLengthSq;
+                var w = math.dot(math.cross(tri.AB, ap), tri.Normal) * tri.InvNormalLengthSq;
+                if (v >= 0d && w >= 0d && v + w <= 1d)
+                    return (math.dot(ap, tri.Normal) * tri.InvNormalLengthSq) * tri.Normal;
+            }
+            var tAb = tri.InvABLengthSq > 0d ? math.saturate(math.dot(ap, tri.AB) * tri.InvABLengthSq) : 0d;
+            var best = ap - tAb * tri.AB;
+            var bestSq = math.lengthsq(best);
+
+            var bp = p - tri.B;
+            var bc = tri.C - tri.B;
+            var tBc = tri.InvBCLengthSq > 0d ? math.saturate(math.dot(bp, bc) * tri.InvBCLengthSq) : 0d;
+            var candBc = bp - tBc * bc;
+            var candBcSq = math.lengthsq(candBc);
+            if (candBcSq < bestSq) { best = candBc; bestSq = candBcSq; }
+
+            var cp = p - tri.C;
+            var ca = tri.A - tri.C;
+            var tCa = tri.InvCALengthSq > 0d ? math.saturate(math.dot(cp, ca) * tri.InvCALengthSq) : 0d;
+            var candCa = cp - tCa * ca;
+            if (math.lengthsq(candCa) < bestSq) best = candCa;
+            return best;
+        }
+
         [SkipLocalsInit]
         readonly bool ContainsUncached(double3 point)
         {
