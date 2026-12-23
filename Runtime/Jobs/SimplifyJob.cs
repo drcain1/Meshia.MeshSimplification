@@ -104,6 +104,7 @@ namespace MeshiaKai.MeshSimplification
             PreserveBorderEdgesBoneIndices = PreserveBorderEdgesBoneIndices,
             VertexBoneCount = VertexPositionBuffer.Length > 0 ? VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length : 0,
             PreserveBorderEdges = Options.PreserveBorderEdges,
+            AllowUnsafeGeometry = Options.AllowUnsafeGeometry,
         };
 
         public void Execute()
@@ -776,7 +777,8 @@ namespace MeshiaKai.MeshSimplification
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             // The merge simulator is intentionally allocation-free for Burst;
             // keep the temporary union bounded before allocating its spans.
-            if (dimension <= 0 || dimension > 32 || VertexBlendWeightBuffer.Length < VertexPositionBuffer.Length * dimension) return relaxSkinningLimits;
+            if (dimension <= 0 || VertexBlendWeightBuffer.Length < VertexPositionBuffer.Length * dimension) return false;
+            if (dimension > 32) return relaxSkinningLimits;
             var allIndices = VertexBlendIndicesBuffer.AsSpan();
             var allWeights = VertexBlendWeightBuffer.AsSpan();
             var indicesA = allIndices.Slice(vertexA * dimension, dimension);
@@ -797,7 +799,7 @@ namespace MeshiaKai.MeshSimplification
                 Span<uint> mergedIndices = stackalloc uint[dimension];
                 Span<float> mergedWeights = stackalloc float[dimension];
                 if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out discarded))
-                    return relaxSkinningLimits;
+                    return false;
             }
             if (!relaxSkinningLimits && (distance > Options.SkinningProtection.MaxWeightDistance || discarded > Options.SkinningProtection.MaxDiscardedWeight)) return false;
             var edgeLength = math.distance(VertexPositionBuffer[vertexA], VertexPositionBuffer[vertexB]);
@@ -1463,8 +1465,13 @@ namespace MeshiaKai.MeshSimplification
         public NativeBitArray PreserveBorderEdgesBoneIndices;
         public int VertexBoneCount;
         public bool PreserveBorderEdges;
+        public bool AllowUnsafeGeometry;
         public readonly bool IsPreserved(int vertexIndex)
         {
+            if (AllowUnsafeGeometry)
+            {
+                return false;
+            }
             if (VertexIsBorderEdgeBits.IsSet(vertexIndex))
             {
                 if (PreserveBorderEdges)

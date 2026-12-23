@@ -287,6 +287,15 @@ namespace MeshiaKai.MeshSimplification.Editor
             resetOptionsButton.clicked += () =>
             {
                 WriteMeshSimplifierOptions(property, MeshSimplifierOptions.ConservativeAvatar);
+                const string optionsSuffix = ".Options";
+                if (property.propertyPath.EndsWith(optionsSuffix, StringComparison.Ordinal))
+                {
+                    var parentPath = property.propertyPath.Substring(0, property.propertyPath.Length - optionsSuffix.Length);
+                    var allowBelowProp = property.serializedObject.FindProperty(parentPath + ".AllowBelowProtectionFloor");
+                    if (allowBelowProp != null) allowBelowProp.boolValue = false;
+                    var backupHasProp = property.serializedObject.FindProperty(parentPath + ".ProtectionCycleBackup.HasBackup");
+                    if (backupHasProp != null) backupHasProp.boolValue = false;
+                }
                 property.serializedObject.ApplyModifiedProperties();
                 RefreshDeviation();
                 RefreshUvControls();

@@ -646,7 +646,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 var current = targets[meshes[i].Index];
                 var start = startingTargets?[meshes[i].Index] ?? current;
-                probeFloors[i] = meshes[i].AllowsProtectedFloorFitting
+                probeFloors[i] = (meshes[i].AllowsProtectedFloorFitting || meshes[i].EnforcesProtectionFloor)
                     ? 0
                     : Math.Max(1, (int)Math.Ceiling(start * .75));
             }
@@ -665,6 +665,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var scale = finalScales != null && finalScales.TryGetValue(mesh.Index, out var observed) &&
                     observed >= .125 && observed <= 8 ? observed : 1;
                 var produced = mesh.Measure(current);
+                if (mesh.EnforcesProtectionFloor && mesh.NeedsFullProfileFor(0))
+                    mesh.Measure(0);
 
                 FaQemCountProfile? fullProfile = mesh.CountProfile is { MinimumTarget: 0 } fp ? fp : null;
                 var protectedFloor = fullProfile != null ? fullProfile.ProtectedFloorCount : 0;

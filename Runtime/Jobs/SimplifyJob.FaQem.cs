@@ -537,6 +537,7 @@ namespace MeshiaKai.MeshSimplification
                         candidate.FollowerRevisionB != revisions[candidate.FollowerB] ||
                         !FaQemTopology.LinkConditionLocal(new int2(candidate.FollowerA, candidate.FollowerB), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
                         IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings, in seamGroups, useSeamGroups) ||
+                        (ProtectedVertices.Length != 0 && WouldPairDiscardExplicitlyProtectedVertex(candidate.A, candidate.B, candidate.FollowerA, candidate.FollowerB)) ||
                         !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
                     followerCandidate = new FaQemCandidate
                     {
@@ -1656,7 +1657,9 @@ namespace MeshiaKai.MeshSimplification
             var a = ((double3)VertexPositionBuffer[edge.x] - center) / scale;
             var b = ((double3)VertexPositionBuffer[edge.y] - center) / scale;
             if (!FaQemMath.IsCollapsibleEdge(a, b)) return;
-            var optimal = pinToSurvivor ? a : q.TrySolve(out var solved) ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
+            var solvedValid = q.TrySolve(out var solved) &&
+                (relaxStage != FaQemRelaxHard || math.lengthsq(solved - (a + b) * 0.5d) <= 4d * math.lengthsq(b - a));
+            var optimal = pinToSurvivor ? a : solvedValid ? solved : FaQemMath.SelectFiniteMinimum(q, a, b);
             var best = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
             var hasLocalDeviation = localMaxDeviation.Length != 0 &&
                 (HasLocalDeviationInStar(edge.x, localMaxDeviation) || HasLocalDeviationInStar(edge.y, localMaxDeviation) ||
@@ -1670,7 +1673,7 @@ namespace MeshiaKai.MeshSimplification
                  ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
             var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || relaxStage == FaQemRelaxSoft;
-            var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || isPaired ? 4 : 1);
+            var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || isPaired || relaxStage == FaQemRelaxHard ? 4 : 1);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope rejects it, try endpoints and midpoint before giving up.
             // When an active displayed shape is present, evaluate all four placements
@@ -1717,7 +1720,7 @@ namespace MeshiaKai.MeshSimplification
                     candidate.Cost = 0.5d * (masterCost + followerCost);
                 }
                 if (candidate.Cost < best.Cost) best = candidate;
-                if (attempt == 0 && !displayed.HasAnyExtraShape) break;
+                if (attempt == 0 && !displayed.HasAnyExtraShape && relaxStage != FaQemRelaxHard) break;
             }
             if (!pinToSurvivor && settings.ExperimentalJointUv && uvQuadrics.Length != 0 &&
                 !PreservedVertexPredicator.IsPreserved(edge.x) && !PreservedVertexPredicator.IsPreserved(edge.y))
@@ -1884,6 +1887,39 @@ namespace MeshiaKai.MeshSimplification
                     if (IsDiscardedTriangle(pti)) continue;
                     var pt = Triangles[pti];
                     if (!(math.any(pt == a) && math.any(pt == b)))
+                    {
+                        hasSurvivingTriangle = true;
+                        break;
+                    }
+                }
+                if (!hasSurvivingTriangle) return true;
+            }
+            return false;
+        }
+
+        readonly bool WouldPairDiscardExplicitlyProtectedVertex(int a1, int b1, int a2, int b2)
+        {
+            return WouldPairCollapseDiscardThird(a1, b1, a1, b1, a2, b2) ||
+                   WouldPairCollapseDiscardThird(a2, b2, a1, b1, a2, b2);
+        }
+
+        readonly bool WouldPairCollapseDiscardThird(int edgeA, int edgeB, int a1, int b1, int a2, int b2)
+        {
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(edgeA))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (!math.any(t == edgeB)) continue;
+                var third = t.x != edgeA && t.x != edgeB ? t.x : t.y != edgeA && t.y != edgeB ? t.y : t.z;
+                if (!IsExplicitlyProtected(third)) continue;
+                var hasSurvivingTriangle = false;
+                foreach (var pti in VertexContainingTriangles.GetValuesForKey(third))
+                {
+                    if (IsDiscardedTriangle(pti)) continue;
+                    var pt = Triangles[pti];
+                    var removedByFirst = math.any(pt == a1) && math.any(pt == b1);
+                    var removedBySecond = math.any(pt == a2) && math.any(pt == b2);
+                    if (!removedByFirst && !removedBySecond)
                     {
                         hasSurvivingTriangle = true;
                         break;

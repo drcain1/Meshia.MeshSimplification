@@ -593,6 +593,106 @@ namespace MeshiaKai.MeshSimplification.Tests
             }
         }
 
+        [Test]
+        public async Task Stage2b_PreservedBorderBonesDoNotDivergeOrPoisonReplayCache()
+        {
+            FaQemReplayCache.Clear();
+            var source = Fixture(flat: false, mirrored: false);
+            var directNoBones = new Mesh();
+            var directWithBones = new Mesh();
+            var replayedWithBones = new Mesh();
+            try
+            {
+                var opts = Options();
+                opts.PreserveBorderEdges = true;
+                opts.AllowUnsafeGeometry = false;
+                opts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                opts.FaQem.AllowRelaxedFallback = true;
+                opts.FaQem.ExperimentalUvEnabled = true;
+                opts.FaQem.ExperimentalJointUv = true;
+
+                var bones = new System.Collections.BitArray(2);
+                bones[0] = true; // Fixture weights all vertices to bone 0
+
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 12 };
+                MeshSimplifier.Simplify(source, target, opts, null, directNoBones);
+                MeshSimplifier.Simplify(source, target, opts, bones, directWithBones);
+                AssertMeshesIdentical(directNoBones, directWithBones, "Stage 2b with PreserveBorderEdges=true must ignore preserveBones");
+
+                // Prepare replay with null bones, then replay with non-null bones sharing the same cache key.
+                _ = await MeshSimplifier.PrepareFaQemReplayAsync(source, opts, null);
+                var planWithBones = await MeshSimplifier.PrepareFaQemReplayAsync(source, opts, bones);
+                await planWithBones.WriteAsync(12, replayedWithBones);
+                AssertMeshesIdentical(directWithBones, replayedWithBones, "Cached Stage 2b replay must match direct output bit-for-bit");
+
+                // Also verify WithoutProtections clears AllowRelaxedFallback for replay cache key consistency.
+                var unprotectedA = opts.WithoutProtections();
+                var strictOpts = opts;
+                strictOpts.FaQem.AllowRelaxedFallback = false;
+                var unprotectedB = strictOpts.WithoutProtections();
+                Assert.IsFalse(unprotectedA.FaQem.AllowRelaxedFallback);
+                Assert.AreEqual(unprotectedA, unprotectedB);
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(directNoBones);
+                Object.DestroyImmediate(directWithBones);
+                Object.DestroyImmediate(replayedWithBones);
+            }
+        }
+
+        [Test]
+        public void Stage2a_UnweightedNeighborDoesNotZeroOutSkinnedVertexWeights()
+        {
+            var source = Fixture(flat: true, mirrored: false);
+            var output = new Mesh();
+            try
+            {
+                // Make an interior ring of vertices unweighted (weight sum 0) while neighbors remain weighted to bone 0.
+                var weights = source.boneWeights;
+                for (var y = 3; y <= 6; y++)
+                {
+                    for (var x = 3; x <= 6; x++)
+                        weights[y * 11 + x] = default;
+                }
+                source.boneWeights = weights;
+
+                var opts = Options();
+                opts.PreserveBorderEdges = true;
+                opts.SkinningProtection.Enabled = true;
+                opts.SkinningProtection.Strength = 2f;
+                opts.SkinningProtection.MaxWeightDistance = 0.05f;
+                opts.SkinningProtection.MaxDiscardedWeight = 0.05f;
+                opts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                opts.FaQem.AllowRelaxedFallback = true;
+
+                // Target in Stage 2a (above border minimum of 40 tris, below strict floor).
+                MeshSimplifier.Simplify(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 80 },
+                    opts, null, output);
+
+                // Skinned border vertices must retain valid non-zero weights and finite positions.
+                var outVerts = output.vertices;
+                var outWeights = output.boneWeights;
+                var weightedCount = 0;
+                for (var i = 0; i < outVerts.Length; i++)
+                {
+                    Assert.IsTrue(float.IsFinite(outVerts[i].x) && float.IsFinite(outVerts[i].y) && float.IsFinite(outVerts[i].z));
+                    var sum = outWeights[i].weight0 + outWeights[i].weight1 + outWeights[i].weight2 + outWeights[i].weight3;
+                    if (sum > 0.5f) weightedCount++;
+                }
+                Assert.Greater(weightedCount, 20, "Stage 2a must not wipe skinned vertices to zero bone weights.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
         private static void AssertMeshesIdentical(Mesh expected, Mesh actual, string label)
         {
             CollectionAssert.AreEqual(expected.vertices, actual.vertices, label + " vertices");

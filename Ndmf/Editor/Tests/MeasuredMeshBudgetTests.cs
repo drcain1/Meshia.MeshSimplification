@@ -4528,12 +4528,159 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     Assert.IsTrue((bool)stateStale[5], "Below-floor warning must still display even when build settings are stale.");
                     Assert.AreEqual(-1, (int)stateStale[3],
                         "Stale build mesh from different protection settings must never supply a wrong protection floor.");
+
+                    // 5. Partial full-detail CountProfile (MinimumTarget > 0) must NOT falsely report AtProtectionFloor.
+                    var partialProfile = new FaQemCountProfile(338, new[] { 338 }, protectedFloorCount: 338);
+                    Assert.Greater(partialProfile.MinimumTarget, 0);
+                    entry.Options = MeshSimplifierOptions.ConservativeAvatar;
+                    entry.AllowBelowProtectionFloor = false;
+                    entry.TargetTriangleCount = 338;
+                    Undo.FlushUndoRecordObjects();
+                    var partialSnap = captureAllocations.Invoke(inspector, null);
+                    partialSnap.GetType().GetField("Outputs").SetValue(partialSnap, component.Entries.Select((e, i) => i == 0 ? 338 : e.TargetTriangleCount).ToArray());
+                    var partialSet = new MeasuredMeshSet
+                    {
+                        Settings = (string)partialSnap.GetType().GetField("Settings").GetValue(partialSnap),
+                        InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                        ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                        EntrySettings = (string[])partialSnap.GetType().GetField("EntrySettings").GetValue(partialSnap),
+                        EntryRendererIds = new[] { renderer.GetInstanceID() },
+                        EntryRendererPaths = new[] { entry.RendererObjectReference.referencePath ?? string.Empty },
+                    };
+                    partialSet.Meshes[0] = new MeasuredMeshResponse(
+                        0, 338, 338, 338,
+                        n => n,
+                        countProfile: partialProfile,
+                        enforcesProtectionFloor: true,
+                        rendererInstanceId: renderer.GetInstanceID(),
+                        sourceMeshInstanceId: source.GetInstanceID(),
+                        rendererReferencePath: entry.RendererObjectReference.referencePath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(source),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(source));
+                    partialSet.ByRendererId[renderer.GetInstanceID()] = (partialSet.Meshes[0], partialSet.EntrySettings[0]);
+                    ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                    type.GetField("measuredMeshes", Inst).SetValue(inspector, partialSet);
+                    var popupPartial = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                    var statePartial = new object[8];
+                    resolveState.Invoke(popupPartial, statePartial);
+                    Assert.AreEqual(-1, (int)statePartial[3], "Partial CountProfile (MinimumTarget > 0) must not be treated as a protection floor.");
+                    Assert.IsFalse((bool)statePartial[6], "Full-detail mesh with partial CountProfile must not falsely report isAtProtectionFloor.");
+
+                    // 6. Real manual below-floor edit bumps meshInputRevision; HasMatchingBuildFloorContext must still match build floor.
+                    SeedEntryResponse(100, allowBelow: false);
+                    var setManualCore = type.GetMethod("SetManualAllocationCore", Inst);
+                    setManualCore.Invoke(inspector, new object[] { 0, 60, true });
+                    var snapAfterRealEdit = captureAllocations.Invoke(inspector, null);
+                    var tryGetFloorProfile = type.GetMethod("TryGetMatchingProtectionFloorProfile", Inst);
+                    var floorArgs = new object[] { 0, snapAfterRealEdit, null };
+                    Assert.IsTrue((bool)tryGetFloorProfile.Invoke(inspector, floorArgs),
+                        "TryGetMatchingProtectionFloorProfile must survive meshInputRevision bumps from AllowBelowProtectionFloor edits.");
+                    Assert.AreEqual(80, ((FaQemCountProfile)floorArgs[2]).ProtectedFloorCount);
                 }
                 finally
                 {
                     mf.sharedMesh = originalShared;
                     Object.DestroyImmediate(source);
                 }
+            });
+        }
+
+        [Test]
+        public void AdjustQualityProtectsBelowFloorEntriesAndClearsOverrideWhenRaisingAboveFloor()
+        {
+            WithInspector((component, inspector) =>
+            {
+                var type = inspector.GetType();
+                var adjustQuality = type.GetMethod("AdjustQuality", Inst);
+                var captureAllocations = type.GetMethod("CaptureAllocations", Inst);
+                var restoreMethod = type.GetMethod("RestoreProtectionFloor", Inst);
+
+                // Use 2 active meshes (indices 0 and 1); disabled cubes 2 and 3 still contribute 12 + 12 = 24 tris.
+                component.AutoAdjustEnabled = true;
+                component.TargetTriangleCount = 40;
+                component.Entries[2].Enabled = false;
+                component.Entries[3].Enabled = false;
+
+                var e0 = component.Entries[0];
+                var e1 = component.Entries[1];
+                e0.Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                e0.DisableProtections = false;
+                e0.Options = MeshSimplifierOptions.ConservativeAvatar;
+                e0.AllowBelowProtectionFloor = true;
+                e0.TargetTriangleCount = 6; // manually pushed below floor of 8
+                e1.TargetTriangleCount = 10;
+
+                var renderer0 = e0.RendererObjectReference.Get(component).GetComponent<Renderer>();
+                var source0 = renderer0.GetComponent<MeshFilter>().sharedMesh;
+                var floorProfile0 = new FaQemCountProfile(0, new[] { 12, 10, 8, 6, 4 }, protectedFloorCount: 8);
+                Undo.FlushUndoRecordObjects();
+                var snap = captureAllocations.Invoke(inspector, null);
+                var set = new MeasuredMeshSet
+                {
+                    Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                    InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                    ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                    EntrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap),
+                    EntryRendererIds = new[] { renderer0.GetInstanceID() },
+                    EntryRendererPaths = new[] { e0.RendererObjectReference.referencePath ?? string.Empty },
+                };
+                set.Meshes[0] = new MeasuredMeshResponse(
+                    0, 12, 6, 6,
+                    n => floorProfile0.TryGetOutput(n, out var o) ? o : 6,
+                    countProfile: floorProfile0,
+                    enforcesProtectionFloor: true,
+                    rendererInstanceId: renderer0.GetInstanceID(),
+                    sourceMeshInstanceId: source0.GetInstanceID(),
+                    rendererReferencePath: e0.RendererObjectReference.referencePath,
+                    sourceMeshRevision: SourceMeshRevision.Capture(source0),
+                    sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(source0));
+                set.ByRendererId[renderer0.GetInstanceID()] = (set.Meshes[0], set.EntrySettings[0]);
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+
+                // 1. Reduction (delta < 0): raising e1 to 12 shrinks budget for others, but must NEVER crush e0 below 6.
+                e1.TargetTriangleCount = 12;
+                adjustQuality.Invoke(inspector, new object[] { 1 });
+                Assert.AreEqual(6, e0.TargetTriangleCount, "AdjustQuality reduction must never crush an overridden below-floor mesh further.");
+                Assert.IsTrue(e0.AllowBelowProtectionFloor);
+
+                // 2. Increase (delta > 0): lowering e1 to 4 gives spare budget; e0 rises >= 8 and clears AllowBelowProtectionFloor.
+                e1.TargetTriangleCount = 4;
+                adjustQuality.Invoke(inspector, new object[] { 1 });
+                Assert.GreaterOrEqual(e0.TargetTriangleCount, 8, "AdjustQuality increase should restore e0 toward/above its floor.");
+                Assert.IsFalse(e0.AllowBelowProtectionFloor, "Raising an overridden entry >= ProtectedFloorCount via AdjustQuality must clear AllowBelowProtectionFloor.");
+
+                // 3. PlanReductionsDetailed must load missing full profile for EnforcesProtectionFloor meshes before computing floor25.
+                var fullProfileLoads = 0;
+                var lazyPartial = new FaQemCountProfile(1000, new[] { 1000 }, protectedFloorCount: 1000);
+                var lazyFull = new FaQemCountProfile(0, new[] { 1000, 900, 850, 750, 500 }, protectedFloorCount: 850);
+                using (var lazyMesh = new MeasuredMeshResponse(
+                    0, 1000, 1000, 1000,
+                    n => lazyFull.TryGetOutput(n, out var o) ? o : 850,
+                    countProfile: lazyPartial,
+                    measureProfile: () => { fullProfileLoads++; return lazyFull; },
+                    enforcesProtectionFloor: true))
+                {
+                    var plan = MeasuredMeshBudget.PlanDetailed(new[] { lazyMesh }, new[] { 1000 }, -300);
+                    Assert.AreEqual(1, fullProfileLoads, "PlanReductionsDetailed must load the full profile before bounding floor25.");
+                    Assert.IsTrue(plan.Targets.TryGetValue(0, out var plannedTarget));
+                    Assert.GreaterOrEqual(plannedTarget, 850, "Auto Adjust must never cross ProtectedFloorCount even when CountProfile started partial.");
+                }
+
+                // 4. RestoreProtectionFloor under AutoAdjustEnabled = true rebalances other unlocked meshes in one Undo step.
+                e0.AllowBelowProtectionFloor = true;
+                e0.TargetTriangleCount = 6;
+                e1.TargetTriangleCount = 10;
+                component.TargetTriangleCount = 40;
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var beforeRestoreAuto = EditorJsonUtility.ToJson(component);
+                restoreMethod.Invoke(inspector, new object[] { 0, 8, null });
+                Assert.IsFalse(e0.AllowBelowProtectionFloor);
+                Assert.AreEqual(8, e0.TargetTriangleCount);
+                Assert.AreEqual(8, e1.TargetTriangleCount, "RestoreProtectionFloor under AutoAdjustEnabled must rebalance unlocked siblings.");
+                Undo.PerformUndo();
+                Assert.AreEqual(beforeRestoreAuto, EditorJsonUtility.ToJson(component));
             });
         }
 

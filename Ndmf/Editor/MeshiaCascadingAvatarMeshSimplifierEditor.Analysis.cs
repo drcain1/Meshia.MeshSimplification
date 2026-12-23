@@ -888,8 +888,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Target.Entries[item.Key].TargetTriangleCount = item.Value;
                 if (Target.Entries[item.Key].AllowBelowProtectionFloor &&
                     TryGetOriginalIndexBuildMesh(item.Key, out var plannedMesh) &&
-                    plannedMesh.CountProfile is { } plannedProfile &&
-                    plannedProfile.ProtectedFloorCount > 0 &&
+                    plannedMesh.CountProfile is { MinimumTarget: 0, ProtectedFloorCount: > 0 } plannedProfile &&
                     item.Value >= plannedProfile.ProtectedFloorCount)
                 {
                     Target.Entries[item.Key].AllowBelowProtectionFloor = false;

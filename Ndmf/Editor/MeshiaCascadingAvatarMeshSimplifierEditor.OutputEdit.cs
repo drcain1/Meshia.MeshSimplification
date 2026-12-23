@@ -321,6 +321,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             updatedOnDemand.SetCountProfile(committedRelaxedProfile);
                             updatedOnDemand.Outputs[candidate] = produced;
                         }
+                        else if (nextAllowBelowFloor == false)
+                        {
+                            // At or above the protection floor, strict and relaxed outputs are identical.
+                            updatedOnDemand.Outputs[candidate] = produced;
+                        }
                     }
                 }
                 if (produced != desired)
@@ -372,6 +377,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             private bool running;
             private bool closed;
             private bool showDetails;
+            private AllocationSnapshot? cachedPopupSnapshot;
+            private int cachedSnapshotStateVersion = -1;
+            private int cachedSnapshotAnalysisRevision = -1;
+            private int cachedSnapshotTarget = -1;
+            private bool cachedSnapshotAllowBelow;
+            private bool cachedSnapshotFixed;
 
             internal MeshOutputPopup(MeshiaCascadingAvatarMeshSimplifierEditor owner, int index)
                 : this(owner, index, null)
@@ -468,6 +479,28 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return true;
             }
 
+            private AllocationSnapshot GetCachedPopupSnapshot(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+            {
+                var rev = CurrentAnalysisRevision;
+                if (cachedPopupSnapshot is { } snap &&
+                    cachedSnapshotStateVersion == inspectorStateVersion &&
+                    cachedSnapshotAnalysisRevision == rev &&
+                    cachedSnapshotTarget == entry.TargetTriangleCount &&
+                    cachedSnapshotAllowBelow == entry.AllowBelowProtectionFloor &&
+                    cachedSnapshotFixed == entry.Fixed)
+                {
+                    return snap;
+                }
+                var fresh = owner.CaptureAllocations();
+                cachedPopupSnapshot = fresh;
+                cachedSnapshotStateVersion = inspectorStateVersion;
+                cachedSnapshotAnalysisRevision = rev;
+                cachedSnapshotTarget = entry.TargetTriangleCount;
+                cachedSnapshotAllowBelow = entry.AllowBelowProtectionFloor;
+                cachedSnapshotFixed = entry.Fixed;
+                return fresh;
+            }
+
             private void ResolvePopupState(
                 out MeasuredMeshResponse? mesh,
                 out bool isBuildMesh,
@@ -494,7 +527,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 isProtectedFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
                     !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry;
 
-                var currentSnap = owner.CaptureAllocations();
+                var currentSnap = GetCachedPopupSnapshot(entry);
                 if (TryGetMesh(out var buildMesh))
                 {
                     mesh = buildMesh;
@@ -513,18 +546,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     output = measuredOut;
                 }
-                else if (entry.GetTargetRenderer(owner.Target) is { } renderer &&
+                else if (Preview.MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() &&
+                    entry.GetTargetRenderer(owner.Target) is { } renderer &&
+                    !Preview.PreviewActivity.IsPending(renderer) &&
                     Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetCurrentTriangleCount(renderer, out var previewCounts))
                 {
                     output = previewCounts.simplified;
                 }
 
-                if (mesh?.CountProfile is { } cp && cp.ProtectedFloorCount > 0)
+                if (mesh?.CountProfile is { MinimumTarget: 0, ProtectedFloorCount: > 0 } cp)
                 {
                     protectedFloor = cp.ProtectedFloorCount;
                 }
                 else if (!isBuildMesh && owner.TryGetMatchingProtectionFloorProfile(index, currentSnap, out var matchedProfile) &&
-                    matchedProfile.ProtectedFloorCount > 0)
+                    matchedProfile.MinimumTarget == 0 && matchedProfile.ProtectedFloorCount > 0)
                 {
                     protectedFloor = matchedProfile.ProtectedFloorCount;
                 }
@@ -535,10 +570,25 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     protectedFloor > 0 && output >= 0 && output <= protectedFloor;
 
                 if (output >= 0 && TryGetBuildAnalysisResult(owner.Target, out var analysis) &&
-                    analysis.Allocations is { } baseline &&
-                    index < baseline.Outputs.Length && baseline.Outputs[index] >= 0)
+                    string.IsNullOrEmpty(analysis.Error) &&
+                    analysis.Allocations is { } baseline)
                 {
-                    baselineOutput = baseline.Outputs[index];
+                    var baselineIndex = -1;
+                    if (index < baseline.Outputs.Length && index < baseline.Counts.Length && baseline.Outputs[index] >= 0 &&
+                        (baseline.Settings == currentSnap.Settings ||
+                         (index < baseline.EntrySettings.Length && index < currentSnap.EntrySettings.Length &&
+                          HasSameRendererReference(baseline.EntrySettings[index], currentSnap.EntrySettings[index]))))
+                    {
+                        baselineIndex = index;
+                    }
+                    else if (index < currentSnap.EntrySettings.Length)
+                    {
+                        var currentRefPath = ExtractReferencePathFromEntrySettings(currentSnap.EntrySettings[index]);
+                        if (baseline.TryGetFirstValidBaselineIndex(currentRefPath, out var matchedIndex))
+                            baselineIndex = matchedIndex;
+                    }
+                    if (baselineIndex >= 0 && baselineIndex < baseline.Outputs.Length && baseline.Outputs[baselineIndex] >= 0)
+                        baselineOutput = baseline.Outputs[baselineIndex];
                 }
             }
 
@@ -554,12 +604,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var extraLocked = entry != null && entry.Fixed ? 22f : 0f;
 
                 if (isBelowProtectionFloor)
-                    return new(360f, 190f + extraFloor + extraBaseline + extraLocked);
+                    return new(370f, 220f + extraFloor + extraBaseline + extraLocked);
                 if (isAtProtectionFloor)
-                    return new(360f, 175f + extraBaseline);
+                    return new(370f, 210f + extraBaseline);
                 if (!isBuildMesh || output < 0)
-                    return new(360f, 95f);
-                return new(370f, 265f + extraFloor + extraBaseline + extraLocked);
+                    return new(370f, 105f);
+                return new(370f, 305f + extraFloor + extraBaseline + extraLocked);
             }
             public override void OnClose() => closed = true;
 
@@ -674,7 +724,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 candidate = -1;
                 try
                 {
-                    var searchTask = MeasuredMeshBudget.FindReductionAsync(mesh, targetCount, reduction, Current);
+                    var requestedReduction = reduction;
+                    if (mesh.EnforcesProtectionFloor &&
+                        mesh.CountProfile is { MinimumTarget: 0, ProtectedFloorCount: > 0 } floorProfile &&
+                        output > floorProfile.ProtectedFloorCount)
+                    {
+                        requestedReduction = Math.Min(requestedReduction, output - floorProfile.ProtectedFloorCount);
+                    }
+                    var searchTask = MeasuredMeshBudget.FindReductionAsync(mesh, targetCount, requestedReduction, Current);
                     var yielded = !searchTask.IsCompleted;
                     var found = await searchTask;
                     if (!Current() || (yielded && !VerifyCurrentMeshContent(mesh))) return;
@@ -707,6 +764,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var entry = Target.Entries[index];
             if (!entry.Enabled || entry.Fixed || !entry.AllowBelowProtectionFloor) return;
 
+            CancelPendingOutputEdit();
+
             var nextTarget = entry.TargetTriangleCount;
             if (protectedFloor > 0)
             {
@@ -723,6 +782,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             entry.AllowBelowProtectionFloor = false;
             entry.TargetTriangleCount = nextTarget;
             EditorUtility.SetDirty(Target);
+            serializedObject.Update();
+            if (Target.AutoAdjustEnabled)
+            {
+                AdjustQualityCore(index);
+            }
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
             reversibleEditUndoGroups.Add(undoGroup);
@@ -787,25 +851,35 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     .boolValue = allowBelowProtectionFloor!.Value;
             }
             serializedObject.ApplyModifiedProperties();
+            var clearedOtherOverride = false;
             if (Target.AutoAdjustEnabled)
             {
-                AdjustQuality(index);
+                clearedOtherOverride = AdjustQualityCore(index);
             }
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
-            if (allowChanged)
+            if (allowChanged || clearedOtherOverride)
                 reversibleEditUndoGroups.Add(undoGroup);
             else
                 allocationUndoGroups[undoGroup] = undoName;
             // Seal this group so a subsequent geometry edit cannot share it.
             Undo.IncrementCurrentGroup();
-            if (allowChanged)
+            if (allowChanged || clearedOtherOverride)
                 InvalidateTriangleAnalysis();
             else
                 InvalidateTriangleAnalysisRevisionOnly();
         }
 
         private void AdjustQuality(int fixedIndex = -1)
+        {
+            if (AdjustQualityCore(fixedIndex))
+            {
+                reversibleEditUndoGroups.Add(Undo.GetCurrentGroup());
+                InvalidateTriangleAnalysis();
+            }
+        }
+
+        private bool AdjustQualityCore(int fixedIndex = -1)
         {
             serializedObject.ApplyModifiedProperties();
             // Only successful full builds calibrate allocations in either direction.
@@ -822,6 +896,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var entryRoles = new AvatarMeshRole[entries.Count];
             var entryOriginal = new int[entries.Count];
             var entryValid = new bool[entries.Count];
+            var entryProtectedFloor = new int[entries.Count];
+            var anyBelowFloor = false;
             for (var i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
@@ -830,11 +906,30 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 entryValid[i] = true;
                 entryOriginal[i] = originalCount;
                 entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, entry.GetTargetRenderer(target));
+                if (entry.AllowBelowProtectionFloor && !entry.DisableProtections &&
+                    !entry.Options.AllowUnsafeGeometry && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
+                {
+                    anyBelowFloor = true;
+                }
+            }
+            if (anyBelowFloor)
+            {
+                var adjustSnap = CaptureAllocations();
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    if (!entryValid[i] || !entries[i].AllowBelowProtectionFloor) continue;
+                    if (TryGetMatchingProtectionFloorProfile(i, adjustSnap, out var floorProfile) &&
+                        floorProfile.MinimumTarget == 0 && floorProfile.ProtectedFloorCount > 0)
+                    {
+                        entryProtectedFloor[i] = floorProfile.ProtectedFloorCount;
+                    }
+                }
             }
 
             // Role-weighted water-filling using 64-bit aggregate totals and largest-remainder rounding
             // so tiny adjustments always honor role priority instead of list order and huge shared-mesh
             // aggregates never overflow 32-bit ints.
+            var clearedAnyOverride = false;
             var candidates = new List<(int Index, int Current, int Capacity, double Weight, double Multiplier, long Floor, double Remainder)>(entries.Count);
             for (int iteration = 0; iteration < 5; iteration++)
             {
@@ -869,6 +964,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         if (!entryValid[i] || i == fixedIndex) continue;
                         var entry = entries[i];
                         if (!entry.Enabled || entry.Fixed) continue;
+                        // Never automatically crush a protected FA-QEM mesh that was manually
+                        // pushed below its protection floor (or across its known protection floor).
+                        if (entry.AllowBelowProtectionFloor && !entry.DisableProtections &&
+                            !entry.Options.AllowUnsafeGeometry && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
+                        {
+                            continue;
+                        }
                         TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
                         if (currentValue <= 0) continue;
                         var mult = AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
@@ -989,6 +1091,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         {
                             entry.TargetTriangleCount = newValue;
                             changedAny = true;
+                            if (entry.AllowBelowProtectionFloor && entryProtectedFloor[item.Index] > 0 &&
+                                newValue >= entryProtectedFloor[item.Index])
+                            {
+                                entry.AllowBelowProtectionFloor = false;
+                                clearedAnyOverride = true;
+                            }
                         }
                     }
                     if (!changedAny) break;
@@ -996,6 +1104,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
             EditorUtility.SetDirty(target);
             serializedObject.Update();
+            return clearedAnyOverride;
         }
 
         private void SetQualityAll(float ratio)

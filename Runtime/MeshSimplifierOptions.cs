@@ -100,6 +100,7 @@ namespace MeshiaKai.MeshSimplification
             options.FaQem.AllowWeldedSeamCollapse = false;
             options.FaQem.MaxSurfaceDeviation = 0f;
             options.FaQem.ExperimentalUvEnabled = false;
+            options.FaQem.AllowRelaxedFallback = false;
             options.FaQem.MinNormalDot = 0f;
             return options;
         }

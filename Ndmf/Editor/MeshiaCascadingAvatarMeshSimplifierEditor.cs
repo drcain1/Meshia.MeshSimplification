@@ -690,7 +690,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private bool HasMatchingBuildFloorContext(string currentSettings)
         {
-            if (measuredMeshes == null || measuredMeshes.InputRevision != meshInputRevision ||
+            if (measuredMeshes == null || measuredMeshes.HasStaleSourceContent ||
                 measuredMeshes.ExternalInputRevision != externalInputRevision)
                 return false;
             var buildSettings = measuredMeshes.Settings;
@@ -703,7 +703,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (buildPose != curPose) return false;
             var buildStateIdx = buildSettings.LastIndexOf("|state:", StringComparison.Ordinal);
             var curStateIdx = currentSettings.LastIndexOf("|state:", StringComparison.Ordinal);
-            if (buildStateIdx >= 0 && curStateIdx >= 0 &&
+            if (buildStateIdx < 0 || curStateIdx < 0 ||
                 !string.Equals(buildSettings.Substring(buildStateIdx), currentSettings.Substring(curStateIdx), StringComparison.Ordinal))
                 return false;
             return true;
@@ -714,19 +714,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AllocationSnapshot current,
             out FaQemCountProfile profile)
         {
-            if (TryGetExistingEditableMesh(index, current, out var activeMesh) && activeMesh.CountProfile != null)
+            if (TryGetExistingEditableMesh(index, current, out var activeMesh) &&
+                activeMesh.CountProfile is { MinimumTarget: 0, ProtectedFloorCount: > 0 } activeProfile)
             {
-                profile = activeMesh.CountProfile;
+                profile = activeProfile;
                 return true;
             }
             if (index >= 0 && index < current.EntrySettings.Length &&
                 HasMatchingBuildFloorContext(current.Settings) &&
                 TryGetBuildMesh(index, out var buildMesh, out var capturedSettings) &&
-                buildMesh.CountProfile != null &&
+                buildMesh.CountProfile is { MinimumTarget: 0, ProtectedFloorCount: > 0 } buildProfile &&
                 capturedSettings != null &&
                 StripAllowBelowProtectionFloor(capturedSettings) == StripAllowBelowProtectionFloor(current.EntrySettings[index]))
             {
-                profile = buildMesh.CountProfile;
+                profile = buildProfile;
                 return true;
             }
             profile = null!;
@@ -1086,11 +1087,23 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 CancelPendingOutputEdit();
                 serializedObject.Update();
                 Undo.SetCurrentGroupName(Tr("Change algorithm for all meshes"));
+                var selectedAlgorithm = algorithms[algorithmIndex];
                 for (var index = 0; index < EntriesProperty.arraySize; index++)
                 {
-                    EntriesProperty.GetArrayElementAtIndex(index)
+                    var entryProp = EntriesProperty.GetArrayElementAtIndex(index);
+                    entryProp
                         .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Algorithm))
-                        .intValue = (int)algorithms[algorithmIndex];
+                        .intValue = (int)selectedAlgorithm;
+                    if (selectedAlgorithm != MeshiaCascadingSimplificationAlgorithm.FaQem)
+                    {
+                        entryProp
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.AllowBelowProtectionFloor))
+                            .boolValue = false;
+                        var backupHasProp = entryProp.FindPropertyRelative(
+                            nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.ProtectionCycleBackup) + "." +
+                            nameof(ProtectionCycleBackupState.HasBackup));
+                        if (backupHasProp != null) backupHasProp.boolValue = false;
+                    }
                 }
                 serializedObject.ApplyModifiedProperties();
                 InvalidateTriangleAnalysis();

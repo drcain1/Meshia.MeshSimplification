@@ -207,6 +207,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 algorithmField.RegisterValueChangedCallback(evt =>
                 {
                     if (evt.target != algorithmField) return;
+                    if (target != null && !bindingEntryItem &&
+                        itemRoot.userData is int itemIndex && itemIndex >= 0 && itemIndex < Target.Entries.Count)
+                    {
+                        serializedObject.Update();
+                        var entryProp = EntriesProperty.GetArrayElementAtIndex(itemIndex);
+                        var algProp = entryProp.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Algorithm));
+                        if (algProp != null && (MeshiaCascadingSimplificationAlgorithm)algProp.intValue != MeshiaCascadingSimplificationAlgorithm.FaQem)
+                        {
+                            var allowProp = entryProp.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.AllowBelowProtectionFloor));
+                            var backupHasProp = entryProp.FindPropertyRelative(
+                                nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.ProtectionCycleBackup) + "." +
+                                nameof(ProtectionCycleBackupState.HasBackup));
+                            var changed = false;
+                            if (allowProp != null && allowProp.boolValue) { allowProp.boolValue = false; changed = true; }
+                            if (backupHasProp != null && backupHasProp.boolValue) { backupHasProp.boolValue = false; changed = true; }
+                            if (changed) serializedObject.ApplyModifiedProperties();
+                        }
+                    }
                     itemRoot.schedule.Execute(() => UpdateAlgorithmOptionAvailability(itemRoot));
                 });
 
@@ -425,6 +443,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     // Canonicalize -0f to +0f.
                     MixInt(value == 0f ? 0 : BitConverter.SingleToInt32Bits(value));
                 }
+                MixInt((int)entry.Algorithm);
                 MixInt(entry.DisableProtections ? 1 : 0);
                 MixInt(opts.AllowUnsafeGeometry ? 1 : 0);
                 MixInt(opts.PreserveBorderEdges ? 1 : 0);
@@ -979,12 +998,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 entry.AllowBelowProtectionFloor && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
             {
                 if (TryGetMatchingProtectionFloorProfile(index, current, out var activeProfile) &&
-                    activeProfile.ProtectedFloorCount > 0)
+                    activeProfile.MinimumTarget == 0 && activeProfile.ProtectedFloorCount > 0)
                 {
                     protectedFloor = activeProfile.ProtectedFloorCount;
-                    belowProtectionFloor = displayed >= 0 && displayed < protectedFloor;
+                    belowProtectionFloor = displayed < 0 || displayed < protectedFloor;
                 }
-                else if (displayed >= 0)
+                else
                 {
                     belowProtectionFloor = true;
                 }
