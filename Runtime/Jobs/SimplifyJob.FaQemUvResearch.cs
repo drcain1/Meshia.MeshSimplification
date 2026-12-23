@@ -245,7 +245,7 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        float2 PredictFaQemMergedUv(int a, int b, float3 position)
+        readonly float2 PredictFaQemMergedUv(int a, int b, float3 position)
         {
             if (PreservedVertexPredicator.IsPreserved(a)) return VertexTexCoord0Buffer[a].xy;
             if (PreservedVertexPredicator.IsPreserved(b)) return VertexTexCoord0Buffer[b].xy;

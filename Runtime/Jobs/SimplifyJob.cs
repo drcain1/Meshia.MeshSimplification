@@ -96,7 +96,7 @@ namespace MeshiaKai.MeshSimplification
             PreserveSurfaceCurvature = Options.PreserveSurfaceCurvature,
         };
 
-        PreservedVertexPredicator PreservedVertexPredicator => new()
+        readonly PreservedVertexPredicator PreservedVertexPredicator => new()
         {
             VertexBlendWeightBuffer = VertexBlendWeightBuffer,
             VertexBlendIndicesBuffer = VertexBlendIndicesBuffer,
