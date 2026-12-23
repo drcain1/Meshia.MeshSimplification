@@ -111,7 +111,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 outputSlot.RegisterCallback<ClickEvent>(evt =>
                 {
                     if (target == null || itemRoot.userData is not int i || i < 0 || i >= Target.Entries.Count || !Target.Entries[i].Enabled) return;
-                    UnityEditor.PopupWindow.Show(outputSlot.worldBound, new MeshOutputPopup(this, i));
+                    UnityEditor.PopupWindow.Show(outputSlot.worldBound, new MeshOutputPopup(this, i, root));
                     evt.StopPropagation();
                 });
                 var optionsToggle = itemRoot.Q<Toggle>("OptionsToggle");

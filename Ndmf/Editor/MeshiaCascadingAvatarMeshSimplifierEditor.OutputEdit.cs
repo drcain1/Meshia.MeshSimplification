@@ -361,6 +361,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             private readonly MeshiaCascadingAvatarMeshSimplifierEditor owner;
             private readonly int index;
+            private readonly VisualElement? inspectorRoot;
             private readonly AllocationSnapshot starting;
             private readonly MeasuredMeshSet? inputs;
             private readonly int startingBudget;
@@ -373,9 +374,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             private bool showDetails;
 
             internal MeshOutputPopup(MeshiaCascadingAvatarMeshSimplifierEditor owner, int index)
+                : this(owner, index, null)
+            {
+            }
+
+            internal MeshOutputPopup(MeshiaCascadingAvatarMeshSimplifierEditor owner, int index, VisualElement? inspectorRoot)
             {
                 this.owner = owner;
                 this.index = index;
+                this.inspectorRoot = inspectorRoot;
                 starting = owner.CaptureAllocations();
                 inputs = owner.measuredMeshes;
                 startingBudget = owner.Target.TargetTriangleCount;
@@ -394,7 +401,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             !mesh.TryGetOutput(starting.Counts[i], out var output)) { known = false; break; }
                         projected += (long)output - baseline.Outputs[i];
                     }
-                    if (known) reduction = (int)Math.Min(int.MaxValue, Math.Max(1L, projected - startingBudget));
+                    if (known)
+                    {
+                        reduction = (int)Math.Min(int.MaxValue, Math.Max(1L, projected - startingBudget));
+                        if (owner.TryGetOriginalIndexBuildMesh(index, out var entryMesh) &&
+                            entryMesh.EnforcesProtectionFloor &&
+                            entryMesh.CountProfile is { MinimumTarget: 0 } fullProfile &&
+                            fullProfile.ProtectedFloorCount > 0 &&
+                            index >= 0 && index < starting.Counts.Length &&
+                            entryMesh.TryGetOutput(starting.Counts[index], out var entryOutput))
+                        {
+                            var safeRoom = Math.Max(0, entryOutput - fullProfile.ProtectedFloorCount);
+                            if (safeRoom > 0) reduction = Math.Min(reduction, safeRoom);
+                        }
+                    }
                 }
             }
 
@@ -437,13 +457,110 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return true;
             }
 
+            private bool TryRestoreProtectionFloor(int protectedFloor)
+            {
+                if (running || owner == null || owner.target == null || owner.estimateRunning ||
+                    index < 0 || index >= owner.Target.Entries.Count)
+                    return false;
+                var entry = owner.Target.Entries[index];
+                if (!entry.Enabled || entry.Fixed || !entry.AllowBelowProtectionFloor) return false;
+                owner.RestoreProtectionFloor(index, protectedFloor, inspectorRoot);
+                return true;
+            }
+
+            private void ResolvePopupState(
+                out MeasuredMeshResponse? mesh,
+                out bool isBuildMesh,
+                out int output,
+                out int protectedFloor,
+                out bool isProtectedFaQem,
+                out bool isBelowProtectionFloor,
+                out bool isAtProtectionFloor,
+                out int baselineOutput)
+            {
+                mesh = null;
+                isBuildMesh = false;
+                output = -1;
+                protectedFloor = -1;
+                isProtectedFaQem = false;
+                isBelowProtectionFloor = false;
+                isAtProtectionFloor = false;
+                baselineOutput = -1;
+
+                if (owner == null || owner.target == null || index < 0 || index >= owner.Target.Entries.Count)
+                    return;
+
+                var entry = owner.Target.Entries[index];
+                isProtectedFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                    !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry;
+
+                if (TryGetMesh(out var buildMesh))
+                {
+                    mesh = buildMesh;
+                    isBuildMesh = true;
+                }
+                else
+                {
+                    var currentSnap = owner.CaptureAllocations();
+                    if (owner.TryGetExistingEditableMesh(index, currentSnap, out var editableMesh))
+                        mesh = editableMesh;
+                }
+
+                var targetCount = isBuildMesh && index < starting.Counts.Length
+                    ? starting.Counts[index]
+                    : entry.TargetTriangleCount;
+
+                if (mesh != null && mesh.TryGetOutput(targetCount, out var measuredOut))
+                {
+                    output = measuredOut;
+                }
+                else if (entry.GetTargetRenderer(owner.Target) is { } renderer &&
+                    Preview.MeshiaCascadingAvatarMeshSimplifierPreview.TryGetCurrentTriangleCount(renderer, out var previewCounts))
+                {
+                    output = previewCounts.simplified;
+                }
+
+                if (mesh?.CountProfile is { } cp && cp.ProtectedFloorCount > 0)
+                {
+                    protectedFloor = cp.ProtectedFloorCount;
+                }
+                else if (!isBuildMesh && owner.TryGetOriginalIndexBuildMesh(index, out var fallbackBuild) &&
+                    fallbackBuild.CountProfile is { } bp && bp.ProtectedFloorCount > 0)
+                {
+                    protectedFloor = bp.ProtectedFloorCount;
+                }
+
+                isBelowProtectionFloor = isProtectedFaQem && entry.AllowBelowProtectionFloor &&
+                    (protectedFloor <= 0 || output < 0 || output < protectedFloor);
+                isAtProtectionFloor = isProtectedFaQem && !isBelowProtectionFloor &&
+                    protectedFloor > 0 && output >= 0 && output <= protectedFloor;
+
+                if (output >= 0 && TryGetBuildAnalysisResult(owner.Target, out var analysis) &&
+                    analysis.Allocations is { } baseline &&
+                    index < baseline.Outputs.Length && baseline.Outputs[index] >= 0)
+                {
+                    baselineOutput = baseline.Outputs[index];
+                }
+            }
+
             public override Vector2 GetWindowSize()
             {
-                var showFloorWarning = owner != null && owner.target != null &&
-                    index >= 0 && index < owner.Target.Entries.Count &&
-                    owner.Target.Entries[index].AllowBelowProtectionFloor &&
-                    !owner.Target.Entries[index].DisableProtections;
-                return new(370, showFloorWarning ? 375 : 310);
+                ResolvePopupState(out _, out var isBuildMesh, out var output, out var protectedFloor,
+                    out var isProtectedFaQem, out var isBelowProtectionFloor, out var isAtProtectionFloor, out var baselineOutput);
+                var entry = owner != null && owner.target != null && index >= 0 && index < owner.Target.Entries.Count
+                    ? owner.Target.Entries[index]
+                    : null;
+                var extraBaseline = baselineOutput >= 0 ? 18f : 0f;
+                var extraFloor = isProtectedFaQem && protectedFloor > 0 ? 18f : 0f;
+                var extraLocked = entry != null && entry.Fixed ? 22f : 0f;
+
+                if (isBelowProtectionFloor)
+                    return new(360f, 190f + extraFloor + extraBaseline + extraLocked);
+                if (isAtProtectionFloor)
+                    return new(360f, 175f + extraBaseline);
+                if (!isBuildMesh || output < 0)
+                    return new(360f, 95f);
+                return new(370f, 265f + extraFloor + extraBaseline + extraLocked);
             }
             public override void OnClose() => closed = true;
 
@@ -452,29 +569,75 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (owner == null || owner.target == null || index < 0 || index >= owner.Target.Entries.Count) return;
                 var entry = owner.Target.Entries[index];
                 GUILayout.Label(entry.GetTargetRenderer(owner.Target)?.name ?? Tr("Mesh output"), EditorStyles.boldLabel);
-                if (!TryGetMesh(out var mesh))
+
+                ResolvePopupState(out var mesh, out var isBuildMesh, out var output, out var protectedFloor,
+                    out var isProtectedFaQem, out var isBelowProtectionFloor, out var isAtProtectionFloor, out var baselineOutput);
+
+                if (isBelowProtectionFloor)
+                {
+                    GUILayout.Label(output >= 0
+                        ? Format("Output: {0:N0}", output)
+                        : Format("Target: {0:N0}", entry.TargetTriangleCount));
+                    if (protectedFloor > 0)
+                        GUILayout.Label(Format("Protection floor: {0:N0}", protectedFloor));
+                    if (baselineOutput >= 0)
+                        GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baselineOutput, output));
+                    EditorGUILayout.HelpBox(
+                        protectedFloor > 0
+                            ? Format("Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade.", protectedFloor)
+                            : Tr("Warning: Below protection floor. Shape, seams, or deformation may degrade."),
+                        MessageType.Warning);
+                    using (new EditorGUI.DisabledScope(running || owner.estimateRunning || entry.Fixed))
+                    {
+                        var restoreLabel = protectedFloor > 0
+                            ? Format("Restore to protection floor ({0:N0})", protectedFloor)
+                            : Tr("Restore full protection");
+                        if (GUILayout.Button(restoreLabel))
+                        {
+                            if (TryRestoreProtectionFloor(protectedFloor))
+                                editorWindow.Close();
+                            else
+                                editorWindow?.Repaint();
+                        }
+                    }
+                    if (entry.Fixed)
+                        GUILayout.Label(Tr("Unlock this mesh to restore its protection floor."), EditorStyles.wordWrappedLabel);
+                    GUILayout.Label(Tr("Undo restores the previous target."), EditorStyles.wordWrappedMiniLabel);
+                    showDetails = EditorGUILayout.Foldout(showDetails, Tr("Calculation details"));
+                    if (showDetails) GUILayout.Label(Format("Internal simplifier target: {0:N0}", entry.TargetTriangleCount));
+                    return;
+                }
+
+                if (isAtProtectionFloor)
+                {
+                    GUILayout.Label(Format("Output: {0:N0}", output));
+                    GUILayout.Label(Format("Protection floor: {0:N0}", protectedFloor));
+                    if (baselineOutput >= 0)
+                        GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baselineOutput, output));
+                    EditorGUILayout.HelpBox(
+                        Format("At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings.", protectedFloor),
+                        MessageType.Info);
+                    showDetails = EditorGUILayout.Foldout(showDetails, Tr("Calculation details"));
+                    if (showDetails) GUILayout.Label(Format("Internal simplifier target: {0:N0}", entry.TargetTriangleCount));
+                    return;
+                }
+
+                if (!isBuildMesh || mesh == null)
                 {
                     EditorGUILayout.HelpBox(Tr("Analyze Build to refresh this mesh's measurements, then reopen this panel."), MessageType.Info);
                     return;
                 }
                 var targetCount = starting.Counts[index];
-                if (!mesh.TryGetOutput(targetCount, out var output))
+                if (output < 0)
                 {
                     GUILayout.Label(Tr("Updating the output for this target..."));
                     return;
                 }
                 GUILayout.Label(Format("Output: {0:N0}", output));
-                if (entry.AllowBelowProtectionFloor && !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
-                    mesh.CountProfile is { } floorProfile && floorProfile.ProtectedFloorCount > 0 &&
-                    output < floorProfile.ProtectedFloorCount)
-                {
-                    EditorGUILayout.HelpBox(
-                        Format("Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection.", floorProfile.ProtectedFloorCount),
-                        MessageType.Warning);
-                }
-                if (TryGetBuildAnalysisResult(owner.Target, out var analysis) && analysis.Allocations is { } baseline &&
-                    index < baseline.Outputs.Length && baseline.Outputs[index] >= 0)
-                    GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[index], output));
+                if (isProtectedFaQem && protectedFloor > 0)
+                    GUILayout.Label(Format("Protection floor: {0:N0}", protectedFloor));
+                if (baselineOutput >= 0)
+                    GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baselineOutput, output));
                 EditorGUILayout.HelpBox(Tr("Before other build tools run. Analyze Build verifies the avatar total."), MessageType.None);
                 using (new EditorGUI.DisabledScope(running || owner.estimateRunning || entry.Fixed))
                 {
@@ -537,6 +700,40 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     if (!closed && editorWindow != null) editorWindow.Repaint();
                 }
             }
+        }
+
+        private void RestoreProtectionFloor(int index, int protectedFloor, VisualElement? root = null)
+        {
+            if (index < 0 || index >= Target.Entries.Count) return;
+            var entry = Target.Entries[index];
+            if (!entry.Enabled || entry.Fixed || !entry.AllowBelowProtectionFloor) return;
+
+            var nextTarget = entry.TargetTriangleCount;
+            if (protectedFloor > 0)
+            {
+                nextTarget = Math.Max(nextTarget, protectedFloor);
+                if (TryGetOriginalTriangleCount(entry, false, out var maximum))
+                    nextTarget = Mathf.Clamp(nextTarget, 0, maximum);
+            }
+
+            Undo.IncrementCurrentGroup();
+            var undoGroup = Undo.GetCurrentGroup();
+            var undoName = Tr("Restore protection floor");
+            Undo.SetCurrentGroupName(undoName);
+            Undo.RecordObject(Target, undoName);
+            entry.AllowBelowProtectionFloor = false;
+            entry.TargetTriangleCount = nextTarget;
+            EditorUtility.SetDirty(Target);
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(undoGroup);
+            reversibleEditUndoGroups.Add(undoGroup);
+            Undo.IncrementCurrentGroup();
+            serializedObject.Update();
+            outputFeedbackIndex = -1;
+            inspectorStateVersion++;
+            InvalidateTriangleAnalysis();
+            if (root != null && root.panel != null && !s_analysisInProgress)
+                RefreshPanelsWithSharedSnapshot(root);
         }
 
         private void ApplyMeshReduction(int index, int value)

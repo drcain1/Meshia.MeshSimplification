@@ -1598,3 +1598,30 @@ msgstr "指定: {0:N0}、保護を緩和した実測結果: {1:N0}。"
 
 msgid "Below protection floor (manual override): shape, seams, or deformation may degrade."
 msgstr "保護下限を下回っています（手動オーバーライド）: 形状・シーム・変形が崩れる可能性があります。"
+
+msgid "Target: {0:N0}"
+msgstr "目標: {0:N0}"
+
+msgid "Protection floor: {0:N0}"
+msgstr "保護下限: {0:N0}"
+
+msgid "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade."
+msgstr "警告: 保護下限（{0:N0}）を下回っています。形状・シーム・変形が崩れる可能性があります。"
+
+msgid "Restore to protection floor ({0:N0})"
+msgstr "保護下限（{0:N0}）に戻す"
+
+msgid "Restore full protection"
+msgstr "保護を完全に復元"
+
+msgid "Restore protection floor"
+msgstr "保護下限に戻す"
+
+msgid "Unlock this mesh to restore its protection floor."
+msgstr "保護下限に戻すにはこのメッシュのロックを解除してください。"
+
+msgid "Undo restores the previous target."
+msgstr "元に戻す（Undo）で以前の目標に復元できます。"
+
+msgid "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."
+msgstr "保護下限（{0:N0}）に達しています。さらに削減するにはスライダーや数値で下限以下を指定して保護を手動緩和するか、このメッシュの保護設定を調整してください。"

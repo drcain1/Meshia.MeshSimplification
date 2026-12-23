@@ -1603,3 +1603,30 @@ msgstr "Requested {0:N0}; achieved {1:N0} with relaxed protection."
 
 msgid "Below protection floor (manual override): shape, seams, or deformation may degrade."
 msgstr "Below protection floor (manual override): shape, seams, or deformation may degrade."
+
+msgid "Target: {0:N0}"
+msgstr "Target: {0:N0}"
+
+msgid "Protection floor: {0:N0}"
+msgstr "Protection floor: {0:N0}"
+
+msgid "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade."
+msgstr "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade."
+
+msgid "Restore to protection floor ({0:N0})"
+msgstr "Restore to protection floor ({0:N0})"
+
+msgid "Restore full protection"
+msgstr "Restore full protection"
+
+msgid "Restore protection floor"
+msgstr "Restore protection floor"
+
+msgid "Unlock this mesh to restore its protection floor."
+msgstr "Unlock this mesh to restore its protection floor."
+
+msgid "Undo restores the previous target."
+msgstr "Undo restores the previous target."
+
+msgid "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."
+msgstr "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."

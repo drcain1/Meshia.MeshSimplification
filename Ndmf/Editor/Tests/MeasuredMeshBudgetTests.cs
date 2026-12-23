@@ -4406,6 +4406,125 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             });
         }
 
+        [Test]
+        public void MeshOutputPopupBelowFloorOffersOneClickRestoreAndClampsSafeReductionRoom()
+        {
+            WithInspector((component, inspector) =>
+            {
+                var type = inspector.GetType();
+                var popupType = type.GetNestedType("MeshOutputPopup", BindingFlags.NonPublic);
+                var resolveState = popupType.GetMethod("ResolvePopupState", Inst);
+                var tryRestore = popupType.GetMethod("TryRestoreProtectionFloor", Inst);
+                var reductionField = popupType.GetField("reduction", Inst);
+                var captureAllocations = type.GetMethod("CaptureAllocations", Inst);
+
+                var entry = component.Entries[0];
+                entry.Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                entry.DisableProtections = false;
+                entry.Options = MeshSimplifierOptions.ConservativeAvatar;
+                entry.TargetTriangleCount = 100;
+                component.TargetTriangleCount = 10; // huge avatar deficit (90+)
+
+                var renderer = entry.RendererObjectReference.Get(component).GetComponent<Renderer>();
+                var source = CutMeshPreparationTests.Grid();
+                var mf = renderer.GetComponent<MeshFilter>();
+                var originalShared = mf.sharedMesh;
+                mf.sharedMesh = source;
+                try
+                {
+                    var relaxedProfile = new FaQemCountProfile(0, new[] { 338, 200, 100, 80, 60, 40 }, protectedFloorCount: 80);
+
+                    void SeedEntryResponse(int currentTarget, bool allowBelow)
+                    {
+                        entry.TargetTriangleCount = currentTarget;
+                        entry.AllowBelowProtectionFloor = allowBelow;
+                        Undo.FlushUndoRecordObjects();
+                        var snap = captureAllocations.Invoke(inspector, null);
+                        var outputs = component.Entries.Select((e, i) => i == 0
+                            ? (relaxedProfile.TryGetOutput(e.TargetTriangleCount, out var o) ? o : e.TargetTriangleCount)
+                            : e.TargetTriangleCount).ToArray();
+                        snap.GetType().GetField("Outputs").SetValue(snap, outputs);
+                        var set = new MeasuredMeshSet
+                        {
+                            Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                            InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                            ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                            EntrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap),
+                            EntryRendererIds = new[] { renderer.GetInstanceID() },
+                            EntryRendererPaths = new[] { entry.RendererObjectReference.referencePath ?? string.Empty },
+                        };
+                        set.Meshes[0] = new MeasuredMeshResponse(
+                            0, 338, currentTarget, outputs[0],
+                            n => relaxedProfile.TryGetOutput(n, out var o) ? o : 80,
+                            countProfile: relaxedProfile,
+                            enforcesProtectionFloor: true,
+                            rendererInstanceId: renderer.GetInstanceID(),
+                            sourceMeshInstanceId: source.GetInstanceID(),
+                            rendererReferencePath: entry.RendererObjectReference.referencePath,
+                            sourceMeshRevision: SourceMeshRevision.Capture(source),
+                            sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(source));
+                        set.ByRendererId[renderer.GetInstanceID()] = (set.Meshes[0], set.EntrySettings[0]);
+                        ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                        type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+                        var revision = (int)type.GetProperty("CurrentAnalysisRevision", Stat).GetValue(null);
+                        var result = Activator.CreateInstance(type.GetNestedType("BuildAnalysisResult", BindingFlags.NonPublic),
+                            Inst, null, new[] { (object)outputs.Sum(), 338, revision, null, snap }, null);
+                        type.GetMethod("StoreBuildAnalysisResult", Stat).Invoke(null, new object[] { component, result });
+                    }
+
+                    // 1. Above floor (output 100, floor 80, avatar deficit ~108): default reduction must clamp to safe room (20), not 108.
+                    SeedEntryResponse(100, allowBelow: false);
+                    var popupAbove = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                    Assert.AreEqual(20, (int)reductionField.GetValue(popupAbove),
+                        "Default reduction must clamp to safe room above the protection floor instead of the whole avatar deficit.");
+                    var stateAbove = new object[8];
+                    resolveState.Invoke(popupAbove, stateAbove);
+                    Assert.IsFalse((bool)stateAbove[5], "Above floor should not flag below-floor state.");
+                    Assert.IsFalse((bool)stateAbove[6], "Above floor should not flag at-floor state.");
+
+                    // 2. At floor (output 80, floor 80): flags isAtProtectionFloor cleanly.
+                    SeedEntryResponse(80, allowBelow: false);
+                    var popupAtFloor = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                    var stateAtFloor = new object[8];
+                    resolveState.Invoke(popupAtFloor, stateAtFloor);
+                    Assert.IsFalse((bool)stateAtFloor[5]);
+                    Assert.IsTrue((bool)stateAtFloor[6], "At-floor protected mesh must report isAtProtectionFloor.");
+
+                    // 3. Below floor (output 60, floor 80): reports below-floor state, respects lock, restores to 80 with single-step Undo.
+                    SeedEntryResponse(60, allowBelow: true);
+                    var popupBelow = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                    var stateBelow = new object[8];
+                    resolveState.Invoke(popupBelow, stateBelow);
+                    Assert.AreEqual(60, (int)stateBelow[2]);
+                    Assert.AreEqual(80, (int)stateBelow[3]);
+                    Assert.IsTrue((bool)stateBelow[5], "Below-floor override must show the focused warning/restore state.");
+
+                    // Locked entry refuses restore until unlocked.
+                    entry.Fixed = true;
+                    Assert.IsFalse((bool)tryRestore.Invoke(popupBelow, new object[] { 80 }));
+                    Assert.IsTrue(entry.AllowBelowProtectionFloor);
+                    Assert.AreEqual(60, entry.TargetTriangleCount);
+
+                    entry.Fixed = false;
+                    Undo.FlushUndoRecordObjects();
+                    Undo.IncrementCurrentGroup();
+                    var beforeRestore = EditorJsonUtility.ToJson(component);
+
+                    Assert.IsTrue((bool)tryRestore.Invoke(popupBelow, new object[] { 80 }));
+                    Assert.IsFalse(entry.AllowBelowProtectionFloor, "Restore button must clear AllowBelowProtectionFloor.");
+                    Assert.AreEqual(80, entry.TargetTriangleCount, "Restore button must set TargetTriangleCount back to the protection floor.");
+
+                    Undo.PerformUndo();
+                    Assert.AreEqual(beforeRestore, EditorJsonUtility.ToJson(component), "Single-step Undo must revert restore cleanly.");
+                }
+                finally
+                {
+                    mf.sharedMesh = originalShared;
+                    Object.DestroyImmediate(source);
+                }
+            });
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();
