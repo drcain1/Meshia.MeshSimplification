@@ -119,6 +119,22 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.3.9` is the final legacy-GUID transition release on
+`io.github.drcain1.meshia.mesh-simplification` (`displayName`:
+`Meshia Kai (Legacy 1.3.x)`).
+
+- **Non-breaking transition bridge to `io.github.drcain1.meshia-kai` (`1.4.0+`)**:
+  retains 100% of `1.3.8`'s runtime/NDMF behavior, namespaces, assemblies, and
+  `.meta` GUIDs so existing components keep working unchanged while guiding users
+  to install the new independent `Meshia Kai` package side-by-side, run the
+  built-in migration tool in Unity, save scenes/prefabs, and then remove this
+  legacy package.
+- **Auto-hiding Inspector notice (`MeshiaMeshSimplifierEditor.cs`,
+  `MeshiaCascadingAvatarMeshSimplifierEditor.cs`)**: adds a localized EN/JA info
+  banner to both Inspectors that automatically hides via reflection once
+  `io.github.drcain1.meshia-kai` (`1.4.0+`) is installed, avoiding duplicate
+  migration banners.
+
 Version `1.3.8` fixes an infinite NDMF preview rebuild / "Updating preview"
 flicker loop introduced in `1.3.7` on avatars using Modular Avatar
 `Merge Armature` with NDMF Preview enabled.

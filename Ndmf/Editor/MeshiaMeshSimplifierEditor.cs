@@ -31,6 +31,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             visualTreeAsset.CloneTree(root);
+            LegacyUpgradeNotice.AddIfNeeded(root);
             var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas")
             {
                 name = "ProtectedAreasField",
@@ -183,6 +184,74 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
             renderer = found;
             return true;
+        }
+    }
+
+    internal static class LegacyUpgradeNotice
+    {
+        private const string NewMeshiaKaiPerRendererType = "MeshiaKai.MeshSimplification.Ndmf.MeshiaMeshSimplifier";
+        private const string NewMeshiaKaiCascadingType = "MeshiaKai.MeshSimplification.Ndmf.MeshiaCascadingAvatarMeshSimplifier";
+
+        internal const string NoticeText =
+            "Meshia Kai 1.4.0+ moved to a new package (io.github.drcain1.meshia-kai) so it can be installed side-by-side. " +
+            "Keep this legacy package installed, install the new 'Meshia Kai' package in ALCOM/VCC, click 'Migrate to Meshia Kai' " +
+            "(or Tools > Meshia Kai > Migrate old settings), save your scenes and prefabs, then remove 'Meshia Kai (Legacy 1.3.x)'.";
+
+        private static bool? cachedIsNewPackageInstalled;
+
+        internal static bool IsNewMeshiaKaiInstalled()
+        {
+            if (cachedIsNewPackageInstalled.HasValue)
+            {
+                return cachedIsNewPackageInstalled.Value;
+            }
+
+            var installed = false;
+            foreach (var assembly in System.AppDomain.CurrentDomain.GetAssemblies())
+            {
+                try
+                {
+                    if (assembly.GetType(NewMeshiaKaiPerRendererType, throwOnError: false) != null ||
+                        assembly.GetType(NewMeshiaKaiCascadingType, throwOnError: false) != null)
+                    {
+                        installed = true;
+                        break;
+                    }
+                }
+                catch
+                {
+                    // Ignore dynamic or reflection-only assemblies that fail type lookup.
+                }
+            }
+
+            cachedIsNewPackageInstalled = installed;
+            return installed;
+        }
+
+        internal static void AddIfNeeded(VisualElement root)
+        {
+            if (root == null || IsNewMeshiaKaiInstalled())
+            {
+                return;
+            }
+
+            var notice = new HelpBox(NoticeText, HelpBoxMessageType.Info)
+            {
+                name = "LegacyUpgradeNotice",
+            };
+            notice.style.marginTop = 2;
+            notice.style.marginBottom = 4;
+
+            var languagePicker = root.Q("LanguagePicker");
+            var insertIndex = languagePicker != null ? root.IndexOf(languagePicker) + 1 : 0;
+            if (insertIndex >= 0 && insertIndex <= root.childCount)
+            {
+                root.Insert(insertIndex, notice);
+            }
+            else
+            {
+                root.Add(notice);
+            }
         }
     }
 }

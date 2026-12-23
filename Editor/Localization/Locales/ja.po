@@ -1439,3 +1439,6 @@ msgstr "複数の保護方式が選択されています。上の「方式」を
 
 msgid "Multiple selection modes."
 msgstr "複数の選択方式が混在しています。"
+
+msgid "Meshia Kai 1.4.0+ moved to a new package (io.github.drcain1.meshia-kai) so it can be installed side-by-side. Keep this legacy package installed, install the new 'Meshia Kai' package in ALCOM/VCC, click 'Migrate to Meshia Kai' (or Tools > Meshia Kai > Migrate old settings), save your scenes and prefabs, then remove 'Meshia Kai (Legacy 1.3.x)'."
+msgstr "Meshia 改 1.4.0 以降は共存対応のため新しいパッケージ（io.github.drcain1.meshia-kai）へ移行しました。この旧パッケージを入れたまま ALCOM/VCC で新しい「Meshia Kai」を導入し、「Meshia Kai へ移行」（または Tools > Meshia Kai > Migrate old settings）で設定を移行してシーン・Prefab を保存した後、「Meshia Kai (Legacy 1.3.x)」を削除してください。"

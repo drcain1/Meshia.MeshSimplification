@@ -1,9 +1,9 @@
 {
   "name": "io.github.drcain1.meshia.mesh-simplification",
-  "displayName": "Meshia Kai",
-  "version": "1.3.8",
+  "displayName": "Meshia Kai (Legacy 1.3.x)",
+  "version": "1.3.9",
   "unity": "2022.3",
-  "description": "Meshia Kai \u2014 independent Meshia fork maintained by DrCain, with FA-QEM texture-mapping preservation, cascading avatar budgets, and NDMF integration. Based on Meshia by Ram.Type-0. Replaces upstream Meshia; install only one variant per project.",
+  "description": "Legacy 1.3.x transition package for Meshia Kai (io.github.drcain1.meshia.mesh-simplification). Meshia Kai 1.4.0+ moved to the new 'Meshia Kai' package (io.github.drcain1.meshia-kai) for side-by-side coexistence. Keep this package installed while installing the new Meshia Kai package, migrate settings in Unity, save scenes and prefabs, then remove this legacy package.",
   "documentationUrl": "https://github.com/drcain1/Meshia.MeshSimplification#readme",
   "changelogUrl": "https://github.com/drcain1/Meshia.MeshSimplification/releases",
   "vrchatVersion": "2022.1.1",

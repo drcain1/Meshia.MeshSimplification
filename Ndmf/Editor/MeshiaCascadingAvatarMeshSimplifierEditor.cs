@@ -861,6 +861,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             VisualElement root = new();
             inspectorRoot = root;
             editorVisualTreeAsset.CloneTree(root);
+            LegacyUpgradeNotice.AddIfNeeded(root);
             root.RegisterCallback<DetachFromPanelEvent>(_ =>
             {
                 estimateScheduled = false;
