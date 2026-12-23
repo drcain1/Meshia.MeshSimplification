@@ -20,6 +20,7 @@ namespace MeshiaKai.MeshSimplification
         {
             internal int3 Indices;
             internal double3 Centroid;
+            internal sbyte ShellSide;
         }
 
         struct PackedTriangle
@@ -28,11 +29,14 @@ namespace MeshiaKai.MeshSimplification
             internal double NormalLengthSq;
             internal double InvNormalLengthSq;
             internal double InvABLengthSq, InvBCLengthSq, InvCALengthSq;
+            internal sbyte ShellSide;
         }
 
         NativeArray<PackedTriangle> packedTriangles;
         NativeList<Node> nodes;
+        NativeArray<float3> sourceUnitNormals;
         double toleranceSquared;
+        bool hasShellSides;
         const int SampleCacheCapacity = 16384;
         NativeHashMap<Sample, bool> samples;
 
@@ -45,23 +49,35 @@ namespace MeshiaKai.MeshSimplification
         }
 
         internal FaQemSurfaceEnvelope(NativeArray<float3> sourcePositions, NativeArray<int3> sourceTriangles,
-            NativeBitArray discarded, double3 center, double scale, double tolerance)
+            NativeBitArray discarded, double3 center, double scale, double tolerance,
+            NativeArray<sbyte> sourceTriangleSides = default)
         {
             this = default;
             if (tolerance <= 0d) return;
             toleranceSquared = tolerance * tolerance;
+            hasShellSides = sourceTriangleSides.IsCreated && sourceTriangleSides.Length == sourceTriangles.Length;
             samples = new NativeHashMap<Sample, bool>(SampleCacheCapacity, Allocator.Temp);
             using var positions = new NativeArray<double3>(sourcePositions.Length, Allocator.Temp);
             for (var i = 0; i < positions.Length; i++) positions.ElementAt(i) = ((double3)sourcePositions[i] - center) / scale;
+            if (hasShellSides)
+                sourceUnitNormals = new NativeArray<float3>(sourceTriangles.Length, Allocator.Temp, NativeArrayOptions.ClearMemory);
             using var buildTriangles = new NativeList<BuildTriangle>(sourceTriangles.Length, Allocator.Temp);
             for (var i = 0; i < sourceTriangles.Length; i++)
             {
                 if (discarded.IsSet(i)) continue;
                 var t = sourceTriangles[i];
+                if (hasShellSides)
+                {
+                    var n = math.cross(positions[t.y] - positions[t.x], positions[t.z] - positions[t.x]);
+                    var n2 = math.lengthsq(n);
+                    if (math.isfinite(n2) && n2 > 1e-24d)
+                        sourceUnitNormals.ElementAt(i) = (float3)(n * math.rsqrt(n2));
+                }
                 buildTriangles.Add(new BuildTriangle
                 {
                     Indices = t,
                     Centroid = positions[t.x] + positions[t.y] + positions[t.z],
+                    ShellSide = hasShellSides ? sourceTriangleSides[i] : (sbyte)-1,
                 });
             }
             nodes = new NativeList<Node>(math.max(1, buildTriangles.Length * 2), Allocator.Temp);
@@ -122,6 +138,7 @@ namespace MeshiaKai.MeshSimplification
                     InvABLengthSq = ab2 > 0d ? 1d / ab2 : 0d,
                     InvBCLengthSq = bc2 > 0d ? 1d / bc2 : 0d,
                     InvCALengthSq = ca2 > 0d ? 1d / ca2 : 0d,
+                    ShellSide = buildArray[i].ShellSide,
                 };
             }
         }
@@ -211,24 +228,55 @@ namespace MeshiaKai.MeshSimplification
             return ContainsFacingUncached(point, unitNormal);
         }
 
-        // One-sided inward depth check against the nearest same-hemisphere source triangle:
+        internal readonly double3 GetSourceTriangleNormal(int triangleIndex)
+        {
+            if (!sourceUnitNormals.IsCreated || (uint)triangleIndex >= (uint)sourceUnitNormals.Length)
+                return double3.zero;
+            return (double3)sourceUnitNormals[triangleIndex];
+        }
+
+        struct InwardCandidate
+        {
+            internal double DistSq;
+            internal double Align;
+            internal double SignedHeight;
+        }
+
+        // One-sided inward depth check against the nearest intended-wall source triangle:
         // allows outward convexity (moving away from the opposite wall, still bounded by the
         // global envelope) while rejecting inward drift deeper than maxInwardDistance toward
-        // the opposite wall of a thin double-walled shell.
+        // the opposite wall of a thin double-walled shell. When source-side provenance is
+        // available (requiredShellSide >= 0), matching wall triangles qualify across the full
+        // hemisphere (preserving steep cloth pleats), opposite-wall and explicit rim-cap faces
+        // are excluded at every angle, and all-unpaired (-1) fallback faces must align within
+        // minNormalCos (default 0.5, 60 deg) of both unitNormal and referenceNormal (when
+        // provided) so all-unpaired rim caps cannot mask rotated wall crossings. Equal/near-
+        // distance ties are resolved over the final tied candidate set (order-independent across
+        // chained near-ties) by strongest normal agreement and then smallest signed height.
         [SkipLocalsInit]
-        internal readonly bool ContainsFacingInwardLimit(double3 point, double3 unitNormal, double maxInwardDistance)
+        internal readonly bool ContainsFacingInwardLimit(double3 point, double3 unitNormal, double maxInwardDistance, double minNormalCos = 0.5d, sbyte requiredShellSide = -1, double3 referenceNormal = default)
         {
             if (!nodes.IsCreated) return true;
             if (nodes.Length == 0 || !math.all(math.isfinite(point))) return false;
-            if (!math.all(math.isfinite(unitNormal)) || math.lengthsq(unitNormal) <= 1e-24d)
-                return true;
-            var bestDistSq = double.IsPositiveInfinity(toleranceSquared) ? double.PositiveInfinity : toleranceSquared;
-            if (BoundsDistanceSquared(nodes[0], point) > bestDistSq) return false;
+            var unitNormalLenSq = math.lengthsq(unitNormal);
+            if (!math.all(math.isfinite(unitNormal)) || unitNormalLenSq <= 1e-24d)
+                return false;
+            var queryNormal = unitNormal * math.rsqrt(unitNormalLenSq);
+            var refLenSq = math.lengthsq(referenceNormal);
+            var hasRefNormal = math.all(math.isfinite(referenceNormal)) && refLenSq > 1e-24d;
+            var refUnitNormal = hasRefNormal ? referenceNormal * math.rsqrt(refLenSq) : double3.zero;
+            var filterBySide = hasShellSides && requiredShellSide >= 0;
+            var clampedMinCos = math.clamp(minNormalCos, 0d, 1d);
+            var minCosSq = clampedMinCos * clampedMinCos;
 
-            var found = false;
-            var bestDiff = double3.zero;
-            var bestNormal = double3.zero;
-            var bestInvNormalLenSq = 0d;
+            var limitDistSq = double.IsPositiveInfinity(toleranceSquared) ? double.PositiveInfinity : toleranceSquared;
+            if (BoundsDistanceSquared(nodes[0], point) > limitDistSq) return false;
+
+            const int MaxTiedCandidates = 16;
+            Span<InwardCandidate> tied = stackalloc InwardCandidate[MaxTiedCandidates];
+            var tiedCount = 0;
+            var overflowed = false;
+            var minDistSq = limitDistSq;
 
             Span<int> stack = stackalloc int[64];
             var stackCount = 0;
@@ -236,20 +284,23 @@ namespace MeshiaKai.MeshSimplification
             while (stackCount > 0)
             {
                 var node = nodes[stack[--stackCount]];
-                if (BoundsDistanceSquared(node, point) > bestDistSq) continue;
+                var pruneDistSq = tiedCount > 0
+                    ? math.min(limitDistSq, minDistSq + math.max(1e-24d, minDistSq * 1e-12d))
+                    : limitDistSq;
+                if (BoundsDistanceSquared(node, point) > pruneDistSq) continue;
                 if (node.Count == 0)
                 {
                     var left = BoundsDistanceSquared(nodes[node.Left], point);
                     var right = BoundsDistanceSquared(nodes[node.Right], point);
                     if (left <= right)
                     {
-                        if (right <= bestDistSq) stack[stackCount++] = node.Right;
-                        if (left <= bestDistSq) stack[stackCount++] = node.Left;
+                        if (right <= pruneDistSq) stack[stackCount++] = node.Right;
+                        if (left <= pruneDistSq) stack[stackCount++] = node.Left;
                     }
                     else
                     {
-                        if (left <= bestDistSq) stack[stackCount++] = node.Left;
-                        if (right <= bestDistSq) stack[stackCount++] = node.Right;
+                        if (left <= pruneDistSq) stack[stackCount++] = node.Left;
+                        if (right <= pruneDistSq) stack[stackCount++] = node.Right;
                     }
                     continue;
                 }
@@ -257,22 +308,157 @@ namespace MeshiaKai.MeshSimplification
                 for (var i = node.Start; i < end; i++)
                 {
                     var tri = packedTriangles[i];
-                    if (tri.NormalLengthSq <= 0d || math.dot(tri.Normal, unitNormal) <= 0d) continue;
+                    if (tri.NormalLengthSq <= 0d) continue;
+                    var dot = math.dot(tri.Normal, queryNormal);
+                    if (dot <= 0d) continue;
+                    if (filterBySide)
+                    {
+                        if (tri.ShellSide == requiredShellSide) { }
+                        else if (tri.ShellSide < 0)
+                        {
+                            if (dot * dot < minCosSq * tri.NormalLengthSq) continue;
+                            if (hasRefNormal)
+                            {
+                                var refDot = math.dot(tri.Normal, refUnitNormal);
+                                if (refDot <= 0d || refDot * refDot < minCosSq * tri.NormalLengthSq) continue;
+                            }
+                        }
+                        else continue;
+                    }
+                    else
+                    {
+                        if (clampedMinCos > 0d && dot * dot < minCosSq * tri.NormalLengthSq) continue;
+                        if (hasRefNormal && clampedMinCos > 0d)
+                        {
+                            var refDot = math.dot(tri.Normal, refUnitNormal);
+                            if (refDot <= 0d || refDot * refDot < minCosSq * tri.NormalLengthSq) continue;
+                        }
+                    }
                     var diff = PointToPackedTriangleVector(point, tri);
                     var dSq = math.lengthsq(diff);
-                    if (dSq < bestDistSq || (!found && dSq <= bestDistSq))
+                    if (dSq > limitDistSq) continue;
+                    var invLen = math.sqrt(tri.InvNormalLengthSq);
+                    var cand = new InwardCandidate
                     {
-                        bestDistSq = dSq;
-                        bestDiff = diff;
-                        bestNormal = tri.Normal;
-                        bestInvNormalLenSq = tri.InvNormalLengthSq;
-                        found = true;
+                        DistSq = dSq,
+                        Align = dot * invLen,
+                        SignedHeight = math.dot(diff, tri.Normal) * invLen,
+                    };
+                    if (tiedCount == 0)
+                    {
+                        tied[0] = cand;
+                        tiedCount = 1;
+                        minDistSq = dSq;
+                        continue;
+                    }
+                    var tieTol = math.max(1e-24d, math.min(minDistSq, dSq) * 1e-12d);
+                    if (dSq + tieTol < minDistSq)
+                    {
+                        tied[0] = cand;
+                        tiedCount = 1;
+                        overflowed = false;
+                        minDistSq = dSq;
+                    }
+                    else if (dSq <= minDistSq + tieTol)
+                    {
+                        if (dSq < minDistSq) minDistSq = dSq;
+                        if (tiedCount < MaxTiedCandidates)
+                            tied[tiedCount++] = cand;
+                        else
+                            overflowed = true;
                     }
                 }
             }
-            if (!found) return false;
-            var signedHeight = math.dot(bestDiff, bestNormal) * math.sqrt(bestInvNormalLenSq);
-            return signedHeight >= -maxInwardDistance;
+            if (tiedCount == 0) return false;
+            if (tiedCount == 1 && !overflowed) return tied[0].SignedHeight >= -maxInwardDistance;
+
+            var finalDistTol = math.max(1e-24d, minDistSq * 1e-12d);
+            if (overflowed)
+            {
+                // Exact second-pass resolution when > 16 equidistant candidates tie: never drops
+                // a qualifying conservative candidate regardless of traversal order.
+                var exactMaxAlign = double.NegativeInfinity;
+                var exactCutoffSq = math.min(limitDistSq, minDistSq + finalDistTol);
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    var passConservativeHeight = double.PositiveInfinity;
+                    stackCount = 0;
+                    stack[stackCount++] = 0;
+                    while (stackCount > 0)
+                    {
+                        var node = nodes[stack[--stackCount]];
+                        if (BoundsDistanceSquared(node, point) > exactCutoffSq) continue;
+                        if (node.Count == 0)
+                        {
+                            var left = BoundsDistanceSquared(nodes[node.Left], point);
+                            var right = BoundsDistanceSquared(nodes[node.Right], point);
+                            if (left <= exactCutoffSq) stack[stackCount++] = node.Left;
+                            if (right <= exactCutoffSq) stack[stackCount++] = node.Right;
+                            continue;
+                        }
+                        var end = node.Start + node.Count;
+                        for (var i = node.Start; i < end; i++)
+                        {
+                            var tri = packedTriangles[i];
+                            if (tri.NormalLengthSq <= 0d) continue;
+                            var dot = math.dot(tri.Normal, queryNormal);
+                            if (dot <= 0d) continue;
+                            if (filterBySide)
+                            {
+                                if (tri.ShellSide == requiredShellSide) { }
+                                else if (tri.ShellSide < 0)
+                                {
+                                    if (dot * dot < minCosSq * tri.NormalLengthSq) continue;
+                                    if (hasRefNormal)
+                                    {
+                                        var refDot = math.dot(tri.Normal, refUnitNormal);
+                                        if (refDot <= 0d || refDot * refDot < minCosSq * tri.NormalLengthSq) continue;
+                                    }
+                                }
+                                else continue;
+                            }
+                            else
+                            {
+                                if (clampedMinCos > 0d && dot * dot < minCosSq * tri.NormalLengthSq) continue;
+                                if (hasRefNormal && clampedMinCos > 0d)
+                                {
+                                    var refDot = math.dot(tri.Normal, refUnitNormal);
+                                    if (refDot <= 0d || refDot * refDot < minCosSq * tri.NormalLengthSq) continue;
+                                }
+                            }
+                            var diff = PointToPackedTriangleVector(point, tri);
+                            var dSq = math.lengthsq(diff);
+                            if (dSq > exactCutoffSq) continue;
+                            var invLen = math.sqrt(tri.InvNormalLengthSq);
+                            var align = dot * invLen;
+                            if (pass == 0)
+                            {
+                                if (align > exactMaxAlign) exactMaxAlign = align;
+                            }
+                            else if (align >= exactMaxAlign - 1e-9d)
+                            {
+                                var signedHeight = math.dot(diff, tri.Normal) * invLen;
+                                passConservativeHeight = math.min(passConservativeHeight, signedHeight);
+                            }
+                        }
+                    }
+                    if (pass == 1) return passConservativeHeight >= -maxInwardDistance;
+                }
+            }
+
+            var maxAlign = double.NegativeInfinity;
+            for (var k = 0; k < tiedCount; k++)
+            {
+                if (tied[k].DistSq <= minDistSq + finalDistTol && tied[k].Align > maxAlign)
+                    maxAlign = tied[k].Align;
+            }
+            var conservativeHeight = double.PositiveInfinity;
+            for (var k = 0; k < tiedCount; k++)
+            {
+                if (tied[k].DistSq <= minDistSq + finalDistTol && tied[k].Align >= maxAlign - 1e-9d)
+                    conservativeHeight = math.min(conservativeHeight, tied[k].SignedHeight);
+            }
+            return conservativeHeight >= -maxInwardDistance;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -442,6 +628,7 @@ namespace MeshiaKai.MeshSimplification
         {
             if (packedTriangles.IsCreated) packedTriangles.Dispose();
             if (nodes.IsCreated) nodes.Dispose();
+            if (sourceUnitNormals.IsCreated) sourceUnitNormals.Dispose();
             if (samples.IsCreated) samples.Dispose();
         }
     }

@@ -42,7 +42,7 @@ namespace MeshiaKai.MeshSimplification
             const float maxPropagatedTwinBoneWeightDistance = 0.85f;
 
             var maxThick = scale * 0.0055d;
-            var minThick = math.max(1e-6d, scale * 1e-4d);
+            var minThick = math.max(1e-12d, scale * 1e-4d);
             if (maxThick <= minThick) return;
             var maxThickSq = maxThick * maxThick;
             var minThickSq = minThick * minThick;
@@ -421,12 +421,14 @@ namespace MeshiaKai.MeshSimplification
                 }
                 if (!hasOppositeWall)
                 {
-                    var cell = (int3)math.floor((pv - center) / maxThick);
-                    for (var dx = -1; dx <= 1 && !hasOppositeWall; dx++)
-                    for (var dy = -1; dy <= 1 && !hasOppositeWall; dy++)
-                    for (var dz = -1; dz <= 1 && !hasOppositeWall; dz++)
+                    var rimRadius = 1.5d * h;
+                    var minCell = (int3)math.floor((pv - new double3(rimRadius) - center) / maxThick);
+                    var maxCell = (int3)math.floor((pv + new double3(rimRadius) - center) / maxThick);
+                    for (var cx = minCell.x; cx <= maxCell.x && !hasOppositeWall; cx++)
+                    for (var cy = minCell.y; cy <= maxCell.y && !hasOppositeWall; cy++)
+                    for (var cz = minCell.z; cz <= maxCell.z && !hasOppositeWall; cz++)
                     {
-                        foreach (var other in buckets.GetValuesForKey(cell + new int3(dx, dy, dz)))
+                        foreach (var other in buckets.GetValuesForKey(new int3(cx, cy, cz)))
                         {
                             if (other == v) continue;
                             var otherOpp = Side[other] >= 0 ? ((1 << Side[other]) & oppBit) != 0 : (adjSideMask[other] & oppBit) != 0;
