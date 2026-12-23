@@ -1044,7 +1044,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             EditorUtility.DisplayDialog(
                 Tr("Meshia Kai Migration"),
-                Format("Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready.",
+                Format("Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, and save your scene. You can keep the old package installed for any other unmigrated scenes or prefabs.",
                     summary.MigratedCount,
                     summary.Report.ToString().TrimEnd(),
                     extra.ToString()),

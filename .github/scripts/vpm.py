@@ -502,7 +502,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
       <ol>
         <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM while keeping your existing <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code> (1.3.x) package installed.</li>
         <li><strong>Open Unity</strong> and select your avatar or component. Click <strong>Migrate to Meshia Kai</strong> in the Inspector header (or run <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>).</li>
-        <li><strong>Verify your migrated settings</strong> and NDMF preview/build, save your scenes and prefabs, then remove the old package in VCC or ALCOM when ready.</li>
+        <li><strong>Verify your migrated settings</strong> and NDMF preview/build, and save your scene. Keeping the old package / 1.3.x compatibility bridge installed is safe for other scenes and prefabs (removing it later is optional).</li>
         <li>To uninstall Meshia Kai at any time, close Unity and remove <code>io.github.drcain1.meshia-kai</code> in VCC or ALCOM. Because Meshia Kai is non-destructive (NDMF), your original avatar meshes remain untouched.</li>
       </ol>
     </div>
@@ -511,7 +511,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
       <ol>
         <li>既存の <code>com.ramtype0.meshia.mesh-simplification</code> または旧 <code>io.github.drcain1.meshia.mesh-simplification</code>（1.3.x）を入れたまま、VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します。</li>
         <li><strong>Unity を開き</strong>、対象のアバターまたはコンポーネントを選択して、Inspector 上部の <strong>Migrate to Meshia Kai</strong> ボタン（または <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>）を実行します。</li>
-        <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認し、シーンと Prefab を保存してから、不要になった旧パッケージを VCC・ALCOM から削除してください。</li>
+        <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認してシーンを保存してください。未移行の他シーンや Prefab のため、旧パッケージ・1.3.x 互換ブリッジは入れたままにしても問題ありません（後からの削除は任意です）。</li>
         <li>Meshia Kai をアンインストールしたい場合は、Unity を閉じて VCC・ALCOM から <code>io.github.drcain1.meshia-kai</code> を削除してください。NDMF による非破壊ツールのため、元のアバターメッシュは変更されません。</li>
       </ol>
     </div>

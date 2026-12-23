@@ -1479,8 +1479,8 @@ msgstr "{0} 件の重複した Meshia Kai コンポーネントを削除しま�
 msgid "{0} prefab-owned legacy component(s) were disabled instead of destroyed. Open Prefab Mode to remove them permanently."
 msgstr "{0} 件の Prefab 内旧コンポーネントは削除の代わりに無効化しました。完全に削除するには Prefab モードで削除してください。"
 
-msgid "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready."
-msgstr "{0} 件のコンポーネントを Meshia Kai へ移行しました:\n\n{1}{2}\n\nプレビューとビルドを確認した後、不要になった旧パッケージを削除してください。"
+msgid "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, and save your scene. You can keep the old package installed for any other unmigrated scenes or prefabs."
+msgstr "{0} 件のコンポーネントを Meshia Kai へ移行しました:\n\n{1}{2}\n\nプレビューとビルドを確認してシーンを保存してください。未移行の他シーンや Prefab がある場合、旧パッケージを入れたままにしても問題ありません。"
 
 msgid "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed."
 msgstr "このアバターに有効な旧 Meshia コンポーネントが {0} 件見つかりました。移行または削除するまで、両方のプラグインが同じレンダラーを処理する可能性があります。"

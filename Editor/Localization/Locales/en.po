@@ -1484,8 +1484,8 @@ msgstr "Removed {0} duplicate Meshia Kai component(s)."
 msgid "{0} prefab-owned legacy component(s) were disabled instead of destroyed. Open Prefab Mode to remove them permanently."
 msgstr "{0} prefab-owned legacy component(s) were disabled instead of destroyed. Open Prefab Mode to remove them permanently."
 
-msgid "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready."
-msgstr "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, then remove the old package when ready."
+msgid "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, and save your scene. You can keep the old package installed for any other unmigrated scenes or prefabs."
+msgstr "Migrated {0} component(s) to Meshia Kai:\n\n{1}{2}\n\nVerify your preview and build, and save your scene. You can keep the old package installed for any other unmigrated scenes or prefabs."
 
 msgid "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed."
 msgstr "Found {0} enabled legacy Meshia component(s) on this avatar. Both plugins may run on the same renderers until the legacy component is migrated or removed."
