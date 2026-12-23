@@ -685,6 +685,54 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                capturedSettings != null &&
                capturedSettings == current.EntrySettings[index];
 
+        private static string StripAllowBelowProtectionFloor(string entrySettings)
+            => entrySettings.Replace("\"AllowBelowProtectionFloor\":true", "\"AllowBelowProtectionFloor\":false");
+
+        private bool HasMatchingBuildFloorContext(string currentSettings)
+        {
+            if (measuredMeshes == null || measuredMeshes.InputRevision != meshInputRevision ||
+                measuredMeshes.ExternalInputRevision != externalInputRevision)
+                return false;
+            var buildSettings = measuredMeshes.Settings;
+            if (string.IsNullOrEmpty(buildSettings)) return false;
+            var buildAvoid = buildSettings.Contains("\"AvoidLayerClipping\":true", StringComparison.Ordinal);
+            var curAvoid = currentSettings.Contains("\"AvoidLayerClipping\":true", StringComparison.Ordinal);
+            if (buildAvoid != curAvoid) return false;
+            var buildPose = buildSettings.Contains("\"PoseAwareJointSimplification\":true", StringComparison.Ordinal);
+            var curPose = currentSettings.Contains("\"PoseAwareJointSimplification\":true", StringComparison.Ordinal);
+            if (buildPose != curPose) return false;
+            var buildStateIdx = buildSettings.LastIndexOf("|state:", StringComparison.Ordinal);
+            var curStateIdx = currentSettings.LastIndexOf("|state:", StringComparison.Ordinal);
+            if (buildStateIdx >= 0 && curStateIdx >= 0 &&
+                !string.Equals(buildSettings.Substring(buildStateIdx), currentSettings.Substring(curStateIdx), StringComparison.Ordinal))
+                return false;
+            return true;
+        }
+
+        private bool TryGetMatchingProtectionFloorProfile(
+            int index,
+            AllocationSnapshot current,
+            out FaQemCountProfile profile)
+        {
+            if (TryGetExistingEditableMesh(index, current, out var activeMesh) && activeMesh.CountProfile != null)
+            {
+                profile = activeMesh.CountProfile;
+                return true;
+            }
+            if (index >= 0 && index < current.EntrySettings.Length &&
+                HasMatchingBuildFloorContext(current.Settings) &&
+                TryGetBuildMesh(index, out var buildMesh, out var capturedSettings) &&
+                buildMesh.CountProfile != null &&
+                capturedSettings != null &&
+                StripAllowBelowProtectionFloor(capturedSettings) == StripAllowBelowProtectionFloor(current.EntrySettings[index]))
+            {
+                profile = buildMesh.CountProfile;
+                return true;
+            }
+            profile = null!;
+            return false;
+        }
+
         private bool TryGetCachedOnDemandMesh(
             int index,
             AllocationSnapshot current,

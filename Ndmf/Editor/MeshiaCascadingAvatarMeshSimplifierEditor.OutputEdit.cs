@@ -494,16 +494,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 isProtectedFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
                     !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry;
 
+                var currentSnap = owner.CaptureAllocations();
                 if (TryGetMesh(out var buildMesh))
                 {
                     mesh = buildMesh;
                     isBuildMesh = true;
                 }
-                else
+                else if (owner.TryGetExistingEditableMesh(index, currentSnap, out var editableMesh))
                 {
-                    var currentSnap = owner.CaptureAllocations();
-                    if (owner.TryGetExistingEditableMesh(index, currentSnap, out var editableMesh))
-                        mesh = editableMesh;
+                    mesh = editableMesh;
                 }
 
                 var targetCount = isBuildMesh && index < starting.Counts.Length
@@ -524,10 +523,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     protectedFloor = cp.ProtectedFloorCount;
                 }
-                else if (!isBuildMesh && owner.TryGetOriginalIndexBuildMesh(index, out var fallbackBuild) &&
-                    fallbackBuild.CountProfile is { } bp && bp.ProtectedFloorCount > 0)
+                else if (!isBuildMesh && owner.TryGetMatchingProtectionFloorProfile(index, currentSnap, out var matchedProfile) &&
+                    matchedProfile.ProtectedFloorCount > 0)
                 {
-                    protectedFloor = bp.ProtectedFloorCount;
+                    protectedFloor = matchedProfile.ProtectedFloorCount;
                 }
 
                 isBelowProtectionFloor = isProtectedFaQem && entry.AllowBelowProtectionFloor &&

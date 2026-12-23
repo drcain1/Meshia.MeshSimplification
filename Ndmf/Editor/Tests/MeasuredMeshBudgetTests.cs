@@ -4516,6 +4516,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
 
                     Undo.PerformUndo();
                     Assert.AreEqual(beforeRestore, EditorJsonUtility.ToJson(component), "Single-step Undo must revert restore cleanly.");
+
+                    // 4. Stale build mesh from different protection settings must NOT leak its old floor into the popup.
+                    SeedEntryResponse(60, allowBelow: true);
+                    var modifiedOpts = entry.Options;
+                    modifiedOpts.FaQem.MaxSurfaceDeviation = 0.002f; // differs from seeded Conservative build mesh
+                    entry.Options = modifiedOpts;
+                    var popupStaleSettings = Activator.CreateInstance(popupType, Inst, null, new object[] { inspector, 0 }, null);
+                    var stateStale = new object[8];
+                    resolveState.Invoke(popupStaleSettings, stateStale);
+                    Assert.IsTrue((bool)stateStale[5], "Below-floor warning must still display even when build settings are stale.");
+                    Assert.AreEqual(-1, (int)stateStale[3],
+                        "Stale build mesh from different protection settings must never supply a wrong protection floor.");
                 }
                 finally
                 {

@@ -407,24 +407,40 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private static int ComputeProtectionFieldsHash(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
         {
+            // Deterministic 32-bit FNV-1a hash so serialized ExpectedStateHash survives
+            // Unity domain reloads and editor restarts (unlike randomized System.HashCode).
             var opts = entry.Options;
             var skin = opts.SkinningProtection;
             var faQem = opts.FaQem.Effective;
-            var h1 = HashCode.Combine(
-                entry.DisableProtections,
-                opts.PreserveBorderEdges,
-                skin.Policy,
-                skin.Enabled,
-                skin.PreserveJointTransitions,
-                skin.Strength,
-                skin.MaxWeightDistance,
-                skin.MaxDiscardedWeight);
-            return HashCode.Combine(
-                h1,
-                faQem.PreserveAttributeSeams,
-                faQem.MinNormalDot,
-                faQem.MaxSurfaceDeviation,
-                entry.PreserveJointTransitionsBones);
+            unchecked
+            {
+                uint hash = 2166136261u;
+                void MixInt(int value)
+                {
+                    hash ^= (uint)value;
+                    hash *= 16777619u;
+                }
+                void MixFloat(float value)
+                {
+                    // Canonicalize -0f to +0f.
+                    MixInt(value == 0f ? 0 : BitConverter.SingleToInt32Bits(value));
+                }
+                MixInt(entry.DisableProtections ? 1 : 0);
+                MixInt(opts.AllowUnsafeGeometry ? 1 : 0);
+                MixInt(opts.PreserveBorderEdges ? 1 : 0);
+                MixInt((int)skin.Policy);
+                MixInt(skin.Enabled ? 1 : 0);
+                MixInt(skin.PreserveJointTransitions ? 1 : 0);
+                MixFloat(skin.Strength);
+                MixFloat(skin.MaxWeightDistance);
+                MixFloat(skin.MaxDiscardedWeight);
+                MixInt(faQem.PreserveAttributeSeams ? 1 : 0);
+                MixFloat(faQem.MinNormalDot);
+                MixFloat(faQem.MaxSurfaceDeviation);
+                MixInt((int)(entry.PreserveJointTransitionsBones & 0xFFFFFFFFul));
+                MixInt((int)(entry.PreserveJointTransitionsBones >> 32));
+                return (int)hash;
+            }
         }
 
         private static ProtectionCycleBackupState CaptureProtectionBackup(
@@ -962,12 +978,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (entry.Enabled && !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
                 entry.AllowBelowProtectionFloor && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
             {
-                FaQemCountProfile? activeProfile = null;
-                if (TryGetExistingEditableMesh(index, current, out var activeMesh) && activeMesh.CountProfile != null)
-                    activeProfile = activeMesh.CountProfile;
-                else if (hasBuildMesh && buildMesh.CountProfile != null)
-                    activeProfile = buildMesh.CountProfile;
-                if (activeProfile != null && activeProfile.ProtectedFloorCount > 0)
+                if (TryGetMatchingProtectionFloorProfile(index, current, out var activeProfile) &&
+                    activeProfile.ProtectedFloorCount > 0)
                 {
                     protectedFloor = activeProfile.ProtectedFloorCount;
                     belowProtectionFloor = displayed >= 0 && displayed < protectedFloor;

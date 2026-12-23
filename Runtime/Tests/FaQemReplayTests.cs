@@ -505,6 +505,94 @@ namespace MeshiaKai.MeshSimplification.Tests
             }
         }
 
+        [Test]
+        public void MultiSubMeshWithoutWeldedGroups_PreservesExactSubMeshBoundaryWhenAllowWeldedSeamCollapseEnabled()
+        {
+            // Build a single sheet with NO coincident split vertices (so FaQemSeamGroups.HasGroups == false)
+            // spanning 33 submeshes so submesh 0 and submesh 32 collide in the 32-bit
+            // VertexContainingSubMeshIndices bitmask (1u << (32 & 31) == 1u << 0), relying strictly on
+            // FaQemSeamGroups.HasSubMeshMismatch to keep the submesh 0 / submesh 32 boundary intact.
+            var source = new Mesh();
+            var output = new Mesh();
+            try
+            {
+                const int cols = 5;
+                const int rows = 4;
+                var ys = new[] { 0f, 0.14f, 0.16f, 0.30f };
+                var verts = new Vector3[cols * rows];
+                var uvs = new Vector2[cols * rows];
+                for (var r = 0; r < rows; r++)
+                {
+                    for (var c = 0; c < cols; c++)
+                    {
+                        float z = (c == 2) ? 0.08f : 0f;
+                        verts[r * cols + c] = new Vector3(c * 0.1f, ys[r], z);
+                        uvs[r * cols + c] = new Vector2(c / (float)(cols - 1), r / (float)(rows - 1));
+                    }
+                }
+                var sub0 = new List<int>();
+                var sub1 = new List<int>();
+                var sub32 = new List<int>();
+                for (var r = 0; r < rows - 1; r++)
+                {
+                    for (var c = 0; c < cols - 1; c++)
+                    {
+                        var bl = r * cols + c;
+                        var br = bl + 1;
+                        var tl = bl + cols;
+                        var tr = tl + 1;
+                        // Row 0 -> sub0, Row 1 -> sub32 (collides with sub0 in 32-bit bitmask!), Row 2 -> sub1.
+                        var targetList = r == 0 ? sub0 : r == 1 ? sub32 : sub1;
+                        targetList.Add(bl); targetList.Add(tl); targetList.Add(tr);
+                        targetList.Add(bl); targetList.Add(tr); targetList.Add(br);
+                    }
+                }
+                source.vertices = verts;
+                source.uv = uvs;
+                source.subMeshCount = 33;
+                source.SetTriangles(sub0, 0);
+                source.SetTriangles(sub1, 1);
+                for (var sm = 2; sm < 32; sm++) source.SetTriangles(System.Array.Empty<int>(), sm);
+                source.SetTriangles(sub32, 32);
+                source.RecalculateNormals();
+                source.RecalculateBounds();
+
+                var options = Options();
+                options.PreserveBorderEdges = true;
+                options.FaQem.PreserveAttributeSeams = true;
+                options.FaQem.AllowWeldedSeamCollapse = true;
+                options.FaQem.MaxSurfaceDeviation = 0f;
+                options.FaQem.ExperimentalUvEnabled = false;
+                options.FaQem.ExperimentalJointUv = false;
+                options.FaQem.AllowRelaxedFallback = false;
+
+                MeshSimplifier.Simplify(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 },
+                    options, null, output);
+
+                var outVerts = output.vertices;
+                void AssertSubMeshYRange(int sm, float minY, float maxY)
+                {
+                    var tris = output.GetTriangles(sm);
+                    Assert.Greater(tris.Length, 0, $"Submesh {sm} must retain faces.");
+                    foreach (var vi in tris)
+                    {
+                        Assert.GreaterOrEqual(outVerts[vi].y, minY - 1e-4f, $"Submesh {sm} drifted below {minY}.");
+                        Assert.LessOrEqual(outVerts[vi].y, maxY + 1e-4f, $"Submesh {sm} drifted above {maxY}.");
+                    }
+                }
+                AssertSubMeshYRange(0, 0f, 0.14f);
+                AssertSubMeshYRange(32, 0.14f, 0.16f);
+                AssertSubMeshYRange(1, 0.16f, 0.30f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
         private static void AssertMeshesIdentical(Mesh expected, Mesh actual, string label)
         {
             CollectionAssert.AreEqual(expected.vertices, actual.vertices, label + " vertices");
