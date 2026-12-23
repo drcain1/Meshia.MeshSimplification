@@ -49,7 +49,6 @@ namespace Meshia.MeshSimplification.Editor
         CachedUvEdges simplifiedEdgeCache;
         Vector3[] screenPoints = Array.Empty<Vector3>();
 
-        [MenuItem("Window/Meshia/UV Preview")]
         static void OpenFromSelection()
         {
             var window = GetWindow<MeshUvPreviewWindow>(Tr("Meshia UV Preview"));

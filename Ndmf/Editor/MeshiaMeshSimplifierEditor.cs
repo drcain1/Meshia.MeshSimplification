@@ -193,9 +193,9 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private const string NewMeshiaKaiCascadingType = "MeshiaKai.MeshSimplification.Ndmf.MeshiaCascadingAvatarMeshSimplifier";
 
         internal const string NoticeText =
-            "Meshia Kai 1.4.0+ moved to a new package (io.github.drcain1.meshia-kai) so it can be installed side-by-side. " +
-            "Keep this legacy package installed, install the new 'Meshia Kai' package in ALCOM/VCC, click 'Migrate to Meshia Kai' " +
-            "(or Tools > Meshia Kai > Migrate old settings), save your scenes and prefabs, then remove 'Meshia Kai (Legacy 1.3.x)'.";
+            "Meshia Kai 1.4.0+ moved to the independent 'Meshia Kai' package (io.github.drcain1.meshia-kai). " +
+            "Install 'Meshia Kai' in ALCOM/VCC (if not already installed), then click 'Migrate to Meshia Kai' " +
+            "(or Tools > Meshia Kai > Migrate old settings). Keeping this 1.3.x compatibility bridge installed is safe for other scenes and prefabs.";
 
         private static bool? cachedIsNewPackageInstalled;
 

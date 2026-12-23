@@ -35,7 +35,7 @@ namespace Meshia.MeshSimplification.Ndmf
         FaQem,
     }
 
-    [AddComponentMenu("Meshia Mesh Simplification/Meshia Cascading Avatar Mesh Simplifier")]
+    [AddComponentMenu("")]
     public class MeshiaCascadingAvatarMeshSimplifier : MonoBehaviour
 #if ENABLE_VRCHAT_BASE
     , VRC.SDKBase.IEditorOnly

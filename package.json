@@ -1,9 +1,9 @@
 {
   "name": "io.github.drcain1.meshia.mesh-simplification",
-  "displayName": "Meshia Kai (Legacy 1.3.x)",
+  "displayName": "Meshia Kai (1.3.x Compatibility Bridge)",
   "version": "1.3.9",
   "unity": "2022.3",
-  "description": "Legacy 1.3.x transition package for Meshia Kai (io.github.drcain1.meshia.mesh-simplification). Meshia Kai 1.4.0+ moved to the new 'Meshia Kai' package (io.github.drcain1.meshia-kai) for side-by-side coexistence. Keep this package installed while installing the new Meshia Kai package, migrate settings in Unity, save scenes and prefabs, then remove this legacy package.",
+  "description": "Compatibility bridge that automatically installs Meshia Kai 1.4+ (io.github.drcain1.meshia-kai) for existing 1.3.x projects. Safe to keep installed so older scenes and prefabs keep working until migrated in Unity. If you remove this bridge later, ensure 'Meshia Kai' (1.4+) remains installed.",
   "documentationUrl": "https://github.com/drcain1/Meshia.MeshSimplification#readme",
   "changelogUrl": "https://github.com/drcain1/Meshia.MeshSimplification/releases",
   "vrchatVersion": "2022.1.1",
@@ -26,7 +26,8 @@
     "com.ramtype0.meshia.mesh-simplification"
   ],
   "vpmDependencies": {
-    "com.anatawa12.custom-localization-for-editor-extension": "^1.2.1"
+    "com.anatawa12.custom-localization-for-editor-extension": "^1.2.1",
+    "io.github.drcain1.meshia-kai": "^1.4.0"
   },
   "license": "GPL-2.0-or-later"
 }

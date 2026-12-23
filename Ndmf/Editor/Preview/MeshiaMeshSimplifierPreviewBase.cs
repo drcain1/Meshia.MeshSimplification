@@ -76,7 +76,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             }
         }
         public static TogglablePreviewNode PreviewControlNode { get; } = TogglablePreviewNode.Create(
-            () => typeof(TDerived).Name, qualifiedName: typeof(TDerived).FullName);
+            () => $"{typeof(TDerived).Name} (Legacy 1.3.x)", qualifiedName: typeof(TDerived).FullName);
         private static readonly TogglablePreviewNode[] PreviewControlNodes = { PreviewControlNode };
         public IEnumerable<TogglablePreviewNode> GetPreviewControlNodes() => PreviewControlNodes;
         public bool IsEnabled(ComputeContext context) => context.Observe(PreviewControlNode.IsEnabled);

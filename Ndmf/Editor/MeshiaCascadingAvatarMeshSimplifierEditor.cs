@@ -752,7 +752,6 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             DownstreamTriangleEstimator.Invalidate();
         }
 
-        [MenuItem("GameObject/Meshia Mesh Simplification/Meshia Cascading Avatar Mesh Simplifier", false, 0)]
         static void AddCascadingAvatarMeshSimplifier()
         {
             var go = new GameObject("Meshia Cascading Avatar Mesh Simplifier");

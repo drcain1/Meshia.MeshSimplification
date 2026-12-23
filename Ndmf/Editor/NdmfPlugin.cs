@@ -222,7 +222,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
         }
 
-        public override string DisplayName => "Meshia NDMF Mesh Simplifier";
+        public override string DisplayName => "Meshia Kai (1.3.x Compatibility Bridge)";
         public override string QualifiedName => "io.github.drcain1.meshia.mesh-simplification";
 
         protected override void Configure()
