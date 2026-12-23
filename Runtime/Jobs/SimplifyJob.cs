@@ -767,7 +767,7 @@ namespace MeshiaKai.MeshSimplification
             return math.isfinite(distance) && math.isfinite(discarded) && math.isfinite(penalty);
         }
 
-        readonly bool IsSkinningCollapseValid(int vertexA, int vertexB, float3 mergePosition, out float penalty, float normalizationScale = 1f, bool preserveVertexAAttributes = false)
+        readonly bool IsSkinningCollapseValid(int vertexA, int vertexB, float3 mergePosition, out float penalty, float normalizationScale = 1f, bool preserveVertexAAttributes = false, bool relaxSkinningLimits = false)
         {
             penalty = 0f;
             if (!IsVisibilityCollapseValid(vertexA, vertexB, mergePosition, preserveVertexAAttributes)) return false;
@@ -776,7 +776,7 @@ namespace MeshiaKai.MeshSimplification
             var dimension = VertexBlendIndicesBuffer.Length / VertexPositionBuffer.Length;
             // The merge simulator is intentionally allocation-free for Burst;
             // keep the temporary union bounded before allocating its spans.
-            if (dimension <= 0 || dimension > 32 || VertexBlendWeightBuffer.Length < VertexPositionBuffer.Length * dimension) return false;
+            if (dimension <= 0 || dimension > 32 || VertexBlendWeightBuffer.Length < VertexPositionBuffer.Length * dimension) return relaxSkinningLimits;
             var allIndices = VertexBlendIndicesBuffer.AsSpan();
             var allWeights = VertexBlendWeightBuffer.AsSpan();
             var indicesA = allIndices.Slice(vertexA * dimension, dimension);
@@ -796,9 +796,10 @@ namespace MeshiaKai.MeshSimplification
             {
                 Span<uint> mergedIndices = stackalloc uint[dimension];
                 Span<float> mergedWeights = stackalloc float[dimension];
-                if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out discarded)) return false;
+                if (!SkinningCollapseMetrics.TrySimulateMerged(indicesA, weightsA, indicesB, weightsB, ComputeLerpFactor(vertexA, vertexB, mergePosition), mergedIndices, mergedWeights, out discarded))
+                    return relaxSkinningLimits;
             }
-            if (distance > Options.SkinningProtection.MaxWeightDistance || discarded > Options.SkinningProtection.MaxDiscardedWeight) return false;
+            if (!relaxSkinningLimits && (distance > Options.SkinningProtection.MaxWeightDistance || discarded > Options.SkinningProtection.MaxDiscardedWeight)) return false;
             var edgeLength = math.distance(VertexPositionBuffer[vertexA], VertexPositionBuffer[vertexB]);
             penalty = math.saturate(distance) * math.max(0f, edgeLength / math.max(normalizationScale, 1e-20f));
             return math.isfinite(penalty);

@@ -12,6 +12,7 @@ namespace MeshiaKai.MeshSimplification
         public NativeList<int> FaQemTriangleCounts;
         public bool RecordFaQemCounts;
         public NativeList<FaQemReplayStep> FaQemReplaySteps;
+        public NativeArray<int> FaQemDiagnostics;
         public bool RecordFaQemReplay, ReplayFaQem;
         public bool HasSourceBlendShapes;
         public bool SkipOutputOnlyWork;
@@ -27,6 +28,9 @@ namespace MeshiaKai.MeshSimplification
         const byte FaQemDeformableDegenerateVertex = 2;
         const byte FaQemJointTransitionVertex = 4;
         const byte FaQemCutOverlapVertex = 16;
+        const int FaQemRelaxNone = 0;
+        const int FaQemRelaxSoft = 1;
+        const int FaQemRelaxHard = 2;
         // Match the conservative surface limit locally, without weakening tighter user settings.
         const double FaQemCutOverlapTolerance = .0005d;
         // Balance displayed active-blendshape fidelity equally with rest-pose geometry so
@@ -80,6 +84,11 @@ namespace MeshiaKai.MeshSimplification
         internal void RunFaQem(int targetTriangleCount)
         {
             targetTriangleCount = math.max(0, targetTriangleCount);
+            if (FaQemDiagnostics.IsCreated && FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length)
+            {
+                FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount] = TriangleCount;
+                FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] = 0;
+            }
             if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
             if (TriangleCount <= targetTriangleCount || VertexCount == 0) return;
 
@@ -92,9 +101,19 @@ namespace MeshiaKai.MeshSimplification
                 UseFaQem = true;
                 var changed = false;
                 var pendingPairedFollowup = false;
+                var recordedProtectedFloor = false;
                 foreach (var step in FaQemReplaySteps)
                 {
                     if (!pendingPairedFollowup && TriangleCount <= targetTriangleCount) break;
+                    if (step.RelaxedFallback && !recordedProtectedFloor)
+                    {
+                        if (FaQemDiagnostics.IsCreated && FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length)
+                        {
+                            FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount] = TriangleCount;
+                            FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] = 1;
+                        }
+                        recordedProtectedFloor = true;
+                    }
                     if (IsExplicitlyProtected(step.A) || IsExplicitlyProtected(step.B))
                         throw new InvalidOperationException("Cached reduction conflicts with protected areas.");
                     ApplyMerge(new VertexMerge
@@ -115,6 +134,11 @@ namespace MeshiaKai.MeshSimplification
                         changed = true;
                     }
                     pendingPairedFollowup = step.PairedWithNext;
+                }
+                if (!recordedProtectedFloor && FaQemDiagnostics.IsCreated && FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length)
+                {
+                    FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount] = TriangleCount;
+                    FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] = 0;
                 }
                 if (changed && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
                 UseFaQem = false;
@@ -277,20 +301,132 @@ namespace MeshiaKai.MeshSimplification
             using var affectedVertices = new NativeHashSet<int>(64, Allocator.Temp);
             using var affectedTwinSync = new NativeList<int>(64, Allocator.Temp);
             using var affectedEdges = new NativeHashSet<int2>(384, Allocator.Temp);
-            BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, center, scale, settings, envelope, in thinShellWorkspace);
+            BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, center, scale, settings, envelope, in thinShellWorkspace, FaQemRelaxNone);
             var changedUv = false;
+            RunFaQemPass(
+                queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
+                uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, center, scale, settings, envelope,
+                topologyWorkspace, in thinShellWorkspace, affectedVertices, affectedTwinSync, affectedEdges,
+                targetTriangleCount, FaQemRelaxNone, ref changedUv);
+
+            var protectedFloor = TriangleCount;
+            if (FaQemDiagnostics.IsCreated && FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length)
+            {
+                FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount] = protectedFloor;
+                FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] = 0;
+            }
+
+            if (settings.AllowRelaxedFallback && !Options.AllowUnsafeGeometry && TriangleCount > targetTriangleCount)
+            {
+                var savedOptions = Options;
+                using var emptyLocalMaxDeviation = new NativeArray<float>(0, Allocator.Temp);
+                FaQemSurfaceEnvelope noEnvelope = default;
+
+                // Stage 2a (Soft relax): drop surface deviation, layer-proximity, cut-overlap,
+                // joint-transition ring, pose-flip, unpaired thin-shell inward, and hard skinning
+                // limits while retaining borders, UV/attribute seams, paired thin-shell separation,
+                // non-inverting face normals, and skinning penalty ordering.
+                var softOptions = savedOptions;
+                softOptions.SkinningProtection.PreserveJointTransitions = false;
+                Options = softOptions;
+                var softSettings = settings;
+                softSettings.MaxSurfaceDeviation = 0f;
+                softSettings.MinNormalDot = 0f;
+                for (var v = 0; v < seamFlags.Length; v++)
+                    seamFlags.ElementAt(v) = (byte)(seamFlags[v] & ~(FaQemJointTransitionVertex | FaQemCutOverlapVertex));
+
+                queue.Clear();
+                BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, softSettings, noEnvelope, in thinShellWorkspace, FaQemRelaxSoft);
+                RunFaQemPass(
+                    queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
+                    uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, softSettings, noEnvelope,
+                    topologyWorkspace, in thinShellWorkspace, affectedVertices, affectedTwinSync, affectedEdges,
+                    targetTriangleCount, FaQemRelaxSoft, ref changedUv);
+
+                // Stage 2b (Hard relax): if still above the requested target, release remaining
+                // border, seam, normal, thin-shell, and skinning guards while continuing to honor
+                // explicit Protected Areas, visibility boundaries, and manifold link conditions.
+                if (TriangleCount > targetTriangleCount)
+                {
+                    var hardOptions = savedOptions;
+                    hardOptions.AllowUnsafeGeometry = true;
+                    hardOptions.PreserveBorderEdges = false;
+                    hardOptions.SkinningProtection.Enabled = false;
+                    hardOptions.SkinningProtection.PreserveJointTransitions = false;
+                    Options = hardOptions;
+                    var hardSettings = settings;
+                    hardSettings.PreserveAttributeSeams = false;
+                    hardSettings.AllowWeldedSeamCollapse = false;
+                    hardSettings.MaxSurfaceDeviation = 0f;
+                    hardSettings.MinNormalDot = 0f;
+
+                    queue.Clear();
+                    BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, hardSettings, noEnvelope, in thinShellWorkspace, FaQemRelaxHard);
+                    RunFaQemPass(
+                        queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
+                        uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, hardSettings, noEnvelope,
+                        topologyWorkspace, in thinShellWorkspace, affectedVertices, affectedTwinSync, affectedEdges,
+                        targetTriangleCount, FaQemRelaxHard, ref changedUv);
+                }
+
+                Options = savedOptions;
+                if (TriangleCount < protectedFloor && FaQemDiagnostics.IsCreated && FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length)
+                {
+                    FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] = 1;
+                }
+            }
+
+            if (changedUv && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
+            UseFaQem = false;
+        }
+
+        void RunFaQemPass(
+            NativeMinPriorityQueue<FaQemCandidate> queue,
+            NativeArray<FaQemQuadric> sourceQuadrics,
+            in FaQemDisplayedShape displayed,
+            NativeArray<float3> activeDeltas,
+            NativeArray<FaQemQuadric> displayedQuadrics,
+            NativeArray<FaQemQuadric> poseQuadrics,
+            int activePoseCount,
+            int poseVertexCount,
+            NativeArray<FaQemUvQuadric> uvQuadrics,
+            NativeArray<int> revisions,
+            NativeArray<byte> seamFlags,
+            NativeArray<float> localMaxDeviation,
+            in FaQemThinShellPairs thinShell,
+            in FaQemSeamGroups seamGroups,
+            double3 center,
+            double scale,
+            FaQemOptions settings,
+            FaQemSurfaceEnvelope envelope,
+            FaQemTopology.Workspace topologyWorkspace,
+            in ThinShellIntersectionWorkspace thinShellWorkspace,
+            NativeHashSet<int> affectedVertices,
+            NativeList<int> affectedTwinSync,
+            NativeHashSet<int2> affectedEdges,
+            int targetTriangleCount,
+            int relaxStage,
+            ref bool changedUv)
+        {
+            var useThinShell = relaxStage < FaQemRelaxHard && thinShell.HasPairs;
+            var useSeamGroups = relaxStage < FaQemRelaxHard && seamGroups.HasGroups;
+            var relaxSkinningLimits = relaxStage == FaQemRelaxSoft;
+            var checkPoseFlip = relaxStage == FaQemRelaxNone;
+            var checkUnpairedThinShell = relaxStage == FaQemRelaxNone;
+            var isRelaxedFallback = relaxStage != FaQemRelaxNone;
+
             while (TriangleCount > targetTriangleCount && queue.TryDequeue(out var candidate))
             {
                 if (candidate.IsSeamGroup)
                 {
-                    if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
+                    if (!useSeamGroups || IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
                         candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
-                        (thinShell.HasPairs && (thinShell.Side[candidate.A] >= 0 || thinShell.Side[candidate.B] >= 0)))
+                        (useThinShell && (thinShell.Side[candidate.A] >= 0 || thinShell.Side[candidate.B] >= 0)))
                         continue;
                     if (!TryEvaluateSeamGroupDirection(
                             candidate.A, candidate.B, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
                             in thinShell, in seamGroups, center, scale, settings, envelope, topologyWorkspace,
-                            validateTopology: true, out var groupPairs, out _))
+                            validateTopology: true, relaxStage, out var groupPairs, out _))
                         continue;
 
                     affectedVertices.Clear();
@@ -330,12 +466,13 @@ namespace MeshiaKai.MeshSimplification
                                 Uv = default, SolvedUv = false,
                                 PairedWithNext = pi < groupPairs.Length - 1,
                                 PreserveSurvivorAttributes = true,
+                                RelaxedFallback = isRelaxedFallback,
                             });
                         }
                         seamFlags.ElementAt(pairStay) |= (byte)(seamFlags[pairMove] & FaQemCutOverlapVertex);
                         if (localMaxDeviation.Length != 0)
                             localMaxDeviation.ElementAt(pairStay) = math.min(localMaxDeviation[pairStay], localMaxDeviation[pairMove]);
-                        if (thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated)
+                        if (checkUnpairedThinShell && useThinShell && thinShell.UnpairedThickness.IsCreated)
                             thinShell.UnpairedThickness.ElementAt(pairStay) = math.min(thinShell.UnpairedThickness[pairStay], thinShell.UnpairedThickness[pairMove]);
                         ApplyMerge(new VertexMerge
                         {
@@ -367,7 +504,8 @@ namespace MeshiaKai.MeshSimplification
                     }
                     changedUv = true;
                     if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
-                    SyncAffectedPartners(affectedVertices, affectedTwinSync, in thinShell, in seamGroups);
+                    if (useThinShell || useSeamGroups)
+                        SyncAffectedPartners(affectedVertices, affectedTwinSync, in thinShell, in seamGroups, useThinShell, useSeamGroups);
                     foreach (var affectedVertex in affectedVertices)
                     {
                         if (IsDiscardedVertex(affectedVertex)) continue;
@@ -377,29 +515,29 @@ namespace MeshiaKai.MeshSimplification
                     foreach (var affectedVertex in affectedVertices)
                         CollectFaQemOneRingEdges(affectedEdges, affectedVertex);
                     foreach (var edge in affectedEdges)
-                        EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace);
+                        EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace, relaxStage);
                     continue;
                 }
 
                 if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
                     candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
                     !FaQemTopology.LinkConditionLocal(new int2(candidate.A, candidate.B), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
-                    IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings, in seamGroups) ||
+                    IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings, in seamGroups, useSeamGroups) ||
                     (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
-                    !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale) ||
-                    !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation) ||
-                    (!candidate.HasFollower && !Options.AllowUnsafeGeometry &&
+                    !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits) ||
+                    !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip) ||
+                    (checkUnpairedThinShell && !candidate.HasFollower && !Options.AllowUnsafeGeometry &&
                         WillFaQemUnpairedThinShellCross(candidate.A, candidate.B, candidate.Position, center, scale, envelope, in thinShell))) continue;
 
                 FaQemCandidate followerCandidate = default;
                 if (candidate.HasFollower)
                 {
-                    if (IsDiscardedVertex(candidate.FollowerA) || IsDiscardedVertex(candidate.FollowerB) ||
+                    if (!useThinShell || IsDiscardedVertex(candidate.FollowerA) || IsDiscardedVertex(candidate.FollowerB) ||
                         candidate.FollowerRevisionA != revisions[candidate.FollowerA] ||
                         candidate.FollowerRevisionB != revisions[candidate.FollowerB] ||
                         !FaQemTopology.LinkConditionLocal(new int2(candidate.FollowerA, candidate.FollowerB), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
-                        IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings, in seamGroups) ||
-                        !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale)) continue;
+                        IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings, in seamGroups, useSeamGroups) ||
+                        !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
                     followerCandidate = new FaQemCandidate
                     {
                         A = candidate.FollowerA, B = candidate.FollowerB,
@@ -408,7 +546,7 @@ namespace MeshiaKai.MeshSimplification
                         FollowerA = -1, FollowerB = -1,
                         Cost = candidate.Cost,
                     };
-                    if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                    if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip)) continue;
                     if (!Options.AllowUnsafeGeometry &&
                         WillFaQemThinShellWallsCross(candidate.A, candidate.B, candidate.Position,
                             candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, scale, in thinShell, in thinShellWorkspace)) continue;
@@ -420,6 +558,7 @@ namespace MeshiaKai.MeshSimplification
                     A = candidate.A, B = candidate.B, Position = candidate.Position,
                     Uv = candidate.Uv, SolvedUv = candidate.SolvedUv,
                     PairedWithNext = candidate.HasFollower,
+                    RelaxedFallback = isRelaxedFallback,
                 });
                 var survivor = candidate.A;
                 var removed = candidate.B;
@@ -427,10 +566,10 @@ namespace MeshiaKai.MeshSimplification
                 seamFlags.ElementAt(survivor) |= (byte)(seamFlags[removed] & FaQemCutOverlapVertex);
                 if (localMaxDeviation.Length != 0)
                     localMaxDeviation.ElementAt(survivor) = math.min(localMaxDeviation[survivor], localMaxDeviation[removed]);
-                var removedUnpairedThickness = !candidate.HasFollower && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated
+                var removedUnpairedThickness = checkUnpairedThinShell && !candidate.HasFollower && useThinShell && thinShell.UnpairedThickness.IsCreated
                     ? thinShell.UnpairedThickness[removed]
                     : float.PositiveInfinity;
-                if (!candidate.HasFollower && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated && thinShell.Side[survivor] == FaQemThinShellPairs.SideUnpaired)
+                if (checkUnpairedThinShell && !candidate.HasFollower && useThinShell && thinShell.UnpairedThickness.IsCreated && thinShell.Side[survivor] == FaQemThinShellPairs.SideUnpaired)
                     thinShell.UnpairedThickness.ElementAt(survivor) = math.min(thinShell.UnpairedThickness[survivor], removedUnpairedThickness);
                 affectedVertices.Clear();
                 CollectFaQemStarVertices(survivor, affectedVertices);
@@ -468,7 +607,7 @@ namespace MeshiaKai.MeshSimplification
                 if (uvQuadrics.Length != 0)
                     uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
                 CollectFaQemStarVertices(survivor, affectedVertices);
-                if (!candidate.HasFollower && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated &&
+                if (checkUnpairedThinShell && !candidate.HasFollower && useThinShell && thinShell.UnpairedThickness.IsCreated &&
                     thinShell.Side[survivor] >= 0 && math.isfinite(removedUnpairedThickness) && removedUnpairedThickness > 0f)
                 {
                     // Refresh 1-ring fringe eligibility after a pinned (unpaired -> paired) merge:
@@ -550,6 +689,7 @@ namespace MeshiaKai.MeshSimplification
                     {
                         A = followerCandidate.A, B = followerCandidate.B, Position = followerCandidate.Position,
                         Uv = default, SolvedUv = false, PairedWithNext = false,
+                        RelaxedFallback = isRelaxedFallback,
                     });
                     var fSurvivor = followerCandidate.A;
                     var fRemoved = followerCandidate.B;
@@ -588,7 +728,8 @@ namespace MeshiaKai.MeshSimplification
                 }
 
                 if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
-                SyncAffectedPartners(affectedVertices, affectedTwinSync, in thinShell, in seamGroups);
+                if (useThinShell || useSeamGroups)
+                    SyncAffectedPartners(affectedVertices, affectedTwinSync, in thinShell, in seamGroups, useThinShell, useSeamGroups);
                 // Revisions must be advanced for the complete change set
                 // before any replacement candidates are queued. Queueing
                 // during the first pass creates entries that become
@@ -603,24 +744,22 @@ namespace MeshiaKai.MeshSimplification
                 foreach (var affectedVertex in affectedVertices)
                     CollectFaQemOneRingEdges(affectedEdges, affectedVertex);
                 foreach (var edge in affectedEdges)
-                    EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace);
+                    EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace, relaxStage);
             }
-            if (changedUv && !SkipOutputOnlyWork) RebuildFaQemUvTangents();
-            UseFaQem = false;
         }
 
-        void SyncAffectedPartners(NativeHashSet<int> affectedVertices, NativeList<int> scratch, in FaQemThinShellPairs thinShell, in FaQemSeamGroups seamGroups)
+        void SyncAffectedPartners(NativeHashSet<int> affectedVertices, NativeList<int> scratch, in FaQemThinShellPairs thinShell, in FaQemSeamGroups seamGroups, bool useThinShell, bool useSeamGroups)
         {
-            if (!thinShell.HasPairs && !seamGroups.HasGroups) return;
+            if (!useThinShell && !useSeamGroups) return;
             scratch.Clear();
             foreach (var affectedVertex in affectedVertices)
             {
-                if (thinShell.HasPairs)
+                if (useThinShell && thinShell.HasPairs)
                 {
                     var tw = thinShell.Twin[affectedVertex];
                     if (tw >= 0 && !IsDiscardedVertex(tw)) scratch.Add(tw);
                 }
-                if (seamGroups.HasGroups && (uint)affectedVertex < (uint)seamGroups.GroupId.Length)
+                if (useSeamGroups && seamGroups.HasGroups && (uint)affectedVertex < (uint)seamGroups.GroupId.Length)
                 {
                     var g = seamGroups.GroupId[affectedVertex];
                     if (g >= 0)
@@ -1177,7 +1316,7 @@ namespace MeshiaKai.MeshSimplification
 
         void BuildFaQemCandidates(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, in FaQemDisplayedShape displayed, NativeArray<FaQemUvQuadric> uvQuadrics,
             NativeArray<int> revisions, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation, in FaQemThinShellPairs thinShell, in FaQemSeamGroups seamGroups,
-            double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope, in ThinShellIntersectionWorkspace thinShellWorkspace)
+            double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope, in ThinShellIntersectionWorkspace thinShellWorkspace, int relaxStage = FaQemRelaxNone)
         {
             using var edges = new NativeHashSet<int2>(math.max(1, TriangleCount * 3), Allocator.Temp);
             for (var i = 0; i < Triangles.Length; i++)
@@ -1190,7 +1329,7 @@ namespace MeshiaKai.MeshSimplification
             }
             foreach (var edge in edges)
             {
-                EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace);
+                EnqueueFaQemCandidate(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, edge, center, scale, settings, envelope, in thinShellWorkspace, relaxStage);
             }
         }
 
@@ -1230,6 +1369,7 @@ namespace MeshiaKai.MeshSimplification
         readonly bool TryEvaluateFaQemFollowerPlacement(int followerA, int followerB, float3 followerWorld,
             FaQemQuadric followerQ, in FaQemDisplayedShape displayed, NativeArray<FaQemUvQuadric> uvQuadrics, NativeArray<byte> seamFlags,
             NativeArray<float> localMaxDeviation, double3 center, double scale, FaQemOptions settings, FaQemSurfaceEnvelope envelope,
+            int relaxStage,
             out double followerCost)
         {
             followerCost = 0d;
@@ -1245,7 +1385,7 @@ namespace MeshiaKai.MeshSimplification
                 if (!math.isfinite(uvCost) || uvCost < -1e-8d) return false;
                 cost += settings.ExperimentalUvWeight * math.max(0d, uvCost);
             }
-            if (!IsSkinningCollapseValid(followerA, followerB, followerWorld, out var skinningPenalty, (float)scale)) return false;
+            if (!IsSkinningCollapseValid(followerA, followerB, followerWorld, out var skinningPenalty, (float)scale, relaxSkinningLimits: relaxStage == FaQemRelaxSoft)) return false;
             if (Options.SkinningProtection.Enabled)
                 cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty;
             if (!math.isfinite(cost)) return false;
@@ -1257,7 +1397,7 @@ namespace MeshiaKai.MeshSimplification
             // Enforce the active surface envelope (including tighter cut-overlap and
             // per-vertex proximity tolerances) as well as normal-flip and degenerate-face
             // checks on the follower wall so varying wall thickness cannot drift past limits.
-            if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
+            if (!IsFaQemPlacementValid(followerCandidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip: relaxStage == FaQemRelaxNone)) return false;
             followerCost = math.max(0d, cost);
             return true;
         }
@@ -1279,12 +1419,19 @@ namespace MeshiaKai.MeshSimplification
             FaQemSurfaceEnvelope envelope,
             FaQemTopology.Workspace topologyWorkspace,
             bool validateTopology,
+            int relaxStage,
             out FixedList128Bytes<int2> pairs,
             out FaQemCandidate candidate)
         {
+            var useThinShell = relaxStage < FaQemRelaxHard && thinShell.HasPairs;
+            var useSeamGroups = relaxStage < FaQemRelaxHard && seamGroups.HasGroups;
+            var relaxSkinningLimits = relaxStage == FaQemRelaxSoft;
+            var checkPoseFlip = relaxStage == FaQemRelaxNone;
+            var checkUnpairedThinShell = relaxStage == FaQemRelaxNone;
             candidate = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
             pairs = default;
-            if (thinShell.HasPairs && (thinShell.Side[stayRep] >= 0 || thinShell.Side[moveRep] >= 0))
+            if (!useSeamGroups) return false;
+            if (useThinShell && (thinShell.Side[stayRep] >= 0 || thinShell.Side[moveRep] >= 0))
                 return false;
             if (!seamGroups.TryResolveCollapsePairs(
                     stayRep, moveRep, VertexPositionBuffer, DiscardedVertex, Triangles, DiscardedTriangle,
@@ -1297,8 +1444,8 @@ namespace MeshiaKai.MeshSimplification
                 var q = pairs[i].x;
                 var p = pairs[i].y;
                 if (q == p || IsDiscardedVertex(q) || IsDiscardedVertex(p)) return false;
-                if (thinShell.HasPairs && (thinShell.Side[q] >= 0 || thinShell.Side[p] >= 0)) return false;
-                if (IsFaQemProtected(q, p, seamFlags, settings, in seamGroups)) return false;
+                if (useThinShell && (thinShell.Side[q] >= 0 || thinShell.Side[p] >= 0)) return false;
+                if (IsFaQemProtected(q, p, seamFlags, settings, in seamGroups, useSeamGroups)) return false;
                 if (validateTopology && !FaQemTopology.LinkConditionLocal(new int2(q, p), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace))
                     return false;
 
@@ -1320,7 +1467,7 @@ namespace MeshiaKai.MeshSimplification
                     if (!math.isfinite(uvCost) || uvCost < -1e-8d) return false;
                     cost += settings.ExperimentalUvWeight * math.max(0d, uvCost);
                 }
-                if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale, preserveVertexAAttributes: true)) return false;
+                if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale, preserveVertexAAttributes: true, relaxSkinningLimits: relaxSkinningLimits)) return false;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinPenalty * skinPenalty;
                 if (!math.isfinite(cost)) return false;
@@ -1331,8 +1478,8 @@ namespace MeshiaKai.MeshSimplification
                     FollowerA = -1, FollowerB = -1, IsSeamGroup = true,
                     Cost = math.max(0d, cost),
                 };
-                if (!IsFaQemPlacementValid(pairCand, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) return false;
-                if (!Options.AllowUnsafeGeometry && WillFaQemUnpairedThinShellCross(q, p, stayWorld, center, scale, envelope, in thinShell)) return false;
+                if (!IsFaQemPlacementValid(pairCand, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip)) return false;
+                if (checkUnpairedThinShell && !Options.AllowUnsafeGeometry && WillFaQemUnpairedThinShellCross(q, p, stayWorld, center, scale, envelope, in thinShell)) return false;
                 totalCost += pairCand.Cost;
             }
 
@@ -1431,28 +1578,34 @@ namespace MeshiaKai.MeshSimplification
 
         void EnqueueFaQemCandidate(NativeMinPriorityQueue<FaQemCandidate> queue, NativeArray<FaQemQuadric> sourceQuadrics, in FaQemDisplayedShape displayed, NativeArray<FaQemUvQuadric> uvQuadrics,
             NativeArray<int> revisions, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation, in FaQemThinShellPairs thinShell, in FaQemSeamGroups seamGroups, int2 edge, double3 center, double scale, FaQemOptions settings,
-            FaQemSurfaceEnvelope envelope, in ThinShellIntersectionWorkspace thinShellWorkspace)
+            FaQemSurfaceEnvelope envelope, in ThinShellIntersectionWorkspace thinShellWorkspace, int relaxStage = FaQemRelaxNone)
         {
-            if (edge.x == edge.y || IsDiscardedVertex(edge.x) || IsDiscardedVertex(edge.y) ||
-                IsFaQemProtected(edge.x, edge.y, seamFlags, settings, in seamGroups)) return;
+            var useThinShell = relaxStage < FaQemRelaxHard && thinShell.HasPairs;
+            var useSeamGroups = relaxStage < FaQemRelaxHard && seamGroups.HasGroups;
+            var relaxSkinningLimits = relaxStage == FaQemRelaxSoft;
+            var checkPoseFlip = relaxStage == FaQemRelaxNone;
+            var checkUnpairedThinShell = relaxStage == FaQemRelaxNone;
 
-            if (seamGroups.HasGroups && (seamGroups.IsWeldedSeamVertex(edge.x) || seamGroups.IsWeldedSeamVertex(edge.y)))
+            if (edge.x == edge.y || IsDiscardedVertex(edge.x) || IsDiscardedVertex(edge.y) ||
+                IsFaQemProtected(edge.x, edge.y, seamFlags, settings, in seamGroups, useSeamGroups)) return;
+
+            if (useSeamGroups && (seamGroups.IsWeldedSeamVertex(edge.x) || seamGroups.IsWeldedSeamVertex(edge.y)))
             {
                 // Never collapse an unlocked welded seam vertex against a thin-shell paired interior vertex;
                 // doing so would either desynchronize the thin-shell pair or tear the welded seam.
-                if (thinShell.HasPairs && (thinShell.Side[edge.x] >= 0 || thinShell.Side[edge.y] >= 0)) return;
+                if (useThinShell && (thinShell.Side[edge.x] >= 0 || thinShell.Side[edge.y] >= 0)) return;
                 var bestSeam = new FaQemCandidate { FollowerA = -1, FollowerB = -1, Cost = double.PositiveInfinity };
                 if (TryEvaluateSeamGroupDirection(
                         edge.x, edge.y, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
                         in thinShell, in seamGroups, center, scale, settings, envelope, default,
-                        validateTopology: false, out _, out var dir1) && dir1.Cost < bestSeam.Cost)
+                        validateTopology: false, relaxStage, out _, out var dir1) && dir1.Cost < bestSeam.Cost)
                 {
                     bestSeam = dir1;
                 }
                 if (TryEvaluateSeamGroupDirection(
                         edge.y, edge.x, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation,
                         in thinShell, in seamGroups, center, scale, settings, envelope, default,
-                        validateTopology: false, out _, out var dir2) && dir2.Cost < bestSeam.Cost)
+                        validateTopology: false, relaxStage, out _, out var dir2) && dir2.Cost < bestSeam.Cost)
                 {
                     bestSeam = dir2;
                 }
@@ -1467,7 +1620,7 @@ namespace MeshiaKai.MeshSimplification
             var followerOffsetA = float3.zero;
             var followerOffsetB = float3.zero;
             FaQemQuadric followerQ = default;
-            if (thinShell.HasPairs)
+            if (useThinShell)
             {
                 var sideA = thinShell.Side[edge.x];
                 var sideB = thinShell.Side[edge.y];
@@ -1490,7 +1643,7 @@ namespace MeshiaKai.MeshSimplification
                     if (followerA < 0 || followerB < 0 || followerA == followerB ||
                         IsDiscardedVertex(followerA) || IsDiscardedVertex(followerB) ||
                         FaQemTopology.CountIncidentFacesLocal(new int2(followerA, followerB), Triangles, DiscardedTriangle, VertexContainingTriangles) <= 0 ||
-                        IsFaQemProtected(followerA, followerB, seamFlags, settings, in seamGroups)) return;
+                        IsFaQemProtected(followerA, followerB, seamFlags, settings, in seamGroups, useSeamGroups)) return;
                     followerOffsetA = thinShell.Offset[edge.x];
                     followerOffsetB = thinShell.Offset[edge.y];
                     followerQ = sourceQuadrics[followerA] + sourceQuadrics[followerB];
@@ -1508,7 +1661,7 @@ namespace MeshiaKai.MeshSimplification
             var hasLocalDeviation = localMaxDeviation.Length != 0 &&
                 (HasLocalDeviationInStar(edge.x, localMaxDeviation) || HasLocalDeviationInStar(edge.y, localMaxDeviation) ||
                  (isPaired && (HasLocalDeviationInStar(followerA, localMaxDeviation) || HasLocalDeviationInStar(followerB, localMaxDeviation))));
-            var hasUnpairedThinTol = !isPaired && !Options.AllowUnsafeGeometry && thinShell.HasPairs && thinShell.UnpairedThickness.IsCreated &&
+            var hasUnpairedThinTol = checkUnpairedThinShell && !isPaired && !Options.AllowUnsafeGeometry && useThinShell && thinShell.UnpairedThickness.IsCreated &&
                 (math.isfinite(thinShell.UnpairedThickness[edge.x]) || math.isfinite(thinShell.UnpairedThickness[edge.y]));
             var hasEnvelopeCheck = !Options.AllowUnsafeGeometry &&
                 (settings.MaxSurfaceDeviation > 0f ||
@@ -1516,7 +1669,8 @@ namespace MeshiaKai.MeshSimplification
                  hasUnpairedThinTol ||
                  ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
-            var attemptCount = pinToSurvivor ? 1 : (hasEnvelopeCheck || isPaired || displayed.HasAnyExtraShape ? 4 : 1);
+            var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || relaxStage == FaQemRelaxSoft;
+            var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || isPaired ? 4 : 1);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope rejects it, try endpoints and midpoint before giving up.
             // When an active displayed shape is present, evaluate all four placements
@@ -1535,7 +1689,7 @@ namespace MeshiaKai.MeshSimplification
                     if (!math.isfinite(uvCost) || uvCost < -1e-8d) continue;
                     cost += settings.ExperimentalUvWeight * math.max(0d, uvCost);
                 }
-                if (!IsSkinningCollapseValid(edge.x, edge.y, world, out var skinningPenalty, (float)scale)) continue;
+                if (!IsSkinningCollapseValid(edge.x, edge.y, world, out var skinningPenalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty;
                 if (!math.isfinite(cost) || !math.all(math.isfinite(world))) continue;
@@ -1545,14 +1699,14 @@ namespace MeshiaKai.MeshSimplification
                     A = edge.x, B = edge.y, RevisionA = revisions[edge.x], RevisionB = revisions[edge.y],
                     Position = world, FollowerA = -1, FollowerB = -1, Cost = masterCost,
                 };
-                if ((hasEnvelopeCheck || displayed.HasAnyExtraShape) && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation)) continue;
+                if (checkPlacementOnEnqueue && !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip)) continue;
                 if (hasUnpairedThinTol && WillFaQemUnpairedThinShellCross(edge.x, edge.y, world, center, scale, envelope, in thinShell)) continue;
                 if (isPaired)
                 {
                     var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                     var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                     if (!TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, in displayed, uvQuadrics,
-                        seamFlags, localMaxDeviation, center, scale, settings, envelope, out var followerCost)) continue;
+                        seamFlags, localMaxDeviation, center, scale, settings, envelope, relaxStage, out var followerCost)) continue;
                     if (!Options.AllowUnsafeGeometry &&
                         WillFaQemThinShellWallsCross(edge.x, edge.y, world, followerA, followerB, followerWorld, scale, in thinShell, in thinShellWorkspace)) continue;
                     candidate.FollowerA = followerA;
@@ -1584,7 +1738,7 @@ namespace MeshiaKai.MeshSimplification
                     if (settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                         cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, jointPosition, center, scale);
                     if (math.isfinite(uvCost) && uvCost >= -1e-8d &&
-                        IsSkinningCollapseValid(edge.x, edge.y, world, out var penalty, (float)scale))
+                        IsSkinningCollapseValid(edge.x, edge.y, world, out var penalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits))
                     {
                         if (Options.SkinningProtection.Enabled) cost += Options.SkinningProtection.Strength * penalty * penalty;
                         var masterCost = math.max(0d, cost);
@@ -1596,14 +1750,14 @@ namespace MeshiaKai.MeshSimplification
                             FollowerA = -1, FollowerB = -1, Cost = masterCost,
                         };
                         var valid = math.isfinite(cost) &&
-                            IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation) &&
+                            IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, checkPoseFlip) &&
                             (!hasUnpairedThinTol || !WillFaQemUnpairedThinShellCross(edge.x, edge.y, world, center, scale, envelope, in thinShell));
                         if (valid && isPaired)
                         {
                             var edgeT = ComputeLerpFactor(edge.x, edge.y, world);
                             var followerWorld = world + math.lerp(followerOffsetA, followerOffsetB, edgeT);
                             valid = TryEvaluateFaQemFollowerPlacement(followerA, followerB, followerWorld, followerQ, in displayed, uvQuadrics,
-                                seamFlags, localMaxDeviation, center, scale, settings, envelope, out var followerCost) &&
+                                seamFlags, localMaxDeviation, center, scale, settings, envelope, relaxStage, out var followerCost) &&
                                 (Options.AllowUnsafeGeometry ||
                                  !WillFaQemThinShellWallsCross(edge.x, edge.y, world, followerA, followerB, followerWorld, scale, in thinShell, in thinShellWorkspace));
                             if (valid)
@@ -1740,7 +1894,7 @@ namespace MeshiaKai.MeshSimplification
             return false;
         }
 
-        readonly bool IsFaQemProtected(int a, int b, NativeArray<byte> seamFlags, FaQemOptions settings, in FaQemSeamGroups seamGroups)
+        readonly bool IsFaQemProtected(int a, int b, NativeArray<byte> seamFlags, FaQemOptions settings, in FaQemSeamGroups seamGroups, bool useSeamGroups = true)
         {
             if (ProtectedVertices.Length != 0)
             {
@@ -1751,13 +1905,13 @@ namespace MeshiaKai.MeshSimplification
             if (Options.AllowUnsafeGeometry) return false;
             // Contact faces use a tighter local envelope, allowing safe in-surface reduction.
             if (((seamFlags[a] | seamFlags[b]) & (FaQemDeformableDegenerateVertex | FaQemJointTransitionVertex)) != 0) return true;
-            if (IsFaQemPreservedBoundary(a, in seamGroups) || IsFaQemPreservedBoundary(b, in seamGroups)) return true;
+            if (IsFaQemPreservedBoundary(a, in seamGroups, useSeamGroups) || IsFaQemPreservedBoundary(b, in seamGroups, useSeamGroups)) return true;
             if (VertexContainingSubMeshIndices.Length == VertexPositionBuffer.Length && VertexContainingSubMeshIndices[a] != VertexContainingSubMeshIndices[b]) return true;
-            if (seamGroups.HasSubMeshMismatch(a, b, DiscardedTriangle, VertexContainingTriangles)) return true;
+            if (useSeamGroups && seamGroups.HasSubMeshMismatch(a, b, DiscardedTriangle, VertexContainingTriangles)) return true;
             return settings.PreserveAttributeSeams && (IsFaQemSeamVertex(a, seamFlags) || IsFaQemSeamVertex(b, seamFlags));
         }
 
-        readonly bool IsFaQemPreservedBoundary(int vertex, in FaQemSeamGroups seamGroups)
+        readonly bool IsFaQemPreservedBoundary(int vertex, in FaQemSeamGroups seamGroups, bool useSeamGroups = true)
         {
             if (!Options.PreserveBorderEdges)
             {
@@ -1788,11 +1942,11 @@ namespace MeshiaKai.MeshSimplification
                     if (t[j] != vertex) continue;
                     var edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 1) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                        (!useSeamGroups || !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles)))
                         return true;
                     edge = FaQemTopology.CanonicalEdge(vertex, t[(j + 2) % 3]);
                     if (FaQemTopology.CountIncidentFacesLocal(edge, Triangles, DiscardedTriangle, VertexContainingTriangles) == 1 &&
-                        !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles))
+                        (!useSeamGroups || !seamGroups.IsSeamEdge(edge.x, edge.y, VertexPositionBuffer, Triangles, DiscardedTriangle, VertexContainingTriangles)))
                         return true;
                     break;
                 }
@@ -1853,7 +2007,7 @@ namespace MeshiaKai.MeshSimplification
         }
 
         readonly bool IsFaQemPlacementValid(FaQemCandidate candidate, FaQemOptions settings, in FaQemDisplayedShape displayed, double3 center, double scale,
-            FaQemSurfaceEnvelope envelope, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation)
+            FaQemSurfaceEnvelope envelope, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation, bool checkPoseFlip = true)
         {
             if (!math.all(math.isfinite(candidate.Position))) return false;
             if (Options.AllowUnsafeGeometry) return true;
@@ -1865,7 +2019,7 @@ namespace MeshiaKai.MeshSimplification
             {
                 return false;
             }
-            if (displayed.HasPoses && WillFaQemPoseFlip(candidate.A, candidate.B, candidate.Position, in displayed, preserveSurvivorAttributes: candidate.IsSeamGroup))
+            if (checkPoseFlip && displayed.HasPoses && WillFaQemPoseFlip(candidate.A, candidate.B, candidate.Position, in displayed, preserveSurvivorAttributes: candidate.IsSeamGroup))
             {
                 return false;
             }

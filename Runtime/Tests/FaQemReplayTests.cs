@@ -381,6 +381,130 @@ namespace MeshiaKai.MeshSimplification.Tests
             }
         }
 
+        [Test]
+        public async Task TwoStageRelaxedFallback_MatchesProtectedAtAndAboveFloorRelaxesBelowAndMatchesReplayBitForBit()
+        {
+            FaQemReplayCache.Clear();
+            var source = FaQemTopologyTests.CreateCurvedThinShellMesh(gridX: 8, gridY: 8, thickness: 0.0004f, facingInwardAirGap: false);
+            var deltaV = new Vector3[source.vertexCount];
+            for (var i = 0; i < deltaV.Length; i++) deltaV[i] = new Vector3(0f, 0.002f, 0f);
+            source.AddBlendShapeFrame("RuffleLift", 100f, deltaV, null, null);
+            source.RecalculateTangents();
+
+            // Protect a small patch of vertices so we also verify Stage 2b still honors Protected Areas.
+            var protectedMask = new bool[source.vertexCount];
+            var protectedPositions = new List<Vector3>();
+            var srcVerts = source.vertices;
+            for (var i = 0; i < System.Math.Min(6, source.vertexCount); i++)
+            {
+                protectedMask[i] = true;
+                protectedPositions.Add(srcVerts[i]);
+            }
+            var protection = new ProtectedVertexSelection(protectedMask);
+
+            var strictAtZero = new Mesh();
+            var strictAtFloor = new Mesh();
+            var relaxedAtFloor = new Mesh();
+            var relaxedBelow = new Mesh();
+            var replayed = new Mesh();
+            var batched = new Mesh();
+            try
+            {
+                var strictOpts = Options();
+                strictOpts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                strictOpts.FaQem.AllowRelaxedFallback = false;
+
+                var relaxedOpts = strictOpts;
+                relaxedOpts.FaQem.AllowRelaxedFallback = true;
+
+                // Replay cache keys must distinguish strict vs relaxed fallback options.
+                var hash = MeshContentFingerprint.Compute(source);
+                Assert.AreNotEqual(
+                    new FaQemReplayCache.Key(hash, strictOpts, null, protection),
+                    new FaQemReplayCache.Key(hash, relaxedOpts, null, protection),
+                    "AllowRelaxedFallback must partition FaQemReplayCache keys.");
+
+                var strictReport = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 0 },
+                    strictOpts, null, strictAtZero, protection);
+                var protectedFloor = strictAtZero.triangles.Length / 3;
+                Assert.Greater(protectedFloor, 40, "Strict run should hit a meaningful protection floor on the curved thin shell.");
+                Assert.IsFalse(strictReport.UsedFaQemRelaxedFallback);
+                Assert.AreEqual(protectedFloor, strictReport.FaQemProtectedFloorTriangleCount);
+
+                // Above and at the protected floor, relaxed fallback must produce BIT-EXACT identical output to strict FA-QEM.
+                var aboveTarget = protectedFloor + 20;
+                foreach (var safeTarget in new[] { aboveTarget, protectedFloor })
+                {
+                    var t = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = safeTarget };
+                    MeshSimplifier.Simplify(source, t, strictOpts, null, strictAtFloor, protection);
+                    var rReport = MeshSimplifier.SimplifyWithReport(source, t, relaxedOpts, null, relaxedAtFloor, protection);
+                    AssertMeshesIdentical(strictAtFloor, relaxedAtFloor, "Relaxed must match strict bit-for-bit at target " + safeTarget);
+                    Assert.IsFalse(rReport.UsedFaQemRelaxedFallback, "Relaxed fallback must not engage at or above protected floor.");
+                }
+
+                // Below the protected floor, two-stage relaxation must push strictly lower while honoring Protected Areas.
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, relaxedOpts, null, protection);
+                Assert.AreEqual(protectedFloor, plan.Counts.ProtectedFloorCount,
+                    "Count profile must preserve exact Stage 1 protected floor.");
+                Assert.IsTrue(plan.Counts.UsedRelaxedFallback, "Count profile must report relaxed continuation below floor.");
+                Assert.Less(plan.Counts.FinalCount, protectedFloor / 2,
+                    "Two-stage relaxed fallback should push far below the strict protection floor.");
+
+                var midBelow = (protectedFloor + plan.Counts.FinalCount) / 2;
+                foreach (var targetCount in new[] { aboveTarget, protectedFloor, protectedFloor - 6, midBelow, 0 })
+                {
+                    var t = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetCount };
+                    var rep = MeshSimplifier.SimplifyWithReport(source, t, relaxedOpts, null, relaxedBelow, protection);
+                    await plan.WriteAsync(targetCount, replayed);
+                    AssertMeshesIdentical(relaxedBelow, replayed, "Two-stage relaxed replay at " + targetCount);
+                    Assert.IsTrue(plan.Counts.TryGetOutput(targetCount, out var profileOut));
+                    Assert.AreEqual(relaxedBelow.triangles.Length / 3, profileOut, "Profile count at " + targetCount);
+
+                    if (targetCount < protectedFloor && rep.OutputTriangleCount < protectedFloor)
+                    {
+                        Assert.IsTrue(rep.UsedFaQemRelaxedFallback, "Report must flag relaxed fallback at " + targetCount);
+                        Assert.AreEqual(protectedFloor, rep.FaQemProtectedFloorTriangleCount, "Report must record exact floor at " + targetCount);
+                    }
+
+                    var profiles = new List<FaQemCountProfile>();
+                    MeshSimplifier.SimplifyBatchForAnalysis(
+                        new[] { (source, t, relaxedOpts, (System.Collections.BitArray)null, batched) },
+                        profiles, new[] { protection }, recordFullProfilesForFullDetail: true);
+                    AssertMeshesIdentical(relaxedBelow, batched, "Two-stage relaxed analysis batch at " + targetCount);
+                    Assert.AreEqual(protectedFloor, profiles[0].ProtectedFloorCount);
+                }
+
+                // Verify explicitly protected vertices survived intact even at target 0 (Stage 2b hard relax).
+                var outVerts = relaxedBelow.vertices;
+                for (var p = 0; p < protectedPositions.Count; p++)
+                {
+                    var found = false;
+                    for (var v = 0; v < outVerts.Length; v++)
+                    {
+                        if ((outVerts[v] - protectedPositions[p]).sqrMagnitude < 1e-10f)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    Assert.IsTrue(found, $"Protected vertex {p} must survive intact even in Stage 2b hard relax.");
+                }
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(strictAtZero);
+                Object.DestroyImmediate(strictAtFloor);
+                Object.DestroyImmediate(relaxedAtFloor);
+                Object.DestroyImmediate(relaxedBelow);
+                Object.DestroyImmediate(replayed);
+                Object.DestroyImmediate(batched);
+            }
+        }
+
         private static void AssertMeshesIdentical(Mesh expected, Mesh actual, string label)
         {
             CollectionAssert.AreEqual(expected.vertices, actual.vertices, label + " vertices");

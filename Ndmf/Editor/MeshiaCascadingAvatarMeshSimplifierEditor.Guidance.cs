@@ -20,6 +20,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
     {
         private static readonly Texture?[] SpinnerFrames = new Texture?[12];
         private static readonly Regex CutBudgetVersionRegex = new("\"CutBudgetVersion\":-?\\d+", RegexOptions.Compiled);
+        private static readonly Regex ProtectionCycleBackupRegex = new("\"ProtectionCycleBackup\":\\{[^}]*\\}", RegexOptions.Compiled);
         private static readonly Regex AllocationNumberRegex = new("\"(?:TargetTriangleCount|BuildTriangleReserve)\":-?\\d+", RegexOptions.Compiled);
         private static readonly Regex AutoAdjustRegex = new("\"AutoAdjustEnabled\":(?:true|false)", RegexOptions.Compiled);
 
@@ -156,6 +157,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 AddInt(e.Enabled ? 1 : 0);
                 AddInt(e.Fixed ? 1 : 0);
                 AddInt(e.DisableProtections ? 1 : 0);
+                AddInt(e.AllowBelowProtectionFloor ? 1 : 0);
                 AddInt(e.TargetTriangleCount);
                 AddInt(e.CutBudgetVersion);
                 AddInt((int)e.Algorithm);
@@ -916,6 +918,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var parts = new List<string>();
             var isFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem;
             var dev = entry.Options.FaQem.Effective.MaxSurfaceDeviation;
+            if (entry.AllowBelowProtectionFloor && !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry && isFaQem)
+            {
+                parts.Add(Tr("Below protection floor (manual override): shape, seams, or deformation may degrade."));
+            }
             if (measuredOutput >= 0 && measuredOutput > entry.TargetTriangleCount + 1)
             {
                 var limiters = new List<string>();
@@ -1001,7 +1007,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             => CaptureEntrySettingsWithMask(entry, DecimationMasks.ContentSignature(entry.ProtectedAreas));
 
         private static string CaptureEntrySettingsWithMask(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry, string maskSignature)
-            => JsonUtility.ToJson(entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! })
+            => JsonUtility.ToJson(entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null!, ProtectionCycleBackup = default })
                + "|" + maskSignature;
 
         private string CaptureAvatarState()
@@ -1125,6 +1131,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
             var settings = EditorJsonUtility.ToJson(Target) + maskSignatures.ToString();
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
+            settings = ProtectionCycleBackupRegex.Replace(settings, "\"ProtectionCycleBackup\":{}");
             settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
             settings += "|state:" + avatarState + "|prox:" + (proximitySignature ?? "off");

@@ -106,7 +106,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             string aMasks,
             MeshiaCascadingAvatarMeshSimplifierRendererEntry b,
             string bMasks)
-            => aMasks == bMasks && (a with { ProtectedAreas = null! }).Equals(b with { ProtectedAreas = null! });
+            => aMasks == bMasks &&
+               (a with { ProtectedAreas = null!, ProtectionCycleBackup = default })
+                   .Equals(b with { ProtectedAreas = null!, ProtectionCycleBackup = default });
 
         protected override SliderMeasurementPublisher? CaptureMeasurementPublisher(
             ComputeContext context, RenderGroup group, Renderer original,
@@ -119,7 +121,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             var entry = component.Entries[index];
             if (originalMesh == null || !originalRevision.IsValid) return null;
             var originalRefPath = entry.RendererObjectReference.referencePath ?? string.Empty;
-            var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null! };
+            var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null!, ProtectionCycleBackup = default };
             var snapshotMasks = DecimationMasks.ContentSignature(entry.ProtectedAreas);
             bool Current()
             {
@@ -132,10 +134,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 if (liveMesh != originalMesh || SourceMeshRevision.Capture(liveMesh) != originalRevision)
                     return false;
                 return SameEntry(snapshot, snapshotMasks,
-                    current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false },
+                    current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectionCycleBackup = default },
                     DecimationMasks.ContentSignature(current.ProtectedAreas));
             }
-            return (owner, profile, measureAsync, source, requested, produced) =>
+            return (owner, profile, measureAsync, source, requested, produced, measureRelaxedAsync) =>
             {
                 if (!Current())
                 {
@@ -154,7 +156,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     sourceMeshInstanceId: originalMesh.GetInstanceID(),
                     rendererReferencePath: originalRefPath,
                     sourceMeshRevision: originalRevision,
-                    sourceMeshFingerprint: originalFingerprint);
+                    sourceMeshFingerprint: originalFingerprint,
+                    enforcesProtectionFloor: !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry,
+                    measureRelaxedProfileAsync: measureRelaxedAsync);
                 var measurement = new SliderMeasurement((component, index), original, owner, response, Current);
                 SliderMeasurements[(component, index)] = measurement;
                 PrunePublicationVersions();
@@ -331,7 +335,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 
             var observed = context.Observe(component,
                 c => c != null && index < c.Entries.Count
-                    ? ((MeshiaCascadingAvatarMeshSimplifierRendererEntry?)(c.Entries[index] with { ProtectedAreas = null! }), DecimationMasks.Configuration(c.Entries[index].ProtectedAreas))
+                    ? ((MeshiaCascadingAvatarMeshSimplifierRendererEntry?)(c.Entries[index] with { ProtectedAreas = null!, ProtectionCycleBackup = default }), DecimationMasks.Configuration(c.Entries[index].ProtectedAreas))
                     : ((MeshiaCascadingAvatarMeshSimplifierRendererEntry?)null, ""),
                 (a, b) => a.Item2 == b.Item2 && (ReferenceEquals(a.Item1, b.Item1) || (a.Item1 != null && a.Item1.Equals(b.Item1))));
             var cascadingTarget = observed.Item1;

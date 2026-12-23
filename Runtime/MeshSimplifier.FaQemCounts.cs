@@ -146,7 +146,10 @@ namespace MeshiaKai.MeshSimplification
             internal FaQemCountProfile Complete()
             {
                 Pending.Complete();
-                return new FaQemCountProfile(requested, simplifier.FaQemTriangleCounts.AsArray().ToArray());
+                var protectedFloor = simplifier.FaQemDiagnostics.IsCreated && simplifier.FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length
+                    ? simplifier.FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount]
+                    : -1;
+                return new FaQemCountProfile(requested, simplifier.FaQemTriangleCounts.AsArray().ToArray(), protectedFloor);
             }
 
             internal FaQemReplayStep[] CompleteReplay()

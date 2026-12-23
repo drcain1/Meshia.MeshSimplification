@@ -1585,3 +1585,21 @@ msgstr "Detected {0} conflict(s) with existing Meshia Kai component(s); existing
 
 msgid "Skipped {0} already-migrated disabled legacy component(s)."
 msgstr "Skipped {0} already-migrated disabled legacy component(s)."
+
+msgid "Meshia: '{0}' was manually reduced to {1:N0} triangles, below its protection floor of {2:N0}. Shape, seams, or deformation may degrade."
+msgstr "Meshia: '{0}' was manually reduced to {1:N0} triangles, below its protection floor of {2:N0}. Shape, seams, or deformation may degrade."
+
+msgid "Manual override: target may relax below protection floor."
+msgstr "Manual override: target may relax below protection floor."
+
+msgid "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection."
+msgstr "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection."
+
+msgid "Warning: Below protection floor. Shape, seams, or deformation may degrade."
+msgstr "Warning: Below protection floor. Shape, seams, or deformation may degrade."
+
+msgid "Requested {0:N0}; achieved {1:N0} with relaxed protection."
+msgstr "Requested {0:N0}; achieved {1:N0} with relaxed protection."
+
+msgid "Below protection floor (manual override): shape, seams, or deformation may degrade."
+msgstr "Below protection floor (manual override): shape, seams, or deformation may degrade."

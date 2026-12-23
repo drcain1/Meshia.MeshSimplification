@@ -320,6 +320,8 @@ namespace MeshiaKai.MeshSimplification.Editor
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvEnabled)).boolValue = options.ExperimentalUvEnabled;
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalJointUv)).boolValue = options.ExperimentalJointUv;
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvWeight)).floatValue = options.ExperimentalUvWeight;
+            if (faQemProperty.FindPropertyRelative(nameof(FaQemOptions.AllowRelaxedFallback)) is { } allowRelaxed)
+                allowRelaxed.boolValue = options.AllowRelaxedFallback;
         }
 
         private static void WriteMeshSimplifierOptions(SerializedProperty property, MeshSimplifierOptions options)

@@ -172,6 +172,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf
         {
             var options = entry.Options;
             if (entry.DisableProtections) return options.WithoutProtections();
+            if (entry.AllowBelowProtectionFloor)
+            {
+                var faQem = options.FaQem.Effective;
+                faQem.AllowRelaxedFallback = true;
+                options.FaQem = faQem;
+            }
             options.SkinningProtection.JointProtectionBoneIndices.Clear();
             if (!options.SkinningProtection.PreserveJointTransitions) return options;
             var animator = avatarRoot != null ? avatarRoot.GetComponent<Animator>() : null;
@@ -241,6 +247,54 @@ namespace MeshiaKai.MeshSimplification.Ndmf
     }
 
     [Serializable]
+    internal struct ProtectionCycleBackupState : IEquatable<ProtectionCycleBackupState>
+    {
+        public bool HasBackup;
+        public bool BackupIsGreen;
+        public bool PreserveBorderEdges;
+        public SkinningProtectionPolicy SkinningPolicy;
+        public bool SkinningEnabled;
+        public bool PreserveJointTransitions;
+        public float SkinningStrength;
+        public float MaxWeightDistance;
+        public float MaxDiscardedWeight;
+        public int FaQemVersion;
+        public bool PreserveAttributeSeams;
+        public float MinNormalDot;
+        public float MaxSurfaceDeviation;
+        public ulong PreserveJointTransitionsBones;
+        public int ExpectedStateHash;
+
+        public readonly bool Equals(ProtectionCycleBackupState other)
+            => HasBackup == other.HasBackup &&
+               BackupIsGreen == other.BackupIsGreen &&
+               PreserveBorderEdges == other.PreserveBorderEdges &&
+               SkinningPolicy == other.SkinningPolicy &&
+               SkinningEnabled == other.SkinningEnabled &&
+               PreserveJointTransitions == other.PreserveJointTransitions &&
+               SkinningStrength == other.SkinningStrength &&
+               MaxWeightDistance == other.MaxWeightDistance &&
+               MaxDiscardedWeight == other.MaxDiscardedWeight &&
+               FaQemVersion == other.FaQemVersion &&
+               PreserveAttributeSeams == other.PreserveAttributeSeams &&
+               MinNormalDot == other.MinNormalDot &&
+               MaxSurfaceDeviation == other.MaxSurfaceDeviation &&
+               PreserveJointTransitionsBones == other.PreserveJointTransitionsBones &&
+               ExpectedStateHash == other.ExpectedStateHash;
+
+        public override readonly bool Equals(object? obj) => obj is ProtectionCycleBackupState other && Equals(other);
+
+        public override readonly int GetHashCode()
+        {
+            var h1 = HashCode.Combine(HasBackup, BackupIsGreen, PreserveBorderEdges, SkinningPolicy, SkinningEnabled, PreserveJointTransitions, SkinningStrength, MaxWeightDistance);
+            return HashCode.Combine(h1, MaxDiscardedWeight, FaQemVersion, PreserveAttributeSeams, MinNormalDot, MaxSurfaceDeviation, PreserveJointTransitionsBones, ExpectedStateHash);
+        }
+
+        public static bool operator ==(ProtectionCycleBackupState left, ProtectionCycleBackupState right) => left.Equals(right);
+        public static bool operator !=(ProtectionCycleBackupState left, ProtectionCycleBackupState right) => !left.Equals(right);
+    }
+
+    [Serializable]
     public record MeshiaCascadingAvatarMeshSimplifierRendererEntry
     {
         public AvatarObjectReference RendererObjectReference;
@@ -254,6 +308,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf
         public MeshSimplifierOptions Options = MeshSimplifierOptions.Default;
         /// <summary>Temporarily bypasses protections without discarding their saved settings.</summary>
         public bool DisableProtections;
+        /// <summary>
+        /// Explicitly enabled only when the user manually sets a FA-QEM target below this mesh's
+        /// protection floor; allows two-stage relaxed fallback while Auto Adjust still stops at the floor.
+        /// </summary>
+        [HideInInspector] public bool AllowBelowProtectionFloor;
+        [SerializeField, HideInInspector] internal ProtectionCycleBackupState ProtectionCycleBackup;
         public ulong PreserveBorderEdgesBones = DefaultHandBones;
         public ulong PreserveJointTransitionsBones = DefaultHandBones;
         public const ulong DefaultHandBones =

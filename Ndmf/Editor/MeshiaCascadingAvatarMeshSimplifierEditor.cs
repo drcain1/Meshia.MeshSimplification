@@ -1215,6 +1215,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var renderer = entry.GetTargetRenderer(Target);
                     entry.Enabled = MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsEnabledByDefault(renderer);
                     entry.Fixed = false;
+                    entry.AllowBelowProtectionFloor = false;
+                    entry.ProtectionCycleBackup = default;
                     if (entry.IsValid(Target) && entry.Enabled && TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
                         entry.TargetTriangleCount = Mathf.Clamp((int)(entryOriginal * quality), 0, entryOriginal);
                 }

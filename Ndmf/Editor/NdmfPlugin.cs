@@ -206,6 +206,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal Mesh Simplified;
             internal bool Retained;
             internal FaQemCountProfile? CountProfile;
+            internal int ProtectedFloorTriangleCount = -1;
             internal Work(Renderer renderer, Mesh source, MeshSimplificationTarget target, MeshSimplifierOptions options, BitArray? preserveBones, IReadOnlyList<DecimationMask>? protectedAreas = null, bool avoidLayerClipping = false, bool poseAwareJointSimplification = false)
             {
                 options = VisibilityCutProtection.Resolve(renderer, options);
@@ -483,7 +484,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         if (MeshMeasured == null)
                         {
                             // Normal builds retain their existing direct simplification path.
-                            MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true, faQemInputs: faQemInputs);
+                            var protectedFloors = new List<int>(works.Count);
+                            MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true, faQemInputs: faQemInputs, protectedFloorCounts: protectedFloors);
+                            for (var i = 0; i < works.Count && i < protectedFloors.Count; i++)
+                                works[i].ProtectedFloorTriangleCount = protectedFloors[i];
                         }
                         else
                         {
@@ -526,7 +530,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     },
                                 useMeshUtility: true,
                                 faQemInputs: faQemInputs);
-                            for (var i = 0; i < works.Count; i++) works[i].CountProfile = profiles[i];
+                            for (var i = 0; i < works.Count; i++)
+                            {
+                                works[i].CountProfile = profiles[i];
+                                works[i].ProtectedFloorTriangleCount = profiles[i]?.ProtectedFloorCount ?? -1;
+                            }
                         }
                     }
                     foreach (var work in works) Commit(context, work);
@@ -737,11 +745,25 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             MeshMeasured?.Invoke(context.AvatarRootObject, work.Renderer, work.Source,
                 work.Target, work.Options, work.PreserveBones, work.Simplified, work.CountProfile, work.Protection, work.FaQemInputs);
-            if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                work.Simplified.GetTriangleCount() > work.Target.Value + 1)
-                Debug.LogWarning(MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.Format(
-                    "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically.",
-                    work.Renderer.name, work.Simplified.GetTriangleCount(), work.Target.Value), work.Renderer);
+            if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+            {
+                var finalCount = work.Simplified.GetTriangleCount();
+                if (work.Options.FaQem.Effective.AllowRelaxedFallback &&
+                    !work.Options.AllowUnsafeGeometry &&
+                    work.ProtectedFloorTriangleCount > 0 &&
+                    finalCount < work.ProtectedFloorTriangleCount)
+                {
+                    Debug.LogWarning(MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.Format(
+                        "Meshia: '{0}' was manually reduced to {1:N0} triangles, below its protection floor of {2:N0}. Shape, seams, or deformation may degrade.",
+                        work.Renderer.name, finalCount, work.ProtectedFloorTriangleCount), work.Renderer);
+                }
+                else if (finalCount > work.Target.Value + 1)
+                {
+                    Debug.LogWarning(MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.Format(
+                        "Meshia: '{0}' retained {1:N0} triangles (requested {2:N0}). Protection and topology constraints take priority over the target. Adjust another mesh or review this mesh's protections; Meshia will not disable guards automatically.",
+                        work.Renderer.name, finalCount, work.Target.Value), work.Renderer);
+                }
+            }
             context.AssetSaver.SaveAsset(work.Simplified);
             if (work.Simplified != work.OriginalSource)
             {

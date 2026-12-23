@@ -22,7 +22,9 @@ namespace MeshiaKai.MeshSimplification
             bool usedFaQem = false,
             int inputTriangleCount = 0,
             int outputTriangleCount = 0,
-            int requestedTriangleCount = 0)
+            int requestedTriangleCount = 0,
+            int faQemProtectedFloorTriangleCount = 0,
+            bool usedFaQemRelaxedFallback = false)
         {
             UvLoopDissolvePassCount = uvLoopDissolvePassCount;
             UvLoopDissolvedTriangleCount = uvLoopDissolvedTriangleCount;
@@ -31,6 +33,8 @@ namespace MeshiaKai.MeshSimplification
             InputTriangleCount = inputTriangleCount;
             OutputTriangleCount = outputTriangleCount;
             RequestedTriangleCount = requestedTriangleCount;
+            FaQemProtectedFloorTriangleCount = faQemProtectedFloorTriangleCount;
+            UsedFaQemRelaxedFallback = usedFaQemRelaxedFallback;
         }
 
         /// <summary>The number of accepted UV loop-dissolve passes.</summary>
@@ -50,10 +54,21 @@ namespace MeshiaKai.MeshSimplification
         public int OutputTriangleCount { get; }
         /// <summary>The requested FA-QEM triangle budget, or zero for other algorithms.</summary>
         public int RequestedTriangleCount { get; }
+        /// <summary>The triangle count where protected FA-QEM collapses stopped before any relaxed fallback, or zero for other algorithms.</summary>
+        public int FaQemProtectedFloorTriangleCount { get; }
+        /// <summary>Whether FA-QEM crossed below its protection floor using two-stage relaxed fallback.</summary>
+        public bool UsedFaQemRelaxedFallback { get; }
         /// <summary>Whether the feature-aware triangle budget was reached or constrained.</summary>
         public FaQemStopReason FaQemTermination => !UsedFaQem ? FaQemStopReason.NotRequested :
             OutputTriangleCount <= RequestedTriangleCount ? FaQemStopReason.TargetReached : FaQemStopReason.ConstraintsExhausted;
 
+    }
+
+    internal static class FaQemDiagnosticsLayout
+    {
+        public const int ProtectedFloorTriangleCount = 0;
+        public const int UsedRelaxedFallback = 1;
+        public const int Length = 2;
     }
 
     internal static class UvLoopDissolveDiagnostics

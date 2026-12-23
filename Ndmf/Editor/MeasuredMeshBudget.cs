@@ -192,8 +192,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private FaQemCountProfile? countProfile;
         private readonly Func<FaQemCountProfile>? measureProfile;
         private readonly Func<Task<FaQemCountProfile>>? measureProfileAsync;
+        private readonly Func<Task<FaQemCountProfile>>? measureRelaxedProfileAsync;
         private readonly (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)? batchProfileRequest;
         private Task<FaQemCountProfile>? pendingProfile;
+        private FaQemCountProfile? relaxedProfile;
+        private Task<FaQemCountProfile>? pendingRelaxedProfile;
         private int pendingMeasurements;
         private bool disposed;
 
@@ -201,6 +204,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal SourceVertexRanges CutOverlapVertexRanges { get; }
         internal bool CutPrepared { get; }
         internal bool AllowsProtectedFloorFitting { get; }
+        internal bool EnforcesProtectionFloor { get; }
+        internal bool CanMeasureFullProfile => !disposed && (countProfile is { MinimumTarget: 0 } || measureProfileAsync != null);
+        internal bool CanMeasureRelaxedProfile => !disposed && (relaxedProfile != null || measureRelaxedProfileAsync != null);
         internal int RendererInstanceId { get; }
         internal int SourceMeshInstanceId { get; }
         internal string RendererReferencePath { get; }
@@ -216,7 +222,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             (Mesh Source, MeshSimplifierOptions Options, System.Collections.BitArray? Bones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)? batchProfileRequest = null,
             bool allowsProtectedFloorFitting = false,
             int rendererInstanceId = 0, int sourceMeshInstanceId = 0, string? rendererReferencePath = null,
-            SourceMeshRevision sourceMeshRevision = default, (ulong H1, ulong H2)? sourceMeshFingerprint = null)
+            SourceMeshRevision sourceMeshRevision = default, (ulong H1, ulong H2)? sourceMeshFingerprint = null,
+            bool enforcesProtectionFloor = false,
+            Func<Task<FaQemCountProfile>>? measureRelaxedProfileAsync = null)
         {
             Index = index;
             SourceCount = sourceCount;
@@ -226,10 +234,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             this.countProfile = countProfile;
             this.measureProfile = measureProfile;
             this.measureProfileAsync = measureProfileAsync;
+            this.measureRelaxedProfileAsync = measureRelaxedProfileAsync;
             this.batchProfileRequest = batchProfileRequest;
             CutOverlapVertexRanges = cutOverlapVertexRanges;
             CutPrepared = cutPrepared;
             AllowsProtectedFloorFitting = allowsProtectedFloorFitting;
+            EnforcesProtectionFloor = enforcesProtectionFloor || allowsProtectedFloorFitting;
             RendererInstanceId = rendererInstanceId;
             SourceMeshInstanceId = sourceMeshInstanceId != 0 ? sourceMeshInstanceId : sourceMeshRevision.InstanceId;
             RendererReferencePath = rendererReferencePath ?? string.Empty;
@@ -339,6 +349,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (output < 0 || output > SourceCount) throw new InvalidOperationException("Invalid mesh measurement.");
                 if (!disposed) Outputs[requested] = output;
                 return output;
+            }
+            finally
+            {
+                pendingMeasurements--;
+                if (disposed && pendingMeasurements == 0) ReleaseSource();
+            }
+        }
+
+        internal async Task<FaQemCountProfile> MeasureRelaxedProfileAsync()
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(MeasuredMeshResponse));
+            if (relaxedProfile != null) return relaxedProfile;
+            if (measureRelaxedProfileAsync == null)
+                throw new InvalidOperationException("Relaxed FA-QEM measurement is unavailable.");
+            pendingMeasurements++;
+            try
+            {
+                var task = pendingRelaxedProfile ??= measureRelaxedProfileAsync();
+                FaQemCountProfile profile;
+                try { profile = await task; }
+                finally { if (pendingRelaxedProfile == task && task.IsCompleted) pendingRelaxedProfile = null; }
+                if (!disposed) relaxedProfile = profile;
+                return profile;
             }
             finally
             {
@@ -634,9 +667,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var produced = mesh.Measure(current);
 
                 FaQemCountProfile? fullProfile = mesh.CountProfile is { MinimumTarget: 0 } fp ? fp : null;
+                var protectedFloor = fullProfile != null ? fullProfile.ProtectedFloorCount : 0;
                 if (fullProfile != null)
                 {
-                    var absRoom = Math.Max(0, produced - fullProfile.FinalCount);
+                    var absRoom = Math.Max(0, produced - protectedFloor);
                     totalFloorCapacity += (long)Math.Floor(absRoom * scale);
                 }
                 else
@@ -646,11 +680,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                 // Tier 1: gentle 25% per-run limit across all unlocked meshes (strict ceiling
                 // for unprotected / non-FA-QEM meshes). Never erode starting baselines across
-                // verification passes of the same run.
+                // verification passes of the same run, and never cross a FA-QEM protection floor.
                 var startOutput = startingOutputs != null && startingOutputs[mesh.Index] >= 0
                     ? startingOutputs[mesh.Index] : produced;
-                var floor25 = Math.Max(1, (int)Math.Ceiling(start * .75));
-                var outputRoom25 = Math.Max(0, produced - (int)Math.Ceiling(startOutput * .75));
+                var minProtectedTarget = mesh.EnforcesProtectionFloor && fullProfile != null ? Math.Max(1, protectedFloor) : 1;
+                var floor25 = Math.Max(minProtectedTarget, (int)Math.Ceiling(start * .75));
+                var minProtectedOutput = mesh.EnforcesProtectionFloor && fullProfile != null ? protectedFloor : 0;
+                var outputRoom25 = Math.Max(0, produced - Math.Max(minProtectedOutput, (int)Math.Ceiling(startOutput * .75)));
                 var floorOutput25 = current > floor25 && outputRoom25 > 0 ? mesh.Measure(floor25) : produced;
                 var cap25 = current > floor25 && outputRoom25 > 0
                     ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom25, Math.Max(0, produced - floorOutput25)) * scale))
@@ -666,11 +702,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var capFull = cap25;
                 if (mesh.AllowsProtectedFloorFitting && fullProfile != null)
                 {
-                    var protFloor = Math.Max(1, fullProfile.FinalCount);
-                    if (current > protFloor && produced > fullProfile.FinalCount)
+                    var protFloor = Math.Max(1, protectedFloor);
+                    if (current > protFloor && produced > protectedFloor)
                     {
                         floor50 = Math.Max(protFloor, (int)Math.Ceiling(start * .50));
-                        var outputRoom50 = Math.Max(0, produced - Math.Max(fullProfile.FinalCount, (int)Math.Ceiling(startOutput * .50)));
+                        var outputRoom50 = Math.Max(0, produced - Math.Max(protectedFloor, (int)Math.Ceiling(startOutput * .50)));
                         var floorOutput50 = current > floor50 && outputRoom50 > 0 ? mesh.Measure(floor50) : produced;
                         cap50 = Math.Max(cap25, current > floor50 && outputRoom50 > 0
                             ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom50, Math.Max(0, produced - floorOutput50)) * scale))
@@ -678,7 +714,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                         floorFull = protFloor;
                         capFull = Math.Max(cap50,
-                            (int)Math.Min(int.MaxValue, Math.Floor((produced - fullProfile.FinalCount) * scale)));
+                            (int)Math.Min(int.MaxValue, Math.Floor((produced - protectedFloor) * scale)));
                     }
                 }
 

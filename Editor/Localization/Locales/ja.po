@@ -1580,3 +1580,21 @@ msgstr "既存の Meshia Kai コンポーネントとの競合が {0} 件見つ�
 
 msgid "Skipped {0} already-migrated disabled legacy component(s)."
 msgstr "移行済みかつ無効化されている旧コンポーネント {0} 件をスキップしました。"
+
+msgid "Meshia: '{0}' was manually reduced to {1:N0} triangles, below its protection floor of {2:N0}. Shape, seams, or deformation may degrade."
+msgstr "Meshia: '{0}' は保護下限（{2:N0}）を下回る {1:N0} 三角形まで手動で削減されました。形状・シーム・変形が崩れる可能性があります。"
+
+msgid "Manual override: target may relax below protection floor."
+msgstr "手動オーバーライド: 保護下限を下回る目標まで段階的に緩和します。"
+
+msgid "Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection."
+msgstr "警告: 保護下限（{0:N0}）を下回っています。形状・シーム・変形が崩れる可能性があります。{0:N0} 以上に戻すと保護が完全に復元されます。"
+
+msgid "Warning: Below protection floor. Shape, seams, or deformation may degrade."
+msgstr "警告: 保護下限を下回っています。形状・シーム・変形が崩れる可能性があります。"
+
+msgid "Requested {0:N0}; achieved {1:N0} with relaxed protection."
+msgstr "指定: {0:N0}、保護を緩和した実測結果: {1:N0}。"
+
+msgid "Below protection floor (manual override): shape, seams, or deformation may degrade."
+msgstr "保護下限を下回っています（手動オーバーライド）: 形状・シーム・変形が崩れる可能性があります。"

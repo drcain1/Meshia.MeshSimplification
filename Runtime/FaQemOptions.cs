@@ -53,6 +53,13 @@ namespace MeshiaKai.MeshSimplification
         public bool ExperimentalUvEnabled;
         /// <summary>Research-only joint position/UV placement; requires experimental UV preservation.</summary>
         public bool ExperimentalJointUv;
+        /// <summary>
+        /// When enabled, if protected FA-QEM collapses exhaust before reaching the target triangle count,
+        /// continues with a two-stage relaxed fallback (first relaxing surface/skinning limits while
+        /// keeping borders, seams, and face orientation; then relaxing remaining geometry guards while
+        /// still honoring explicit Protected Areas, visibility boundaries, and manifold topology).
+        /// </summary>
+        [HideInInspector] public bool AllowRelaxedFallback;
         /// <summary>Additional position/UV0 quadric weight when experimental UV preservation is enabled.</summary>
         [Min(0)] public float ExperimentalUvWeight;
 
@@ -88,7 +95,8 @@ namespace MeshiaKai.MeshSimplification
                    a.PreserveAttributeSeams == b.PreserveAttributeSeams &&
                    a.AllowWeldedSeamCollapse == b.AllowWeldedSeamCollapse && a.MinNormalDot == b.MinNormalDot &&
                    a.MaxSurfaceDeviation == b.MaxSurfaceDeviation && a.ExperimentalUvWeight == b.ExperimentalUvWeight &&
-                   a.ExperimentalUvEnabled == b.ExperimentalUvEnabled && a.ExperimentalJointUv == b.ExperimentalJointUv;
+                   a.ExperimentalUvEnabled == b.ExperimentalUvEnabled && a.ExperimentalJointUv == b.ExperimentalJointUv &&
+                   a.AllowRelaxedFallback == b.AllowRelaxedFallback;
         }
 
         /// <inheritdoc/>
@@ -98,7 +106,7 @@ namespace MeshiaKai.MeshSimplification
         {
             var a = Effective;
             return HashCode.Combine(
-                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse),
+                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse, a.AllowRelaxedFallback),
                 a.UseInverseAreaWeighting, a.PreserveAttributeSeams, a.MinNormalDot, a.MaxSurfaceDeviation, a.ExperimentalUvWeight, a.ExperimentalUvEnabled, a.ExperimentalJointUv);
         }
     }

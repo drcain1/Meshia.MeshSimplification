@@ -12,14 +12,24 @@ namespace MeshiaKai.MeshSimplification
         public int MinimumTarget { get; }
         /// <summary>The output at the end of the recorded sequence.</summary>
         public int FinalCount => counts[counts.Length - 1];
+        /// <summary>
+        /// The triangle count where protected FA-QEM collapses stopped before any relaxed fallback
+        /// (equals <see cref="FinalCount"/> when relaxed fallback was not used).
+        /// </summary>
+        public int ProtectedFloorCount { get; }
+        /// <summary>Whether this profile includes relaxed collapses below <see cref="ProtectedFloorCount"/>.</summary>
+        public bool UsedRelaxedFallback => ProtectedFloorCount > FinalCount;
         /// <summary>Whether the algorithm stopped before reaching its requested count.</summary>
         public bool ReachedLimit { get; }
         internal int Count => counts.Length;
 
-        internal FaQemCountProfile(int requested, int[] counts)
+        internal FaQemCountProfile(int requested, int[] counts, int protectedFloorCount = -1)
         {
             if (counts.Length == 0) throw new ArgumentException("An initial count is required.", nameof(counts));
             this.counts = counts;
+            ProtectedFloorCount = protectedFloorCount >= 0
+                ? Math.Max(FinalCount, Math.Min(counts[0], protectedFloorCount))
+                : FinalCount;
             ReachedLimit = FinalCount > Math.Max(0, requested);
             MinimumTarget = ReachedLimit ? 0 : Math.Max(0, requested);
         }

@@ -127,6 +127,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var completed = 0;
             var allocatedBeforeBuild = 0;
             var startingAllocations = Target.Entries.Select(entry => entry.TargetTriangleCount).ToArray();
+            var startingAllowBelowFloor = Target.Entries.Select(entry => entry.AllowBelowProtectionFloor).ToArray();
             var startingReserve = Target.BuildTriangleReserve;
             fitStartingTargets = (int[])startingAllocations.Clone();
             fitCutBudgetReferences.Clear();
@@ -137,10 +138,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             void RestoreStartingAllocations()
             {
                 if (Target.BuildTriangleReserve == startingReserve &&
-                    Target.Entries.Select(entry => entry.TargetTriangleCount).SequenceEqual(startingAllocations)) return;
+                    Target.Entries.Select(entry => entry.TargetTriangleCount).SequenceEqual(startingAllocations) &&
+                    Target.Entries.Select(entry => entry.AllowBelowProtectionFloor).SequenceEqual(startingAllowBelowFloor)) return;
                 Undo.RecordObject(Target, Tr("Correct allocations from build"));
                 for (var i = 0; i < startingAllocations.Length; i++)
+                {
                     Target.Entries[i].TargetTriangleCount = startingAllocations[i];
+                    Target.Entries[i].AllowBelowProtectionFloor = startingAllowBelowFloor[i];
+                }
                 Target.BuildTriangleReserve = startingReserve;
                 if (measuredMeshes != retainedStartingMeshes) measuredMeshes?.Dispose();
                 measuredMeshes = retainedStartingMeshes;
@@ -352,6 +357,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     }
                     else
                     {
+                        var enforcesProtectionFloor = targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                            !entry.DisableProtections && !options.AllowUnsafeGeometry;
+                        System.Func<System.Threading.Tasks.Task<FaQemCountProfile>>? measureRelaxedAsync =
+                            enforcesProtectionFloor && !options.FaQem.Effective.AllowRelaxedFallback
+                                ? async () =>
+                                {
+                                    var relaxedOptions = options;
+                                    var relaxedFaQem = relaxedOptions.FaQem.Effective;
+                                    relaxedFaQem.AllowRelaxedFallback = true;
+                                    relaxedOptions.FaQem = relaxedFaQem;
+                                    var replay = await MeshSimplifier.PrepareFaQemReplayAsync(
+                                        sourceCopy, relaxedOptions, bones, protection, useMeshUtility: true, faQemInputs: faQemInputs);
+                                    return replay.Counts;
+                                }
+                                : null;
                         capturedResponse = new MeasuredMeshResponse(index, sourceCount, requested, produced, count =>
                         {
                             var destination = new Mesh();
@@ -385,11 +405,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             cutPrepared: cutPrepared,
                             batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                                 ? (sourceCopy, options, bones, protection, faQemInputs) : null,
-                            allowsProtectedFloorFitting: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                                !entry.DisableProtections && !options.AllowUnsafeGeometry &&
+                            allowsProtectedFloorFitting: enforcesProtectionFloor &&
                                 (options.FaQem.Effective.MaxSurfaceDeviation > 0f || (faQemInputs?.PerVertexDeviationLimits?.HasAnyLimit ?? false)),
                             rendererInstanceId: liveRendererId, sourceMeshInstanceId: liveSourceId, rendererReferencePath: liveRefPath,
-                            sourceMeshRevision: liveSourceRevision, sourceMeshFingerprint: liveSourceFingerprint);
+                            sourceMeshRevision: liveSourceRevision, sourceMeshFingerprint: liveSourceFingerprint,
+                            enforcesProtectionFloor: enforcesProtectionFloor,
+                            measureRelaxedProfileAsync: measureRelaxedAsync);
                     }
                     allocations.Outputs[index] = produced;
                     if (captured.Meshes.TryGetValue(index, out var old)) captured.InvalidateResponse(old);
@@ -698,6 +719,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 else
                 {
+                    var enforcesProtectionFloor = targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                        !entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry;
+                    System.Func<System.Threading.Tasks.Task<FaQemCountProfile>>? measureRelaxedAsync =
+                        enforcesProtectionFloor && !resolvedOptions.FaQem.Effective.AllowRelaxedFallback
+                            ? async () =>
+                            {
+                                var relaxedOptions = resolvedOptions;
+                                var relaxedFaQem = relaxedOptions.FaQem.Effective;
+                                relaxedFaQem.AllowRelaxedFallback = true;
+                                relaxedOptions.FaQem = relaxedFaQem;
+                                var replay = await MeshSimplifier.PrepareFaQemReplayAsync(
+                                    sourceCopy, relaxedOptions, bones, protection, useMeshUtility: true, faQemInputs: faQemInputs);
+                                return replay.Counts;
+                            }
+                            : null;
                     response = new MeasuredMeshResponse(index, sourceCount, -1, -1, count =>
                     {
                         var destination = new Mesh();
@@ -730,7 +766,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         cutOverlapVertexRanges: resolvedOptions.CutOverlapVertexRanges,
                         cutPrepared: wantsCuts,
                         rendererInstanceId: rendererId, sourceMeshInstanceId: uncutSourceId, rendererReferencePath: refPath,
-                        sourceMeshRevision: uncutSourceRevision, sourceMeshFingerprint: uncutSourceFingerprint);
+                        sourceMeshRevision: uncutSourceRevision, sourceMeshFingerprint: uncutSourceFingerprint,
+                        enforcesProtectionFloor: enforcesProtectionFloor,
+                        measureRelaxedProfileAsync: measureRelaxedAsync);
                 }
                 if (onDemandMeshes.TryGetValue(rendererId, out var old)) old.response.Dispose();
                 onDemandMeshes[rendererId] = (uncutSourceRevision, uncutSourceFingerprint, current.EntrySettings[index], externalInputRevision, response);
@@ -845,7 +883,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             Undo.RecordObject(Target, Tr("Correct allocations from build"));
-            foreach (var item in planResult.Targets) Target.Entries[item.Key].TargetTriangleCount = item.Value;
+            foreach (var item in planResult.Targets)
+            {
+                Target.Entries[item.Key].TargetTriangleCount = item.Value;
+                if (Target.Entries[item.Key].AllowBelowProtectionFloor &&
+                    TryGetOriginalIndexBuildMesh(item.Key, out var plannedMesh) &&
+                    plannedMesh.CountProfile is { } plannedProfile &&
+                    plannedProfile.ProtectedFloorCount > 0 &&
+                    item.Value >= plannedProfile.ProtectedFloorCount)
+                {
+                    Target.Entries[item.Key].AllowBelowProtectionFloor = false;
+                }
+            }
             var allocated = GetTotalSimplifiedTriangleCount(false);
             Target.BuildTriangleReserve = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, (long)Target.TargetTriangleCount - allocated));
             EditorUtility.SetDirty(Target);

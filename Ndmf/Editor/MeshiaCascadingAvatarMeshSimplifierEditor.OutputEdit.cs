@@ -232,11 +232,65 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             estimateRunning = true;
             try
             {
-                var previous = Target.Entries[index].TargetTriangleCount;
+                var entry = Target.Entries[index];
+                var previous = entry.TargetTriangleCount;
                 var searchTask = MeasuredMeshBudget.FindOutputTargetAsync(mesh, previous, desired, CurrentFast);
                 var yielded = !searchTask.IsCompleted;
                 var candidate = await searchTask;
                 if (!CurrentFast()) return;
+                var produced = mesh.Outputs[candidate];
+                var isProtectedFaQem = entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                    !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry;
+                bool? nextAllowBelowFloor = null;
+                FaQemCountProfile? committedRelaxedProfile = null;
+                var usedRelaxedFallback = false;
+
+                if (isProtectedFaQem)
+                {
+                    if (!entry.AllowBelowProtectionFloor && desired < produced && mesh.CanMeasureRelaxedProfile)
+                    {
+                        var protectedFloor = mesh.CountProfile is { MinimumTarget: 0 } existingFull
+                            ? existingFull.ProtectedFloorCount
+                            : await mesh.MeasureAsync(0);
+                        yielded = true;
+                        if (!CurrentFast()) return;
+                        if (desired < protectedFloor)
+                        {
+                            var relaxedProfile = await mesh.MeasureRelaxedProfileAsync();
+                            if (!CurrentFast()) return;
+                            var floorCount = relaxedProfile.ProtectedFloorCount;
+                            if (relaxedProfile.FinalCount < floorCount &&
+                                relaxedProfile.TryFindReductionTarget(floorCount, 0, floorCount, floorCount - desired, out var relaxedTarget, out var relaxedOutput) &&
+                                relaxedOutput < floorCount)
+                            {
+                                candidate = relaxedTarget;
+                                produced = relaxedOutput;
+                                nextAllowBelowFloor = true;
+                                committedRelaxedProfile = relaxedProfile;
+                                usedRelaxedFallback = true;
+                            }
+                        }
+                    }
+                    else if (entry.AllowBelowProtectionFloor)
+                    {
+                        var currentProfile = mesh.CountProfile;
+                        if ((currentProfile == null || currentProfile.MinimumTarget > 0) && mesh.CanMeasureFullProfile)
+                        {
+                            await mesh.MeasureAsync(0);
+                            yielded = true;
+                            if (!CurrentFast()) return;
+                            currentProfile = mesh.CountProfile;
+                        }
+                        if (currentProfile != null &&
+                            currentProfile.ProtectedFloorCount > 0 &&
+                            desired >= currentProfile.ProtectedFloorCount &&
+                            produced >= currentProfile.ProtectedFloorCount)
+                        {
+                            nextAllowBelowFloor = false;
+                        }
+                    }
+                }
+
                 if (yielded)
                 {
                     var commitFingerprint = SourceMeshRevision.ComputeContentFingerprint(targetSource);
@@ -254,16 +308,36 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         return;
                     }
                 }
-                var produced = mesh.Outputs[candidate];
-                if (candidate != previous) SetManualAllocation(index, candidate);
+
+                var allowChanged = nextAllowBelowFloor.HasValue && nextAllowBelowFloor.Value != entry.AllowBelowProtectionFloor;
+                if (candidate != previous || allowChanged)
+                {
+                    SetManualAllocationCore(index, candidate, nextAllowBelowFloor);
+                    if (allowChanged && !CanRequestPreviewOutput(index) &&
+                        TryGetOrCreateEditableMeshCore(index, CaptureAllocations(), out var updatedOnDemand, precomputedFingerprint: targetSourceFingerprint))
+                    {
+                        if (committedRelaxedProfile != null)
+                        {
+                            updatedOnDemand.SetCountProfile(committedRelaxedProfile);
+                            updatedOnDemand.Outputs[candidate] = produced;
+                        }
+                    }
+                }
                 if (produced != desired)
                 {
                     outputFeedbackIndex = index;
                     outputFeedbackValue = produced;
                     outputFeedbackUntil = EditorApplication.timeSinceStartup + 8;
-                    outputFeedback = produced == mesh.Outputs[previous]
-                        ? Tr("No output change found at these settings.")
-                        : Format("Requested {0:N0}; achieved {1:N0} with the current settings.", desired, produced);
+                    if (usedRelaxedFallback)
+                    {
+                        outputFeedback = Format("Requested {0:N0}; achieved {1:N0} with relaxed protection.", desired, produced);
+                    }
+                    else
+                    {
+                        outputFeedback = produced == mesh.Outputs[previous]
+                            ? Tr("No output change found at these settings.")
+                            : Format("Requested {0:N0}; achieved {1:N0} with the current settings.", desired, produced);
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -363,7 +437,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 return true;
             }
 
-            public override Vector2 GetWindowSize() => new(370, 310);
+            public override Vector2 GetWindowSize()
+            {
+                var showFloorWarning = owner != null && owner.target != null &&
+                    index >= 0 && index < owner.Target.Entries.Count &&
+                    owner.Target.Entries[index].AllowBelowProtectionFloor &&
+                    !owner.Target.Entries[index].DisableProtections;
+                return new(370, showFloorWarning ? 375 : 310);
+            }
             public override void OnClose() => closed = true;
 
             public override void OnGUI(Rect rect)
@@ -383,6 +464,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     return;
                 }
                 GUILayout.Label(Format("Output: {0:N0}", output));
+                if (entry.AllowBelowProtectionFloor && !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
+                    mesh.CountProfile is { } floorProfile && floorProfile.ProtectedFloorCount > 0 &&
+                    output < floorProfile.ProtectedFloorCount)
+                {
+                    EditorGUILayout.HelpBox(
+                        Format("Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection.", floorProfile.ProtectedFloorCount),
+                        MessageType.Warning);
+                }
                 if (TryGetBuildAnalysisResult(owner.Target, out var analysis) && analysis.Allocations is { } baseline &&
                     index < baseline.Outputs.Length && baseline.Outputs[index] >= 0)
                     GUILayout.Label(Format("Change since last build: {0:N0} → {1:N0}", baseline.Outputs[index], output));
@@ -470,6 +559,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private void SetManualAllocation(int index, int value)
+            => SetManualAllocationCore(index, value, null);
+
+        private void SetManualAllocationCore(int index, int value, bool? allowBelowProtectionFloor)
         {
             serializedObject.Update();
             if (index < 0 || index >= Target.Entries.Count) return;
@@ -478,7 +570,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 !TryGetOriginalTriangleCount(entry, false, out var maximum)) return;
             value = Mathf.Clamp(value, 0, maximum);
             var previous = entry.TargetTriangleCount;
-            if (value == previous) return;
+            var allowChanged = allowBelowProtectionFloor.HasValue && allowBelowProtectionFloor.Value != entry.AllowBelowProtectionFloor;
+            if (value == previous && !allowChanged) return;
 
             Undo.IncrementCurrentGroup();
             var undoGroup = Undo.GetCurrentGroup();
@@ -487,9 +580,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             // Handle both controls explicitly: serialized binding refreshes must never
             // masquerade as another user edit and recursively redistribute the budget.
-            EntriesProperty.GetArrayElementAtIndex(index)
+            var entryProp = EntriesProperty.GetArrayElementAtIndex(index);
+            entryProp
                 .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.TargetTriangleCount))
                 .intValue = value;
+            if (allowChanged)
+            {
+                entryProp
+                    .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.AllowBelowProtectionFloor))
+                    .boolValue = allowBelowProtectionFloor!.Value;
+            }
             serializedObject.ApplyModifiedProperties();
             if (Target.AutoAdjustEnabled)
             {
@@ -497,10 +597,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
-            allocationUndoGroups[undoGroup] = undoName;
+            if (allowChanged)
+                reversibleEditUndoGroups.Add(undoGroup);
+            else
+                allocationUndoGroups[undoGroup] = undoName;
             // Seal this group so a subsequent geometry edit cannot share it.
             Undo.IncrementCurrentGroup();
-            InvalidateTriangleAnalysisRevisionOnly();
+            if (allowChanged)
+                InvalidateTriangleAnalysis();
+            else
+                InvalidateTriangleAnalysisRevisionOnly();
         }
 
         private void AdjustQuality(int fixedIndex = -1)

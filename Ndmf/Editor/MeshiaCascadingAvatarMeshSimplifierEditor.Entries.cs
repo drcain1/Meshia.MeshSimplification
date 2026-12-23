@@ -405,103 +405,214 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             return weights && geometry && (entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem || skin.PreserveJointTransitions);
         }
 
+        private static int ComputeProtectionFieldsHash(MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+        {
+            var opts = entry.Options;
+            var skin = opts.SkinningProtection;
+            var faQem = opts.FaQem.Effective;
+            var h1 = HashCode.Combine(
+                entry.DisableProtections,
+                opts.PreserveBorderEdges,
+                skin.Policy,
+                skin.Enabled,
+                skin.PreserveJointTransitions,
+                skin.Strength,
+                skin.MaxWeightDistance,
+                skin.MaxDiscardedWeight);
+            return HashCode.Combine(
+                h1,
+                faQem.PreserveAttributeSeams,
+                faQem.MinNormalDot,
+                faQem.MaxSurfaceDeviation,
+                entry.PreserveJointTransitionsBones);
+        }
+
+        private static ProtectionCycleBackupState CaptureProtectionBackup(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            bool backupIsGreen)
+        {
+            var opts = entry.Options;
+            var skin = opts.SkinningProtection;
+            var rawFaQem = opts.FaQem;
+            var effectiveFaQem = rawFaQem.Effective;
+            var faQemVersion = rawFaQem.Equals(FaQemOptions.Default) &&
+                rawFaQem.PlaneAreaWeight == 0f ? 0 : 1;
+            return new ProtectionCycleBackupState
+            {
+                HasBackup = true,
+                BackupIsGreen = backupIsGreen,
+                PreserveBorderEdges = opts.PreserveBorderEdges,
+                SkinningPolicy = skin.Policy,
+                SkinningEnabled = skin.Enabled,
+                PreserveJointTransitions = skin.PreserveJointTransitions,
+                SkinningStrength = skin.Strength,
+                MaxWeightDistance = skin.MaxWeightDistance,
+                MaxDiscardedWeight = skin.MaxDiscardedWeight,
+                FaQemVersion = faQemVersion,
+                PreserveAttributeSeams = effectiveFaQem.PreserveAttributeSeams,
+                MinNormalDot = effectiveFaQem.MinNormalDot,
+                MaxSurfaceDeviation = effectiveFaQem.MaxSurfaceDeviation,
+                PreserveJointTransitionsBones = entry.PreserveJointTransitionsBones,
+            };
+        }
+
+        private static void RestoreProtectionBackup(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            in ProtectionCycleBackupState backup)
+        {
+            var opts = entry.Options;
+            opts.PreserveBorderEdges = backup.PreserveBorderEdges;
+            opts.SkinningProtection.Policy = backup.SkinningPolicy;
+            opts.SkinningProtection.Enabled = backup.SkinningEnabled;
+            opts.SkinningProtection.PreserveJointTransitions = backup.PreserveJointTransitions;
+            opts.SkinningProtection.Strength = backup.SkinningStrength;
+            opts.SkinningProtection.MaxWeightDistance = backup.MaxWeightDistance;
+            opts.SkinningProtection.MaxDiscardedWeight = backup.MaxDiscardedWeight;
+            var faQem = opts.FaQem.Effective;
+            faQem.PreserveAttributeSeams = backup.PreserveAttributeSeams;
+            faQem.MinNormalDot = backup.MinNormalDot;
+            faQem.MaxSurfaceDeviation = backup.MaxSurfaceDeviation;
+            opts.FaQem = backup.FaQemVersion == 0 && faQem.Equals(FaQemOptions.Default)
+                ? default
+                : faQem;
+            entry.Options = opts;
+            entry.PreserveJointTransitionsBones = backup.PreserveJointTransitionsBones;
+            entry.DisableProtections = false;
+            entry.AllowBelowProtectionFloor = false;
+            entry.ProtectionCycleBackup = default;
+        }
+
         private void CycleMeshProtection(int index)
         {
             if (index < 0 || index >= Target.Entries.Count || !Target.Entries[index].Enabled) return;
             serializedObject.Update();
             var entry = Target.Entries[index];
-            var property = EntriesProperty.GetArrayElementAtIndex(index);
-            var disabled = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DisableProtections));
-            var optionsProp = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Options));
-            var skin = optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.SkinningProtection));
+            var currentHash = ComputeProtectionFieldsHash(entry);
+            var backup = entry.ProtectionCycleBackup;
+            var backupValid = backup.HasBackup && backup.ExpectedStateHash == currentHash;
+
             Undo.IncrementCurrentGroup();
             var undoGroup = Undo.GetCurrentGroup();
             var undoName = Tr("Change mesh protection");
             Undo.SetCurrentGroupName(undoName);
+            Undo.RecordObject(Target, undoName);
+
             if (entry.DisableProtections)
             {
-                // Gray -> yellow: restore saved geometry protection only.
-                disabled.boolValue = false;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy)).intValue = (int)SkinningProtectionPolicy.Off;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = false;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = false;
-            }
-            else if (!HasFullProtection(entry))
-            {
-                // Yellow -> green (1 click): promote to at least Conservative geometry + deformation protection,
-                // preserving any tighter user-customized limits (including explicit zero skinning tolerances).
-                var conservative = MeshSimplifierOptions.ConservativeAvatar;
-                var skinDefault = conservative.SkinningProtection;
-                var policyProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Policy));
-                var strengthProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength));
-                var maxDistProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance));
-                var maxDiscProp = skin.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight));
-                var isLegacyUninitializedSkin = policyProp.intValue == (int)SkinningProtectionPolicy.Legacy &&
-                    strengthProp.floatValue <= 0f && maxDistProp.floatValue == 0f && maxDiscProp.floatValue == 0f;
-
-                disabled.boolValue = false;
-                optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.PreserveBorderEdges)).boolValue = true;
-                policyProp.intValue = (int)SkinningProtectionPolicy.AutoDeforming;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.Enabled)).boolValue = false;
-                skin.FindPropertyRelative(nameof(SkinningProtectionOptions.PreserveJointTransitions)).boolValue = true;
-
-                if (isLegacyUninitializedSkin)
+                if (backupValid && !backup.BackupIsGreen)
                 {
-                    strengthProp.floatValue = skinDefault.Strength;
-                    maxDistProp.floatValue = skinDefault.MaxWeightDistance;
-                    maxDiscProp.floatValue = skinDefault.MaxDiscardedWeight;
+                    // Yellow -> Green -> Gray -> Yellow: restore the exact pre-cycle Yellow tolerances.
+                    RestoreProtectionBackup(entry, in backup);
                 }
                 else
                 {
-                    if (strengthProp.floatValue < skinDefault.Strength)
-                        strengthProp.floatValue = skinDefault.Strength;
-                    if (maxDistProp.floatValue < 0f || maxDistProp.floatValue > skinDefault.MaxWeightDistance)
-                        maxDistProp.floatValue = skinDefault.MaxWeightDistance;
-                    if (maxDiscProp.floatValue < 0f || maxDiscProp.floatValue > skinDefault.MaxDiscardedWeight)
-                        maxDiscProp.floatValue = skinDefault.MaxDiscardedWeight;
+                    // Gray -> yellow: restore saved geometry protection only.
+                    // If a legacy Gray entry already carries full Green settings without a backup,
+                    // capture them now so continuing Yellow -> Green restores them losslessly.
+                    if (!backupValid)
+                    {
+                        backup = HasFullProtection(entry)
+                            ? CaptureProtectionBackup(entry, backupIsGreen: true)
+                            : default;
+                    }
+                    entry.DisableProtections = false;
+                    entry.AllowBelowProtectionFloor = false;
+                    var opts = entry.Options;
+                    opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                    opts.SkinningProtection.Enabled = false;
+                    opts.SkinningProtection.PreserveJointTransitions = false;
+                    entry.Options = opts;
+                    if (backup.HasBackup)
+                    {
+                        backup.ExpectedStateHash = ComputeProtectionFieldsHash(entry);
+                        entry.ProtectionCycleBackup = backup;
+                    }
+                    else
+                    {
+                        entry.ProtectionCycleBackup = default;
+                    }
                 }
-
-                var faQem = optionsProp.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
-                var versionProp = faQem.FindPropertyRelative("version");
-                if (versionProp != null && versionProp.intValue == 0)
+            }
+            else if (!HasFullProtection(entry))
+            {
+                if (backupValid && backup.BackupIsGreen)
                 {
-                    var faDefault = FaQemOptions.Default;
-                    versionProp.intValue = 1;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.PlaneAreaWeight)).floatValue = faDefault.PlaneAreaWeight;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.BoundaryWeight)).floatValue = faDefault.BoundaryWeight;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.NormalWeight)).floatValue = faDefault.NormalWeight;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.AreaWeight)).floatValue = faDefault.AreaWeight;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.UseInverseAreaWeighting)).boolValue = faDefault.UseInverseAreaWeighting;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.PreserveAttributeSeams)).boolValue = faDefault.PreserveAttributeSeams;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot)).floatValue = faDefault.MinNormalDot;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation)).floatValue = faDefault.MaxSurfaceDeviation;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvEnabled)).boolValue = faDefault.ExperimentalUvEnabled;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalJointUv)).boolValue = faDefault.ExperimentalJointUv;
-                    faQem.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvWeight)).floatValue = faDefault.ExperimentalUvWeight;
+                    // Green -> Gray -> Yellow -> Green: restore the exact pre-cycle Green tolerances
+                    // (e.g. Extreme/Aggressive or custom limits) instead of clamping to Conservative.
+                    RestoreProtectionBackup(entry, in backup);
                 }
+                else
+                {
+                    // Yellow -> green (1 click): snapshot the starting Yellow state so a full
+                    // Yellow -> Green -> Gray -> Yellow cycle returns losslessly, then promote to
+                    // at least Conservative geometry + deformation protection while preserving any
+                    // tighter user-customized limits (including explicit zero skinning tolerances).
+                    var nextBackup = CaptureProtectionBackup(entry, backupIsGreen: false);
+                    var conservative = MeshSimplifierOptions.ConservativeAvatar;
+                    var skinDefault = conservative.SkinningProtection;
+                    var opts = entry.Options;
+                    var skin = opts.SkinningProtection;
+                    var isLegacyUninitializedSkin = skin.Policy == SkinningProtectionPolicy.Legacy &&
+                        skin.Strength <= 0f && skin.MaxWeightDistance == 0f && skin.MaxDiscardedWeight == 0f;
 
-                faQem.FindPropertyRelative(nameof(FaQemOptions.PreserveAttributeSeams)).boolValue = true;
-                var minNormalDotProp = faQem.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot));
-                if (minNormalDotProp.floatValue < conservative.FaQem.MinNormalDot)
-                    minNormalDotProp.floatValue = conservative.FaQem.MinNormalDot;
+                    entry.DisableProtections = false;
+                    entry.AllowBelowProtectionFloor = false;
+                    opts.PreserveBorderEdges = true;
+                    skin.Policy = SkinningProtectionPolicy.AutoDeforming;
+                    skin.Enabled = false;
+                    skin.PreserveJointTransitions = true;
 
-                var devProp = faQem.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation));
-                if (devProp.floatValue <= 0f || devProp.floatValue > conservative.FaQem.MaxSurfaceDeviation)
-                    devProp.floatValue = conservative.FaQem.MaxSurfaceDeviation;
+                    if (isLegacyUninitializedSkin)
+                    {
+                        skin.Strength = skinDefault.Strength;
+                        skin.MaxWeightDistance = skinDefault.MaxWeightDistance;
+                        skin.MaxDiscardedWeight = skinDefault.MaxDiscardedWeight;
+                    }
+                    else
+                    {
+                        if (skin.Strength < skinDefault.Strength)
+                            skin.Strength = skinDefault.Strength;
+                        if (skin.MaxWeightDistance < 0f || skin.MaxWeightDistance > skinDefault.MaxWeightDistance)
+                            skin.MaxWeightDistance = skinDefault.MaxWeightDistance;
+                        if (skin.MaxDiscardedWeight < 0f || skin.MaxDiscardedWeight > skinDefault.MaxDiscardedWeight)
+                            skin.MaxDiscardedWeight = skinDefault.MaxDiscardedWeight;
+                    }
+                    opts.SkinningProtection = skin;
 
-                var jointBonesProp = property.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.PreserveJointTransitionsBones));
-                jointBonesProp.ulongValue |= MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
+                    var faQem = opts.FaQem.Effective;
+                    faQem.PreserveAttributeSeams = true;
+                    if (faQem.MinNormalDot < conservative.FaQem.MinNormalDot)
+                        faQem.MinNormalDot = conservative.FaQem.MinNormalDot;
+                    if (faQem.MaxSurfaceDeviation <= 0f || faQem.MaxSurfaceDeviation > conservative.FaQem.MaxSurfaceDeviation)
+                        faQem.MaxSurfaceDeviation = conservative.FaQem.MaxSurfaceDeviation;
+                    opts.FaQem = faQem;
+
+                    entry.Options = opts;
+                    entry.PreserveJointTransitionsBones |= MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
+                    nextBackup.ExpectedStateHash = ComputeProtectionFieldsHash(entry);
+                    entry.ProtectionCycleBackup = nextBackup;
+                }
             }
             else
             {
-                // Green -> gray: disable all protections while preserving saved geometry settings.
-                disabled.boolValue = true;
+                // Green -> gray: disable all protections while preserving saved tolerances for round-trip.
+                if (!backupValid)
+                    backup = CaptureProtectionBackup(entry, backupIsGreen: true);
+                entry.DisableProtections = true;
+                entry.AllowBelowProtectionFloor = false;
+                backup.ExpectedStateHash = ComputeProtectionFieldsHash(entry);
+                entry.ProtectionCycleBackup = backup;
             }
-            serializedObject.ApplyModifiedProperties();
+
+            EditorUtility.SetDirty(Target);
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undoGroup);
             reversibleEditUndoGroups.Add(undoGroup);
             Undo.IncrementCurrentGroup();
+            serializedObject.Update();
+            inspectorStateVersion++;
+            InvalidateComponentSettingsOnly();
+            InvalidateTriangleAnalysis();
         }
 
         private void RefreshDeformationProtection(VisualElement itemRoot)
@@ -542,6 +653,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     toggle.tooltip += "\n" + Tr("Static mesh (no bone weights); deformation protection does not apply.");
                 if (entry.DisableProtections && entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled))
                     toggle.tooltip += "\n" + Tr("Protected areas remain active; disable them in Protected areas.");
+                if (!entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
+                    entry.AllowBelowProtectionFloor && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
+                    toggle.tooltip += "\n" + Tr("Manual override: target may relax below protection floor.");
                 toggle.tooltip += "\n" + Tr("Shows your settings. Individual options are in the cog menu.");
             }
         }
@@ -842,26 +956,58 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         output = preview.simplified;
                 }
             }
+            var displayed = IsPendingOutputFor(index, targetRenderer) ? pendingOutputCount : output;
+            var protectedFloor = -1;
+            var belowProtectionFloor = false;
+            if (entry.Enabled && !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
+                entry.AllowBelowProtectionFloor && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
+            {
+                FaQemCountProfile? activeProfile = null;
+                if (TryGetExistingEditableMesh(index, current, out var activeMesh) && activeMesh.CountProfile != null)
+                    activeProfile = activeMesh.CountProfile;
+                else if (hasBuildMesh && buildMesh.CountProfile != null)
+                    activeProfile = buildMesh.CountProfile;
+                if (activeProfile != null && activeProfile.ProtectedFloorCount > 0)
+                {
+                    protectedFloor = activeProfile.ProtectedFloorCount;
+                    belowProtectionFloor = displayed >= 0 && displayed < protectedFloor;
+                }
+                else if (displayed >= 0)
+                {
+                    belowProtectionFloor = true;
+                }
+            }
             var feedback = measured && !pending && outputFeedbackIndex == index && outputFeedbackValue == output &&
                 EditorApplication.timeSinceStartup < outputFeedbackUntil;
-            var showHint = entry.Enabled && (pending || !measured || feedback);
+            var showHint = entry.Enabled && (pending || !measured || belowProtectionFloor || feedback);
             if (hint != null)
             {
                 hint.style.display = showHint ? DisplayStyle.Flex : DisplayStyle.None;
-                hint.text = !showHint ? string.Empty : pending ? "…" : feedback ? "!" : "?";
+                hint.text = !showHint ? string.Empty : pending ? "…" : (belowProtectionFloor || feedback) ? "!" : "?";
+                hint.EnableInClassList("below-protection-floor", belowProtectionFloor && !pending);
             }
             if (showHint && hint != null)
             {
                 if (pending) tooltip = Tr("Measuring the requested output. The count will update when ready.");
-                else if (feedback)
+                else
                 {
-                    tooltip += "\n" + outputFeedback;
-                    markerColor = EditorGUIUtility.isProSkin ? new Color(1f, .72f, .3f) : new Color(.6f, .32f, .02f);
+                    if (belowProtectionFloor)
+                    {
+                        tooltip += "\n" + (protectedFloor > 0
+                            ? Format("Warning: Below protection floor ({0:N0}). Shape, seams, or deformation may degrade. Drag to {0:N0} or higher to restore full protection.", protectedFloor)
+                            : Tr("Warning: Below protection floor. Shape, seams, or deformation may degrade."));
+                        markerColor = EditorGUIUtility.isProSkin ? new Color(1f, .72f, .3f) : new Color(.6f, .32f, .02f);
+                    }
+                    if (feedback)
+                    {
+                        tooltip += "\n" + outputFeedback;
+                        markerColor = EditorGUIUtility.isProSkin ? new Color(1f, .72f, .3f) : new Color(.6f, .32f, .02f);
+                    }
+                    if (!belowProtectionFloor && !feedback)
+                        markerColor = EditorGUIUtility.isProSkin ? new Color(.7f, .7f, .7f) : new Color(.4f, .4f, .4f);
                 }
-                else markerColor = EditorGUIUtility.isProSkin ? new Color(.7f, .7f, .7f) : new Color(.4f, .4f, .4f);
             }
             if (hint != null) SetMarkerColor(hint, markerColor);
-            var displayed = IsPendingOutputFor(index, targetRenderer) ? pendingOutputCount : output;
             if (displayed >= 0)
             {
                 slider?.SetValueWithoutNotify(displayed);

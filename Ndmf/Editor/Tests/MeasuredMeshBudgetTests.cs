@@ -4168,6 +4168,244 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             }
         }
 
+        [Test]
+        public void ProtectionCycleRoundTripPreservesExtremeGreenAndYellowTolerancesAndInvalidatesOnManualEdit()
+        {
+            WithInspector((component, inspector) =>
+            {
+                var type = inspector.GetType();
+                var cycle = type.GetMethod("CycleMeshProtection", Inst);
+                var conservative = MeshSimplifierOptions.ConservativeAvatar;
+
+                // 1. Green (Extreme-like) -> Gray -> Yellow -> Green must restore exact Extreme tolerances and clear backup.
+                var entry = component.Entries[0];
+                entry.DisableProtections = false;
+                entry.AllowBelowProtectionFloor = true;
+                entry.Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                var extremeGreen = MeshSimplifierOptions.ExtremeAvatar;
+                extremeGreen.FaQem.MaxSurfaceDeviation = 0.0036f;
+                extremeGreen.SkinningProtection.Policy = SkinningProtectionPolicy.AutoDeforming;
+                extremeGreen.SkinningProtection.PreserveJointTransitions = true;
+                entry.Options = extremeGreen;
+                entry.PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
+                entry.AllowBelowProtectionFloor = false;
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var jsonBeforeGreenCycle = EditorJsonUtility.ToJson(component);
+
+                // Click 1: Green -> Gray
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.IsTrue(component.Entries[0].DisableProtections);
+                // Click 2: Gray -> Yellow
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.IsFalse(component.Entries[0].DisableProtections);
+                Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[0].Options.SkinningProtection.Policy);
+                // Click 3: Yellow -> Green (restores exact Extreme tolerances instead of clamping to Conservative!)
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.IsFalse(component.Entries[0].DisableProtections);
+                Assert.AreEqual(0.0036f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f);
+                Assert.AreEqual(extremeGreen.SkinningProtection.Strength, component.Entries[0].Options.SkinningProtection.Strength, 1e-6f);
+                Assert.AreEqual(extremeGreen.SkinningProtection.MaxWeightDistance, component.Entries[0].Options.SkinningProtection.MaxWeightDistance, 1e-6f);
+                Assert.AreEqual(extremeGreen.SkinningProtection.MaxDiscardedWeight, component.Entries[0].Options.SkinningProtection.MaxDiscardedWeight, 1e-6f);
+                Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones, component.Entries[0].PreserveJointTransitionsBones);
+                Assert.AreEqual(jsonBeforeGreenCycle, EditorJsonUtility.ToJson(component),
+                    "Full Green -> Gray -> Yellow -> Green cycle must return to exact serialized state.");
+
+                // 2. Yellow (Extreme Clothing) -> Green (promotes to Conservative) -> Gray -> Yellow restores Extreme Yellow.
+                var extremeYellow = extremeGreen;
+                extremeYellow.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                extremeYellow.SkinningProtection.PreserveJointTransitions = false;
+                component.Entries[0].Options = extremeYellow;
+                component.Entries[0].PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var jsonBeforeYellowCycle = EditorJsonUtility.ToJson(component);
+
+                // Click 1: Yellow -> Green (Conservative promotion)
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.AreEqual(conservative.FaQem.MaxSurfaceDeviation, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f);
+                Assert.AreEqual(SkinningProtectionPolicy.AutoDeforming, component.Entries[0].Options.SkinningProtection.Policy);
+                // Click 2: Green -> Gray
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.IsTrue(component.Entries[0].DisableProtections);
+                // Click 3: Gray -> Yellow (restores exact Extreme Yellow tolerances!)
+                cycle.Invoke(inspector, new object[] { 0 });
+                Assert.IsFalse(component.Entries[0].DisableProtections);
+                Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[0].Options.SkinningProtection.Policy);
+                Assert.AreEqual(0.0036f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f);
+                Assert.AreEqual(jsonBeforeYellowCycle, EditorJsonUtility.ToJson(component),
+                    "Full Yellow -> Green -> Gray -> Yellow cycle must return to exact serialized state.");
+
+                // 3. Manual cog-menu edit mid-cycle must invalidate stale backup and honor user edit.
+                component.Entries[0].Options = extremeGreen;
+                component.Entries[0].PreserveJointTransitionsBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
+                cycle.Invoke(inspector, new object[] { 0 }); // Green -> Gray
+                cycle.Invoke(inspector, new object[] { 0 }); // Gray -> Yellow
+                var manualOpts = component.Entries[0].Options;
+                manualOpts.FaQem.MaxSurfaceDeviation = 0.0002f;
+                component.Entries[0].Options = manualOpts;
+                cycle.Invoke(inspector, new object[] { 0 }); // Yellow -> Green (must preserve manual 0.0002f, not overwrite with 0.0036f!)
+                Assert.AreEqual(0.0002f, component.Entries[0].Options.FaQem.MaxSurfaceDeviation, 1e-6f,
+                    "Manual cog-menu edit mid-cycle must invalidate stale cycle backup.");
+            });
+        }
+
+        [Test]
+        public async Task ManualSliderBelowProtectionFloorRelaxesWithAmberWarningAndAutoAdjustRespectsFloor()
+        {
+            await WithInspectorAsync(async (component, inspector) =>
+            {
+                var type = inspector.GetType();
+                var applyOutputEdit = type.GetMethod("ApplyOutputEditAsync", Inst);
+                var refreshFields = type.GetMethod("RefreshAllocationFieldsFromSnapshot", Inst);
+                var captureAllocations = type.GetMethod("CaptureAllocations", Inst);
+                var setEntry = component.Entries[0];
+
+                // Build a curved high-density grid with a clear protection floor (> 50 tris) and much lower relaxed floor.
+                var grid = CutMeshPreparationTests.Grid();
+                var verts = grid.vertices;
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    var p = verts[i];
+                    p.z = 0.25f * Mathf.Sin(p.x * Mathf.PI) * Mathf.Cos(p.y * Mathf.PI);
+                    verts[i] = p;
+                }
+                grid.vertices = verts;
+                grid.RecalculateNormals();
+                var renderer = setEntry.RendererObjectReference.Get(component).GetComponent<Renderer>();
+                var mf = renderer.GetComponent<MeshFilter>();
+                var originalShared = mf.sharedMesh;
+                mf.sharedMesh = grid;
+                try
+                {
+                    var strictOpts = MeshSimplifierOptions.ConservativeAvatar;
+                    strictOpts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                    setEntry.Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                    setEntry.DisableProtections = false;
+                    setEntry.AllowBelowProtectionFloor = false;
+                    setEntry.Options = strictOpts;
+                    setEntry.TargetTriangleCount = grid.GetTriangleCount();
+                    component.AutoAdjustEnabled = false;
+
+                    var strictProfile = MeshSimplifier.MeasureFaQemCounts(grid, 0, strictOpts);
+                    var relaxedOpts = strictOpts;
+                    relaxedOpts.FaQem.AllowRelaxedFallback = true;
+                    var relaxedProfile = MeshSimplifier.MeasureFaQemCounts(grid, 0, relaxedOpts);
+                    var floor = strictProfile.ProtectedFloorCount;
+                    Assert.AreEqual(floor, relaxedProfile.ProtectedFloorCount);
+                    Assert.Greater(floor, 30, "Curved grid must hit a protected floor.");
+                    Assert.Less(relaxedProfile.FinalCount, floor / 2, "Relaxed profile must continue well below floor.");
+
+                    // 1. Auto Adjust (MeasuredMeshBudget.PlanDetailed) must NEVER push below ProtectedFloorCount,
+                    // even when the mesh response already holds a relaxed CountProfile.
+                    using (var autoMesh = new MeasuredMeshResponse(
+                        0, grid.GetTriangleCount(), floor, floor,
+                        n => relaxedProfile.TryGetOutput(n, out var o) ? o : floor,
+                        countProfile: relaxedProfile,
+                        allowsProtectedFloorFitting: true,
+                        enforcesProtectionFloor: true))
+                    {
+                        var autoPlan = MeasuredMeshBudget.PlanDetailed(
+                            new[] { autoMesh },
+                            new[] { floor },
+                            -(floor - 10));
+                        Assert.AreEqual(0, autoPlan.Targets.Count,
+                            "Auto Adjust must never reduce a protected FA-QEM mesh below ProtectedFloorCount.");
+                    }
+
+                    // 2. Manual slider edit below floor enables AllowBelowProtectionFloor, achieves lower count,
+                    // shows persistent amber '!' warning, supports Undo, and clears automatically when dragged back up.
+                    var snapshot = captureAllocations.Invoke(inspector, null);
+                    var sourceCopy = Object.Instantiate(grid);
+                    sourceCopy.hideFlags = HideFlags.HideAndDontSave;
+                    var response = new MeasuredMeshResponse(
+                        0, grid.GetTriangleCount(), setEntry.TargetTriangleCount, grid.GetTriangleCount(),
+                        n => strictProfile.TryGetOutput(n, out var o) ? o : floor,
+                        ownedSource: sourceCopy,
+                        evaluateAsync: n => Task.FromResult(strictProfile.TryGetOutput(n, out var o) ? o : floor),
+                        countProfile: strictProfile,
+                        allowsProtectedFloorFitting: true,
+                        rendererInstanceId: renderer.GetInstanceID(),
+                        sourceMeshInstanceId: grid.GetInstanceID(),
+                        rendererReferencePath: setEntry.RendererObjectReference.referencePath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(grid),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(grid),
+                        enforcesProtectionFloor: true,
+                        measureRelaxedProfileAsync: () => Task.FromResult(relaxedProfile));
+                    var set = new MeasuredMeshSet
+                    {
+                        Settings = (string)snapshot.GetType().GetField("Settings").GetValue(snapshot),
+                        InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                        ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                        EntrySettings = (string[])snapshot.GetType().GetField("EntrySettings").GetValue(snapshot),
+                        EntryRendererIds = new[] { renderer.GetInstanceID() },
+                        EntryRendererPaths = new[] { setEntry.RendererObjectReference.referencePath ?? string.Empty },
+                    };
+                    set.Meshes[0] = response;
+                    set.ByRendererId[renderer.GetInstanceID()] = (response, set.EntrySettings[0]);
+                    ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                    type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+
+                    var root = new VisualElement();
+                    var row = new TemplateContainer { userData = 0 };
+                    var slider = new SliderInt { name = "TargetTriangleCountSlider", highValue = grid.GetTriangleCount() };
+                    var field = new IntegerField { name = "TargetTriangleCountField" };
+                    var hint = new Label { name = "MeasuredOutputHint" };
+                    var divider = new Label { name = "TriangleCountDivider" };
+                    row.Add(slider); row.Add(field); row.Add(hint); row.Add(divider);
+                    root.Add(row);
+
+                    Undo.FlushUndoRecordObjects();
+                    Undo.IncrementCurrentGroup();
+                    var beforeBelowFloor = EditorJsonUtility.ToJson(component);
+
+                    var desiredBelow = System.Math.Max(relaxedProfile.FinalCount, floor / 2);
+                    var serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
+                    await (Task)applyOutputEdit.Invoke(inspector, new object[] { root, 0, desiredBelow, serial });
+
+                    Assert.IsTrue(component.Entries[0].AllowBelowProtectionFloor,
+                        "Manual drag below protection floor must enable AllowBelowProtectionFloor.");
+                    Assert.Less(component.Entries[0].TargetTriangleCount, floor,
+                        "Manual drag below protection floor must commit a target below the protected floor.");
+
+                    // Verify persistent amber warning marker & tooltip on the entry row.
+                    var afterSnap = captureAllocations.Invoke(inspector, null);
+                    refreshFields.Invoke(inspector, new object[] { row, afterSnap });
+                    Assert.AreEqual("!", hint.text);
+                    Assert.IsTrue(hint.ClassListContains("below-protection-floor"),
+                        "Entry row marker must have below-protection-floor warning class.");
+                    StringAssert.Contains("Below protection floor", hint.tooltip);
+
+                    // Preset detection must not claim the avatar still matches an untouched preset while overridden.
+                    Assert.IsNull(AvatarProtectionPreset.DetectActiveLevel(component),
+                        "DetectActiveLevel must return null when an entry overrides its protection floor.");
+
+                    // Single-step Undo must revert both target and AllowBelowProtectionFloor cleanly.
+                    Undo.PerformUndo();
+                    Assert.IsFalse(component.Entries[0].AllowBelowProtectionFloor);
+                    Assert.AreEqual(beforeBelowFloor, EditorJsonUtility.ToJson(component));
+
+                    // Re-apply below floor via Redo, then drag back up >= floor -> automatically restores strict protection.
+                    Undo.PerformRedo();
+                    Assert.IsTrue(component.Entries[0].AllowBelowProtectionFloor);
+                    serial = (int)type.GetField("outputEditSerial", Inst).GetValue(inspector);
+                    await (Task)applyOutputEdit.Invoke(inspector, new object[] { root, 0, floor + 10, serial });
+                    Assert.IsFalse(component.Entries[0].AllowBelowProtectionFloor,
+                        "Dragging back to or above the protected floor must automatically clear AllowBelowProtectionFloor.");
+
+                    var restoredSnap = captureAllocations.Invoke(inspector, null);
+                    refreshFields.Invoke(inspector, new object[] { row, restoredSnap });
+                    Assert.IsFalse(hint.ClassListContains("below-protection-floor"),
+                        "Warning class must clear once target is back at or above the protected floor.");
+                }
+                finally
+                {
+                    mf.sharedMesh = originalShared;
+                    Object.DestroyImmediate(grid);
+                }
+            });
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

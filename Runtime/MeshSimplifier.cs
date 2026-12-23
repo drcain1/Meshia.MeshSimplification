@@ -62,6 +62,7 @@ namespace MeshiaKai.MeshSimplification
         NativeList<int> FaQemTriangleCounts;
         bool RecordFaQemCounts;
         NativeList<FaQemReplayStep> FaQemReplaySteps;
+        NativeArray<int> FaQemDiagnostics;
         bool RecordFaQemReplay, ReplayFaQem;
         bool HasSourceBlendShapes;
         bool SkipOutputOnlyWork;
@@ -282,10 +283,20 @@ namespace MeshiaKai.MeshSimplification
                 ApplySimplifiedMesh(mesh, simplifiedMeshDataArray, simplifiedBlendShapes.AsArray(), destination);
                 applied = true;
 
+                var isFaQem = target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
+                var protectedFloor = isFaQem && meshSimplifier.FaQemDiagnostics.IsCreated &&
+                    meshSimplifier.FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length
+                    ? meshSimplifier.FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount]
+                    : 0;
+                var usedRelaxedFallback = isFaQem && meshSimplifier.FaQemDiagnostics.IsCreated &&
+                    meshSimplifier.FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length &&
+                    meshSimplifier.FaQemDiagnostics[FaQemDiagnosticsLayout.UsedRelaxedFallback] != 0;
+
                 return new MeshSimplificationReport(report.UvLoopDissolvePassCount, report.UvLoopDissolvedTriangleCount,
-                    report.UsedBlenderFallback, target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount,
+                    report.UsedBlenderFallback, isFaQem,
                     inputTriangleCount, destination.GetTriangleCount(),
-                    target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount ? (int)target.Value : 0);
+                    isFaQem ? (int)target.Value : 0,
+                    protectedFloor, usedRelaxedFallback);
             }
             finally
             {
@@ -458,7 +469,7 @@ namespace MeshiaKai.MeshSimplification
             => SimplifyBatchInternal(parameters, countProfiles, protections, useMeshUtility: false, faQemInputs: faQemInputs);
 
         internal static void SimplifyBatchInternal(IReadOnlyList<(Mesh Mesh, MeshSimplificationTarget Target, MeshSimplifierOptions Options, BitArray? PreserveBorderEdgesBoneIndices, Mesh Destination)> parameters,
-            IList<FaQemCountProfile?>? countProfiles, IReadOnlyList<ProtectedVertexSelection?>? protections, bool useMeshUtility, IReadOnlyList<FaQemInputs?>? faQemInputs = null)
+            IList<FaQemCountProfile?>? countProfiles, IReadOnlyList<ProtectedVertexSelection?>? protections, bool useMeshUtility, IReadOnlyList<FaQemInputs?>? faQemInputs = null, IList<int>? protectedFloorCounts = null)
         {
             if (protections != null)
             {
@@ -471,6 +482,7 @@ namespace MeshiaKai.MeshSimplification
                 for (var i = 0; i < parameters.Count; i++) faQemInputs[i]?.Validate(parameters[i].Target, parameters[i].Mesh);
             }
             countProfiles?.Clear();
+            protectedFloorCounts?.Clear();
             if (parameters.Count == 0) return;
             foreach (var parameter in parameters) ValidateFaQemTarget(parameter.Target, parameter.Options);
             Allocator allocator = Unity.Collections.Allocator.TempJob;
@@ -526,8 +538,24 @@ namespace MeshiaKai.MeshSimplification
                     if (countProfiles != null)
                     {
                         for (var i = 0; i < count; i++)
+                        {
+                            var floor = meshSimplifiers[i].FaQemDiagnostics.IsCreated && meshSimplifiers[i].FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length
+                                ? meshSimplifiers[i].FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount]
+                                : -1;
                             countProfiles.Add(meshSimplifiers[i].RecordFaQemCounts
-                                ? new FaQemCountProfile((int)parameters[i].Target.Value, meshSimplifiers[i].FaQemTriangleCounts.AsArray().ToArray()) : null);
+                                ? new FaQemCountProfile((int)parameters[i].Target.Value, meshSimplifiers[i].FaQemTriangleCounts.AsArray().ToArray(), floor) : null);
+                        }
+                    }
+                    if (protectedFloorCounts != null)
+                    {
+                        for (var i = 0; i < count; i++)
+                        {
+                            var isFaQem = parameters[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
+                            protectedFloorCounts.Add(isFaQem && meshSimplifiers[i].FaQemDiagnostics.IsCreated &&
+                                meshSimplifiers[i].FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length
+                                ? meshSimplifiers[i].FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount]
+                                : -1);
+                        }
                     }
                     ApplySimplifiedMeshes(meshes, simplifiedMeshDataArray, simplifiedBlendShapesList, destinations);
                     applied = true;
@@ -720,9 +748,14 @@ namespace MeshiaKai.MeshSimplification
                             var idx = workIndices[w];
                             if (resolvedProfiles[idx] == null && meshSimplifiers[w].RecordFaQemCounts)
                             {
+                                var floor = meshSimplifiers[w].FaQemDiagnostics.IsCreated &&
+                                    meshSimplifiers[w].FaQemDiagnostics.Length >= FaQemDiagnosticsLayout.Length
+                                    ? meshSimplifiers[w].FaQemDiagnostics[FaQemDiagnosticsLayout.ProtectedFloorTriangleCount]
+                                    : -1;
                                 resolvedProfiles[idx] = new FaQemCountProfile(
                                     (int)parameters[idx].Target.Value,
-                                    meshSimplifiers[w].FaQemTriangleCounts.AsArray().ToArray());
+                                    meshSimplifiers[w].FaQemTriangleCounts.AsArray().ToArray(),
+                                    floor);
                             }
                         }
 
@@ -963,6 +996,7 @@ namespace MeshiaKai.MeshSimplification
             HasSourceBlendShapes = false;
             SkipOutputOnlyWork = false;
             var arrayAllocator = allocator.ToAllocator;
+            FaQemDiagnostics = new(FaQemDiagnosticsLayout.Length, arrayAllocator, NativeArrayOptions.ClearMemory);
             BlenderTraceLineage = new(0, arrayAllocator);
             BlenderTraceRecords = new NativeList<BlenderCollapseTraceRecord>(allocator);
             BlenderTraceState = new(0, arrayAllocator);
@@ -1315,6 +1349,7 @@ namespace MeshiaKai.MeshSimplification
                 FaQemTriangleCounts = FaQemTriangleCounts,
                 RecordFaQemCounts = RecordFaQemCounts,
                 FaQemReplaySteps = FaQemReplaySteps,
+                FaQemDiagnostics = FaQemDiagnostics,
                 RecordFaQemReplay = RecordFaQemReplay,
                 ReplayFaQem = ReplayFaQem,
                 HasSourceBlendShapes = HasSourceBlendShapes,
@@ -1417,6 +1452,7 @@ namespace MeshiaKai.MeshSimplification
                 FaQemAffectedFaces.Dispose(inputDeps),
                 FaQemTriangleCounts.Dispose(inputDeps),
                 FaQemReplaySteps.Dispose(inputDeps),
+                FaQemDiagnostics.IsCreated ? FaQemDiagnostics.Dispose(inputDeps) : inputDeps,
                 ProtectedVertices.Dispose(inputDeps),
                 ActiveBlendShapeDeltas.Dispose(inputDeps),
                 VertexMaxDeviation.Dispose(inputDeps),
@@ -1466,6 +1502,7 @@ namespace MeshiaKai.MeshSimplification
             FaQemAffectedFaces.Dispose();
             FaQemTriangleCounts.Dispose();
             FaQemReplaySteps.Dispose();
+            if (FaQemDiagnostics.IsCreated) FaQemDiagnostics.Dispose();
             ProtectedVertices.Dispose();
             ActiveBlendShapeDeltas.Dispose();
             VertexMaxDeviation.Dispose();

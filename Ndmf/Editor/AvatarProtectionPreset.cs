@@ -239,6 +239,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var role = ClassifyRenderer(context, renderer);
             ComputeEntryPreset(entry, renderer, role, level, out var options, out var jointBones);
             entry.DisableProtections = false;
+            entry.AllowBelowProtectionFloor = false;
+            entry.ProtectionCycleBackup = default;
             entry.Options = options;
             entry.PreserveJointTransitionsBones = jointBones;
             return role;
@@ -266,7 +268,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             foreach (var entry in component.Entries)
             {
                 if (!entry.IsValid(component)) continue;
-                if (entry.DisableProtections) return null;
+                if (entry.DisableProtections || entry.AllowBelowProtectionFloor) return null;
                 var renderer = entry.GetTargetRenderer(component);
                 validEntries.Add((entry, renderer, ClassifyRenderer(context, renderer)));
             }

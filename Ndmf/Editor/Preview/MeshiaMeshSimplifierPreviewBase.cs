@@ -328,7 +328,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
         protected virtual bool UsesPoseAwareJoints(ComputeContext context, RenderGroup group) => false;
         protected virtual bool UsesPoseAwareJointsForRenderer(ComputeContext context, RenderGroup group, Renderer original) => false;
         protected delegate IDisposable? SliderMeasurementPublisher(object owner, FaQemCountProfile? profile,
-            Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced);
+            Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced,
+            Func<Task<FaQemCountProfile>>? measureRelaxedAsync);
         protected virtual SliderMeasurementPublisher? CaptureMeasurementPublisher(
             ComputeContext context, RenderGroup group, Renderer original,
             Mesh? originalMesh, SourceMeshRevision originalRevision, (ulong H1, ulong H2)? originalFingerprint) => null;
@@ -538,6 +539,17 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 replays[index] = (settings, task);
                 return task;
             }
+            internal Task<MeshSimplifier.FaQemReplay> GetRelaxedReplay(int index, Settings settings)
+            {
+                var inputMesh = Inputs[index].Mesh;
+                if (inputMesh == null || replayCancellation.IsCancellationRequested)
+                    return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
+                var relaxedOptions = settings.Options;
+                var faQem = relaxedOptions.FaQem.Effective;
+                faQem.AllowRelaxedFallback = true;
+                relaxedOptions.FaQem = faQem;
+                return MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, relaxedOptions, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs);
+            }
             internal Prepared Retain() { references++; return this; }
             internal FaQemCountProfile? CompletedProfile(int index, Settings settings) =>
                 replays.TryGetValue(index, out var entry) && entry.settings.SameOptions(settings) &&
@@ -615,8 +627,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     TriangleCountRevisions[renderer] = recordedOriginalRevision;
                     TriangleCountFingerprints[renderer] = recordedOriginalFingerprint;
                     var index = i;
+                    Func<Task<FaQemCountProfile>>? measureRelaxed =
+                        Settings[i].Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                        !Settings[i].Options.AllowUnsafeGeometry &&
+                        !Settings[i].Options.FaQem.Effective.AllowRelaxedFallback
+                            ? () => MeasureRelaxedProfileAsync(index)
+                            : null;
                     if (publishers[i]?.Invoke(this, Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
-                        inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount) is { } measurement)
+                        inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount, measureRelaxed) is { } measurement)
                         measurements.Add(measurement);
                 }
                 PreviewActivity.Finish(renderers, request);
@@ -632,6 +650,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 try
                 {
                     var replay = await inputs.GetReplay(index, Settings[index]);
+                    if (disposed || !inputs.IsCurrent(index)) throw new OperationCanceledException();
+                    return replay.Counts;
+                }
+                finally { inputs.Dispose(); }
+            }
+            private async Task<FaQemCountProfile> MeasureRelaxedProfileAsync(int index)
+            {
+                if (disposed) throw new ObjectDisposedException(nameof(Node));
+                if (!Inputs.IsCurrent(index)) throw new OperationCanceledException();
+                var inputs = Inputs.Retain();
+                try
+                {
+                    var replay = await inputs.GetRelaxedReplay(index, Settings[index]);
                     if (disposed || !inputs.IsCurrent(index)) throw new OperationCanceledException();
                     return replay.Counts;
                 }
