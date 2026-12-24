@@ -3,10 +3,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using MeshiaKai.MeshSimplification.Ndmf.Editor;
 using nadena.dev.modular_avatar.core;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditorInternal;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
@@ -578,6 +580,104 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             {
                 SettingsMigrationTool.LegacyClassifierOverrideForTests = null;
                 SettingsMigrationTool.ShowMigrationDialogOverrideForTests = null;
+                if (avatar != null) Object.DestroyImmediate(avatar);
+                if (mesh != null) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void ShouldCollapsePrefabOwnedLegacyComponentAndExpandMigratedDestination()
+        {
+            var tempRoot = new GameObject("PrefabMigrationAvatar");
+            var prefabPath = $"Assets/__TempMeshiaPrefabInstanceMigration_{Guid.NewGuid():N}.prefab";
+            GameObject? instance = null;
+            try
+            {
+                var holder = new GameObject("Meshia Cascading Avatar Mesh Simplifier");
+                holder.transform.SetParent(tempRoot.transform, false);
+                holder.AddComponent<nadena.dev.ndmf.runtime.components.NDMFAvatarRoot>();
+
+                PrefabUtility.SaveAsPrefabAsset(tempRoot, prefabPath);
+                Object.DestroyImmediate(tempRoot);
+                tempRoot = null!;
+
+                var prefabAsset = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
+                Assert.That(prefabAsset, Is.Not.Null);
+                instance = (GameObject)PrefabUtility.InstantiatePrefab(prefabAsset);
+                var instanceLegacy = instance.GetComponentInChildren<nadena.dev.ndmf.runtime.components.NDMFAvatarRoot>(true);
+                Assert.That(instanceLegacy, Is.Not.Null);
+
+                InternalEditorUtility.SetIsInspectorExpanded(instanceLegacy, true);
+                SettingsMigrationTool.LegacyClassifierOverrideForTests =
+                    c => c is nadena.dev.ndmf.runtime.components.NDMFAvatarRoot
+                        ? SettingsMigrationTool.LegacyComponentKind.Cascading
+                        : SettingsMigrationTool.LegacyComponentKind.None;
+
+                var summary = SettingsMigrationTool.MigrateHierarchy(instance);
+
+                Assert.That(summary.MigratedCount, Is.EqualTo(1));
+                Assert.That(summary.PrefabDisabledCount, Is.EqualTo(1));
+                Assert.That(instanceLegacy != null && !instanceLegacy.enabled, Is.True,
+                    "Prefab-owned legacy component must be disabled when migrating a scene Prefab instance.");
+                Assert.That(InternalEditorUtility.GetIsInspectorExpanded(instanceLegacy), Is.False,
+                    "Disabled prefab-owned legacy component should be collapsed in the Inspector.");
+
+                var dst = instance.GetComponentInChildren<MeshiaCascadingAvatarMeshSimplifier>(true);
+                Assert.That(dst, Is.Not.Null);
+                Assert.That(dst!.enabled, Is.True);
+                Assert.That(InternalEditorUtility.GetIsInspectorExpanded(dst), Is.True,
+                    "Migrated Meshia Kai component should stay expanded in the Inspector.");
+                Assert.That(SettingsMigrationTool.HasLegacyComponent(dst.gameObject), Is.False);
+                Assert.That(SettingsMigrationTool.FindEnabledLegacyComponents(instance), Is.Empty);
+            }
+            finally
+            {
+                SettingsMigrationTool.LegacyClassifierOverrideForTests = null;
+                if (instance != null) Object.DestroyImmediate(instance);
+                if (tempRoot != null) Object.DestroyImmediate(tempRoot);
+                if (!string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(prefabPath)))
+                {
+                    AssetDatabase.DeleteAsset(prefabPath);
+                }
+            }
+        }
+
+        [Test]
+        public void ShouldExposeEnabledCheckboxAndSkipPreviewWhenCascadingComponentIsDisabled()
+        {
+            var startMethod = typeof(MeshiaCascadingAvatarMeshSimplifier).GetMethod(
+                "Start", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert.That(startMethod, Is.Not.Null,
+                "MeshiaCascadingAvatarMeshSimplifier must declare Start() so Unity renders the enabled checkbox.");
+
+            var avatar = new GameObject("DisabledCascadingAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshGo = new GameObject("Jacket");
+            meshGo.transform.SetParent(avatar.transform, false);
+            var mesh = CreateQuadMesh("DisabledCascadingMesh");
+            meshGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = meshGo.AddComponent<MeshRenderer>();
+            var holder = new GameObject("Meshia Kai Avatar Mesh Simplifier");
+            holder.transform.SetParent(avatar.transform, false);
+            UnityEditor.Editor? inspector = null;
+            try
+            {
+                var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                component.Entries.Add(new MeshiaCascadingAvatarMeshSimplifierRendererEntry(renderer));
+                MeshiaKai.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(true);
+
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                var canRequestPreview = inspector.GetType().GetMethod(
+                    "CanRequestPreviewOutput", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(canRequestPreview, Is.Not.Null);
+
+                Assert.That((bool)canRequestPreview!.Invoke(inspector, new object[] { 0 }), Is.True);
+                component.enabled = false;
+                Assert.That((bool)canRequestPreview.Invoke(inspector, new object[] { 0 }), Is.False,
+                    "Disabled cascading component must not request preview output or spin forever on '...'.");
+            }
+            finally
+            {
+                if (inspector != null) Object.DestroyImmediate(inspector);
                 if (avatar != null) Object.DestroyImmediate(avatar);
                 if (mesh != null) Object.DestroyImmediate(mesh);
             }

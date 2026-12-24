@@ -12,6 +12,7 @@ using System.Text;
 using MeshiaKai.MeshSimplification.Editor.Localization;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditorInternal;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
@@ -369,10 +370,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     Undo.RecordObject(old, Tr("Disable prefab-owned legacy Meshia component"));
                     old.enabled = false;
+                    InternalEditorUtility.SetIsInspectorExpanded(old, false);
                     RecordPrefabModificationsIfNeeded(old);
                     EditorUtility.SetDirty(old);
                     prefabDisabled++;
                 }
+            }
+
+            if (prefabDisabled > 0)
+            {
+                ActiveEditorTracker.sharedTracker?.ForceRebuild();
             }
 
             Undo.CollapseUndoOperations(undoGroup);
@@ -425,7 +432,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     MigrateUpstreamPerRenderer(srcSo, dst);
                 }
 
-                FinalizeLegacyComponentRemoval(old, summary, GetHierarchyPath(go), "Meshia Kai Mesh Simplifier", isMeshiaKai1x);
+                var destroyedOld = FinalizeLegacyComponentRemoval(old, summary, GetHierarchyPath(go), "Meshia Kai Mesh Simplifier", isMeshiaKai1x);
+                if (!destroyedOld)
+                {
+                    InternalEditorUtility.SetIsInspectorExpanded(dst, true);
+                    ActiveEditorTracker.sharedTracker?.ForceRebuild();
+                }
                 summary.MigratedCount++;
                 return true;
             }
@@ -474,6 +486,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     "Meshia Kai Cascading Avatar Mesh Simplifier",
                     isMeshiaKai1x);
 
+                if (!destroyedOld)
+                {
+                    InternalEditorUtility.SetIsInspectorExpanded(dst, true);
+                    ActiveEditorTracker.sharedTracker?.ForceRebuild();
+                }
+
                 // Never destructively delete independently configured sibling Meshia Kai components;
                 // report a conflict so the user can review and decide which component to keep.
                 if (existingSiblings.Count > 0)
@@ -516,6 +534,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             Undo.RecordObject(old, Tr("Disable prefab-owned legacy Meshia component"));
             old.enabled = false;
+            InternalEditorUtility.SetIsInspectorExpanded(old, false);
             RecordPrefabModificationsIfNeeded(old);
             EditorUtility.SetDirty(old);
             summary.PrefabDisabledCount++;

@@ -700,6 +700,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             foreach (var component in cascadingComponents)
             {
                 previewContext?.Observe(component);
+                if (!component.enabled) continue;
                 foreach (var entry in component.Entries)
                     if (entry.Enabled && entry.GetTargetRenderer(component) is SkinnedMeshRenderer renderer)
                         configured.Add(renderer);

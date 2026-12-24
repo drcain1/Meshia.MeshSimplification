@@ -767,7 +767,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private bool CanRequestPreviewOutput(int index) => index >= 0 && index < Target.Entries.Count &&
-            Target.gameObject.activeInHierarchy && Target.Entries[index].Enabled &&
+            Target.isActiveAndEnabled && Target.Entries[index].Enabled &&
             Target.Entries[index].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
             MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() &&
             Target.Entries[index].GetTargetRenderer(Target) is { } renderer &&

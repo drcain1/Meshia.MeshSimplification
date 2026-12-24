@@ -57,7 +57,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var indicator = root.Q<VisualElement>("BackgroundCalculationIndicator");
             if (indicator == null) return;
             var previewBusy = false;
-            if (this != null && target != null && MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled())
+            if (this != null && target != null && Target.isActiveAndEnabled && MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled())
             {
                 var entries = Target.Entries;
                 for (var i = 0; i < entries.Count; i++)
