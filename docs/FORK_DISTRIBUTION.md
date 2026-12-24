@@ -13,7 +13,7 @@ that the project has been abandoned.
 | Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.x: `io.github.drcain1.meshia.mesh-simplification`) |
 | Listing ID | `io.github.drcain1.meshia.repository` |
 | First stable version | `1.0.0` |
-| Release tags | `fork-v<package version>` |
+| Release tags | `meshia-kai-v<package version>` (legacy 1.0–1.3.x & 1.4.0-beta.1–2: `fork-v<package version>`) |
 | Feed | `https://drcain1.github.io/Meshia.MeshSimplification/vpm/index.json` |
 
 Versions belong to this fork and do not compete with upstream's `3.x` sequence.
@@ -1377,7 +1377,8 @@ the reference commit, local-change status, package ZIP checksum, and source file
 checksums. Local review archives include uncommitted work; published builds use
 the release workflow's checked-out commit. Both ZIPs are attached to the release.
 
-The Build Release workflow creates a draft under `fork-v<version>` after its release
+The Build Release workflow creates a draft under `meshia-kai-v<version>`
+(historically `fork-v<version>` through `1.4.0-beta.2`) after its release
 gate passes. Inspect its package before publishing. Publishing triggers Build Docs,
 which builds API docs and a `/vpm/` listing/installation page together. Enable Pages
 with GitHub Actions as its source before the first deployment. This uses the current

@@ -51,7 +51,7 @@ gh release list --repo $Repo --limit 8
 | Repository | `drcain1/Meshia.MeshSimplification` |
 | Package ID | `io.github.drcain1.meshia-kai` (legacy 1.0–1.3.x: `io.github.drcain1.meshia.mesh-simplification`) |
 | Display name | `Meshia Kai` |
-| Tag | `fork-v<package.json version>` |
+| Tag | `meshia-kai-v<package.json version>` (legacy 1.0–1.3.x & 1.4.0-beta.1–2: `fork-v<version>`) |
 | VPM page | https://drcain1.github.io/Meshia.MeshSimplification/vpm/ |
 | Feed | https://drcain1.github.io/Meshia.MeshSimplification/vpm/index.json |
 | Upstream ID (coexists; not replaced) | `com.ramtype0.meshia.mesh-simplification` |
@@ -165,9 +165,11 @@ public archives must be built from the clean, committed release revision.
 After committing the intended changes, push and capture the release identity:
 
 ```powershell
+$ReleaseConfig = Get-Content .github/vpm.json -Raw | ConvertFrom-Json
 $Manifest = Get-Content package.json -Raw | ConvertFrom-Json
 $Version = $Manifest.version
-$Tag = "fork-v$Version"
+$TagPrefix = if ($ReleaseConfig.tagPrefix) { $ReleaseConfig.tagPrefix } else { 'fork-v' }
+$Tag = "$TagPrefix$Version"
 $ReleaseCommit = git rev-parse HEAD
 git push origin main
 git status --short --branch

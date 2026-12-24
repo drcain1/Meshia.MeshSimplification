@@ -25,9 +25,11 @@ jobs:
         run: |
           VERSION=$(python -c 'import json; print(json.load(open("package.json"))["version"])')
           PACKAGE=$(python -c 'import json; print(json.load(open("package.json"))["name"])')
-          gh release create "fork-v$VERSION" "dist/$PACKAGE-$VERSION.zip" "dist/$PACKAGE-$VERSION-source.zip" package.json \
+          TAG_PREFIX=$(python -c 'import json; print(json.load(open(".github/vpm.json")).get("tagPrefix", "fork-v"))')
+          TAG="${TAG_PREFIX}${VERSION}"
+          gh release create "$TAG" "dist/$PACKAGE-$VERSION.zip" "dist/$PACKAGE-$VERSION-source.zip" package.json \
             --draft --target "$GITHUB_SHA" --title "Meshia Kai $VERSION" \
             --notes-file docs/FORK_DISTRIBUTION.md
           if [[ "$VERSION" =~ ^[^+]+- ]]; then
-            gh release edit "fork-v$VERSION" --prerelease
+            gh release edit "$TAG" --prerelease
           fi

@@ -6,5 +6,7 @@
   "repository": "drcain1/Meshia.MeshSimplification",
   "packageId": "io.github.drcain1.meshia-kai",
   "legacyPackageId": "io.github.drcain1.meshia.mesh-simplification",
+  "tagPrefix": "meshia-kai-v",
+  "legacyTagPrefixes": ["fork-v"],
   "distributionReady": true
 }

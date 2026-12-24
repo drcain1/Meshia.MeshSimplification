@@ -163,6 +163,18 @@ def releases(settings):
         page += 1
 
 
+def allowed_tag_prefixes(settings, is_legacy_package=False):
+    legacy_prefixes = tuple(settings.get("legacyTagPrefixes", ("fork-v",)))
+    if is_legacy_package:
+        return legacy_prefixes
+    primary = settings.get("tagPrefix", "fork-v")
+    prefixes = [primary]
+    for prefix in legacy_prefixes:
+        if prefix not in prefixes:
+            prefixes.append(prefix)
+    return tuple(prefixes)
+
+
 def add_release(listing, release, settings, fetch=download):
     if release["draft"]:
         return
@@ -195,7 +207,9 @@ def add_release(listing, release, settings, fetch=download):
     source_assets = [item for item in release["assets"] if item["name"] == source_name]
     if len(source_assets) != 1 or not source_assets[0].get("browser_download_url", "").startswith(allowed):
         raise ValueError("Release must provide the matching fork source archive")
-    if release["tag_name"] != "fork-v" + version or asset["name"] != matched_prefix + version + ".zip":
+    is_legacy_package = manifest["name"] == settings.get("legacyPackageId")
+    expected_tags = {prefix + version for prefix in allowed_tag_prefixes(settings, is_legacy_package=is_legacy_package)}
+    if release["tag_name"] not in expected_tags or asset["name"] != matched_prefix + version + ".zip":
         raise ValueError("Release tag, ZIP name, and package version must match")
     if bool(release["prerelease"]) != bool(SEMVER.fullmatch(version).group(4)):
         raise ValueError("Release prerelease flag must match package version")

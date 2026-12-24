@@ -15,11 +15,12 @@ class DistributionTests(unittest.TestCase):
         self.manifest = json.loads((vpm.ROOT / "package.json").read_text(encoding="utf-8"))
         self.listing = {"packages": {}}
         self.name = f'{self.manifest["name"]}-{self.manifest["version"]}.zip'
+        self.tag_prefix = self.settings["tagPrefix"]
         self.release = {
             "draft": False, "prerelease": bool(vpm.SEMVER.fullmatch(self.manifest["version"]).group(4)),
-            "tag_name": "fork-v" + self.manifest["version"],
+            "tag_name": self.tag_prefix + self.manifest["version"],
             "assets": [{"name": self.name, "browser_download_url":
-                        f'https://github.com/{self.settings["repository"]}/releases/download/fork-v{self.manifest["version"]}/{self.name}'}]
+                        f'https://github.com/{self.settings["repository"]}/releases/download/{self.tag_prefix}{self.manifest["version"]}/{self.name}'}]
         }
         self.release["assets"].append({
             "name": self.name[:-4] + "-source.zip",
@@ -62,6 +63,45 @@ class DistributionTests(unittest.TestCase):
         vpm.add_release(self.listing, legacy_release, self.settings, lambda _: self.archive(legacy_manifest))
         self.assertIn("1.3.8", self.listing["packages"][legacy_id]["versions"])
 
+    def test_new_and_historical_tag_prefixes_are_handled_correctly(self):
+        self.assertEqual(self.settings["tagPrefix"], "meshia-kai-v")
+        # Historical fork-v prereleases of io.github.drcain1.meshia-kai (e.g. 1.4.0-beta.1/2) stay valid.
+        historical = copy.deepcopy(self.release)
+        historical["tag_name"] = "fork-v" + self.manifest["version"]
+        vpm.add_release(self.listing, historical, self.settings, lambda _: self.archive())
+        self.assertIn(self.manifest["version"], self.listing["packages"][self.manifest["name"]]["versions"])
+
+        # New stable meshia-kai-v tag succeeds alongside the historical prerelease.
+        stable_manifest = dict(self.manifest, version="1.4.0")
+        stable_name = f'{stable_manifest["name"]}-1.4.0.zip'
+        stable_release = {
+            "draft": False,
+            "prerelease": False,
+            "tag_name": "meshia-kai-v1.4.0",
+            "assets": [
+                {"name": stable_name, "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/meshia-kai-v1.4.0/{stable_name}'},
+                {"name": f'{stable_manifest["name"]}-1.4.0-source.zip', "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/meshia-kai-v1.4.0/{stable_manifest["name"]}-1.4.0-source.zip'},
+            ],
+        }
+        vpm.add_release(self.listing, stable_release, self.settings, lambda _: self.archive(stable_manifest))
+        self.assertIn("1.4.0", self.listing["packages"][self.manifest["name"]]["versions"])
+
+        # Legacy 1.3.x package ID must keep its legacy fork-v tag prefix.
+        legacy_id = self.settings["legacyPackageId"]
+        legacy_manifest = dict(self.manifest, name=legacy_id, version="1.3.9", legacyPackages=[vpm.UPSTREAM])
+        legacy_name = f"{legacy_id}-1.3.9.zip"
+        wrong_legacy_tag = {
+            "draft": False,
+            "prerelease": False,
+            "tag_name": "meshia-kai-v1.3.9",
+            "assets": [
+                {"name": legacy_name, "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/meshia-kai-v1.3.9/{legacy_name}'},
+                {"name": f"{legacy_id}-1.3.9-source.zip", "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/meshia-kai-v1.3.9/{legacy_id}-1.3.9-source.zip'},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "Release tag"):
+            vpm.add_release(self.listing, wrong_legacy_tag, self.settings, lambda _: self.archive(legacy_manifest))
+
     def test_drafts_and_inherited_releases_never_download(self):
         def fail(_):
             self.fail("Excluded release was downloaded")
@@ -80,7 +120,12 @@ class DistributionTests(unittest.TestCase):
             vpm.add_release(self.listing, self.release, self.settings, lambda _: self.archive(manifest))
 
     def test_wrong_tag_or_prerelease_flag_fails(self):
-        for release in (dict(self.release, tag_name="3.2.0"), dict(self.release, prerelease=not self.release["prerelease"])):
+        for release in (
+            dict(self.release, tag_name="3.2.0"),
+            dict(self.release, tag_name="v" + self.manifest["version"]),
+            dict(self.release, tag_name="MeshiaKai-v" + self.manifest["version"]),
+            dict(self.release, prerelease=not self.release["prerelease"]),
+        ):
             with self.subTest(release=release), self.assertRaises(ValueError):
                 vpm.add_release(self.listing, release, self.settings, lambda _: self.archive())
 
