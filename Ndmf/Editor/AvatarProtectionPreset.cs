@@ -308,11 +308,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (level == AvatarProtectionLevel.Conservative)
             {
                 options = MeshSimplifierOptions.ConservativeAvatar;
+                if (role == AvatarMeshRole.Hair)
+                    options.FaQem.PreserveHairStrands = true;
                 jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
                 return;
             }
 
             options = MeshSimplifierOptions.ExtremeAvatar;
+            if (role == AvatarMeshRole.Hair)
+                options.FaQem.PreserveHairStrands = true;
             jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
 
             var isProtected = IsProtectedRole(role);

@@ -1625,3 +1625,9 @@ msgstr "元に戻す（Undo）で以前の目標に復元できます。"
 
 msgid "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."
 msgstr "保護下限（{0:N0}）に達しています。さらに削減するにはスライダーや数値で下限以下を指定して保護を手動緩和するか、このメッシュの保護設定を調整してください。"
+
+msgid "Preserve Hair Strands"
+msgstr "髪の毛束を保護"
+
+msgid "Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored, prevents strand breaking, welds hair creases and folds cleanly, and prioritizes visible and thin strands."
+msgstr "髪の房や細い毛束向けに FA-QEM を最適化します。尖った毛先を固定し、毛束の途切れを防ぎ、髪の折り目やシームを隙間なく結合しながら、見えやすく細い毛束を優先的に保持します。"

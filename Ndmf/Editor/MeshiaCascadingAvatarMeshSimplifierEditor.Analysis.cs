@@ -634,79 +634,106 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var activeShapes = ActiveBlendShapeWeights.FromRenderer(renderer, sourceCopy);
                     PerVertexDeviationLimits? layerLimits = null;
                     SampledPoseData? sampledPoses = null;
+                    PerVertexImportanceWeights? hairWeights = null;
                     if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry)
                     {
-                        if (Target.AvoidLayerClipping)
+                        var isHair = resolvedOptions.FaQem.Effective.PreserveHairStrands;
+                        object? layerRoleContext = null;
+                        var needLayerProximity = Target.AvoidLayerClipping &&
+                            !LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, renderer, ref layerRoleContext);
+                        if (needLayerProximity || isHair)
                         {
-                            object? layerRoleContext = null;
-                            if (!LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, renderer, ref layerRoleContext))
+                            var siblingRenderers = new List<Renderer>();
+                            var siblingMeshes = new List<Mesh>();
+                            var layerComputeMask = new List<bool>();
+                            var layerObstacleMask = new List<bool>();
+                            var hairComputeMask = new List<bool>();
+                            var hairOccluderMask = new List<bool>();
+                            var extraPreparations = new List<CutMeshPreparation>();
+                            var unsafeRenderers = needLayerProximity
+                                ? LayerProximityProtection.CollectUnsafeObstacleRenderers(avatarRoot)
+                                : null;
+                            var selfIdx = -1;
+                            try
                             {
-                                var siblingRenderers = new List<Renderer>();
-                                var siblingMeshes = new List<Mesh>();
-                                var computeMask = new List<bool>();
-                                var obstacleMask = new List<bool>();
-                                var extraPreparations = new List<CutMeshPreparation>();
-                                var unsafeRenderers = LayerProximityProtection.CollectUnsafeObstacleRenderers(avatarRoot);
-                                var selfIdx = -1;
-                                try
+                                foreach (var sibling in avatarRoot.GetComponentsInChildren<Renderer>(true))
                                 {
-                                    foreach (var sibling in avatarRoot.GetComponentsInChildren<Renderer>(true))
+                                    if (sibling == null || sibling is not (MeshRenderer or SkinnedMeshRenderer)) continue;
+                                    if (RendererUtility.IsEditorOnlyInHierarchy(sibling.gameObject)) continue;
+                                    var siblingExcludedHair = needLayerProximity && sibling != renderer &&
+                                        LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, sibling, ref layerRoleContext);
+                                    if (!isHair && siblingExcludedHair) continue;
+                                    Mesh? siblingMesh;
+                                    if (sibling == renderer)
                                     {
-                                        if (sibling == null || sibling is not (MeshRenderer or SkinnedMeshRenderer)) continue;
-                                        if (RendererUtility.IsEditorOnlyInHierarchy(sibling.gameObject)) continue;
-                                        var siblingExcludedHair = sibling != renderer &&
-                                            LayerProximityProtection.IsExcludedFromLayerProximity(avatarRoot, sibling, ref layerRoleContext);
-                                        if (siblingExcludedHair) continue;
-                                        Mesh? siblingMesh;
-                                        if (sibling == renderer)
-                                        {
-                                            siblingMesh = sourceCopy;
-                                        }
-                                        else
-                                        {
-                                            var rawSiblingMesh = RendererUtility.GetMesh(sibling);
-                                            if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
-                                            var siblingPrepared = CutMeshPreparation.Prepare(
-                                                sibling,
-                                                rawSiblingMesh,
-                                                new MeshSimplificationTarget
-                                                {
-                                                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
-                                                    Value = rawSiblingMesh.GetTriangleCount(),
-                                                },
-                                                MeshSimplifierOptions.Default);
-                                            extraPreparations.Add(siblingPrepared);
-                                            siblingMesh = siblingPrepared.Mesh;
-                                        }
-                                        if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
-                                        if (sibling == renderer) selfIdx = siblingRenderers.Count;
-                                        siblingRenderers.Add(sibling);
-                                        siblingMeshes.Add(siblingMesh);
-                                        computeMask.Add(sibling == renderer);
-                                        obstacleMask.Add(sibling.gameObject.activeInHierarchy && sibling.enabled && !unsafeRenderers.Contains(sibling));
+                                        siblingMesh = sourceCopy;
                                     }
-                                    if (selfIdx >= 0 && siblingRenderers.Count > 1)
+                                    else
                                     {
-                                        var calculated = LayerProximityProtection.Calculate(siblingRenderers, siblingMeshes, computeMask, obstacleMask);
+                                        var rawSiblingMesh = RendererUtility.GetMesh(sibling);
+                                        if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
+                                        var siblingPrepared = CutMeshPreparation.Prepare(
+                                            sibling,
+                                            rawSiblingMesh,
+                                            new MeshSimplificationTarget
+                                            {
+                                                Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                                                Value = rawSiblingMesh.GetTriangleCount(),
+                                            },
+                                            MeshSimplifierOptions.Default);
+                                        extraPreparations.Add(siblingPrepared);
+                                        siblingMesh = siblingPrepared.Mesh;
+                                    }
+                                    if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
+                                    var isSelf = sibling == renderer;
+                                    if (isSelf) selfIdx = siblingRenderers.Count;
+                                    var isActive = sibling.gameObject.activeInHierarchy && sibling.enabled;
+                                    siblingRenderers.Add(sibling);
+                                    siblingMeshes.Add(siblingMesh);
+                                    layerComputeMask.Add(needLayerProximity && isSelf);
+                                    layerObstacleMask.Add(needLayerProximity && isActive && !siblingExcludedHair &&
+                                        !(unsafeRenderers != null && unsafeRenderers.Contains(sibling)));
+                                    hairComputeMask.Add(isHair && isSelf);
+                                    hairOccluderMask.Add(isHair && isActive);
+                                }
+                                if (selfIdx >= 0)
+                                {
+                                    if (needLayerProximity && siblingRenderers.Count > 1)
+                                    {
+                                        var calculated = LayerProximityProtection.Calculate(
+                                            siblingRenderers, siblingMeshes, layerComputeMask, layerObstacleMask);
                                         layerLimits = calculated[selfIdx];
                                     }
-                                }
-                                finally
-                                {
-                                    foreach (var extraPrep in extraPreparations) extraPrep.Dispose();
+                                    if (isHair)
+                                    {
+                                        var calculatedHair = HairStrandProtection.Calculate(
+                                            siblingRenderers, siblingMeshes, hairComputeMask, hairOccluderMask);
+                                        hairWeights = calculatedHair[selfIdx];
+                                    }
                                 }
                             }
+                            finally
+                            {
+                                foreach (var extraPrep in extraPreparations) extraPrep.Dispose();
+                            }
                         }
-                        if (Target.PoseAwareJointSimplification)
+                        if (Target.PoseAwareJointSimplification || isHair)
                         {
-                            var rigSnapshot = HumanoidPoseSampler.Capture(avatarRoot);
+                            var rigSnapshot = HumanoidPoseSampler.Capture(
+                                avatarRoot,
+                                includeHumanoid: Target.PoseAwareJointSimplification,
+                                includeSwinging: true);
                             if (rigSnapshot != null)
                             {
-                                sampledPoses = rigSnapshot.BuildForRenderer(renderer, sourceCopy);
+                                sampledPoses = rigSnapshot.BuildForRenderer(
+                                    renderer,
+                                    sourceCopy,
+                                    maxPoses: isHair ? 1 : int.MaxValue,
+                                    swingingOnly: !Target.PoseAwareJointSimplification);
                             }
                         }
                     }
-                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses));
+                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses, hairWeights));
                 }
                 MeasuredMeshResponse response;
                 if (unsupportedMaskedAlgorithm)

@@ -131,6 +131,17 @@ namespace MeshiaKai.MeshSimplification
             C = left.C + right.C,
         };
 
+        public static FaQemUvQuadric operator *(FaQemUvQuadric value, double scale) => new()
+        {
+            App = value.App * scale,
+            Apu0 = value.Apu0 * scale,
+            Apu1 = value.Apu1 * scale,
+            Auu = value.Auu * scale,
+            Bp = value.Bp * scale,
+            Bu = value.Bu * scale,
+            C = value.C * scale,
+        };
+
         internal FaQemUvQuadric WithGeometry(FaQemQuadric geometry, double weight)
         {
             return new FaQemUvQuadric

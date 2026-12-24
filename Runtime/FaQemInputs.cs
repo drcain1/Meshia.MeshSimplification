@@ -12,7 +12,7 @@ namespace MeshiaKai.MeshSimplification
     public sealed class FaQemInputs : IEquatable<FaQemInputs>
     {
         /// <summary>An empty auxiliary input container.</summary>
-        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null, sampledPoses: null);
+        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null, sampledPoses: null, perVertexImportanceWeights: null);
 
         private readonly int hash;
 
@@ -25,28 +25,35 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Optional sampled bent-pose skinning matrices for pose-aware joint QEM, or <see langword="null"/> if unused.</summary>
         public SampledPoseData? SampledPoses { get; }
 
+        /// <summary>Optional per-vertex importance weights for hair-strand preservation, or <see langword="null"/> if uniform.</summary>
+        public PerVertexImportanceWeights? PerVertexImportanceWeights { get; }
+
         /// <summary>True when no auxiliary inputs are populated.</summary>
         public bool IsEmpty =>
             (ActiveBlendShapes == null || ActiveBlendShapes.IsEmpty) &&
             (PerVertexDeviationLimits == null || !PerVertexDeviationLimits.HasAnyLimit) &&
-            (SampledPoses == null || SampledPoses.IsEmpty);
+            (SampledPoses == null || SampledPoses.IsEmpty) &&
+            (PerVertexImportanceWeights == null || PerVertexImportanceWeights.IsEmpty);
 
         internal int EstimatedBytes =>
-            48 +
+            56 +
             (ActiveBlendShapes?.EstimatedBytes ?? 0) +
             (PerVertexDeviationLimits?.EstimatedBytes ?? 0) +
-            (SampledPoses?.EstimatedBytes ?? 0);
+            (SampledPoses?.EstimatedBytes ?? 0) +
+            (PerVertexImportanceWeights?.EstimatedBytes ?? 0);
 
         /// <summary>Creates an immutable auxiliary input container.</summary>
         public FaQemInputs(
             ActiveBlendShapeWeights? activeBlendShapes = null,
             PerVertexDeviationLimits? perVertexDeviationLimits = null,
-            SampledPoseData? sampledPoses = null)
+            SampledPoseData? sampledPoses = null,
+            PerVertexImportanceWeights? perVertexImportanceWeights = null)
         {
             ActiveBlendShapes = activeBlendShapes != null && !activeBlendShapes.IsEmpty ? activeBlendShapes : null;
             PerVertexDeviationLimits = perVertexDeviationLimits != null && perVertexDeviationLimits.HasAnyLimit ? perVertexDeviationLimits : null;
             SampledPoses = sampledPoses != null && !sampledPoses.IsEmpty ? sampledPoses : null;
-            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses);
+            PerVertexImportanceWeights = perVertexImportanceWeights != null && !perVertexImportanceWeights.IsEmpty ? perVertexImportanceWeights : null;
+            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
         }
 
         /// <summary>Returns <see langword="null"/> when <paramref name="inputs"/> is null or empty.</summary>
@@ -65,17 +72,25 @@ namespace MeshiaKai.MeshSimplification
         public static FaQemInputs? FromSampledPoses(SampledPoseData? sampledPoses)
             => sampledPoses == null || sampledPoses.IsEmpty ? null : new FaQemInputs(sampledPoses: sampledPoses);
 
+        /// <summary>Creates a normalized <see cref="FaQemInputs"/> carrying only per-vertex importance weights, or <see langword="null"/> if empty.</summary>
+        public static FaQemInputs? FromPerVertexImportanceWeights(PerVertexImportanceWeights? perVertexImportanceWeights)
+            => perVertexImportanceWeights == null || perVertexImportanceWeights.IsEmpty ? null : new FaQemInputs(perVertexImportanceWeights: perVertexImportanceWeights);
+
         /// <summary>Returns a copy with <see cref="ActiveBlendShapes"/> replaced.</summary>
         public FaQemInputs WithActiveBlendShapes(ActiveBlendShapeWeights? activeBlendShapes)
-            => new(activeBlendShapes, PerVertexDeviationLimits, SampledPoses);
+            => new(activeBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
 
         /// <summary>Returns a copy with <see cref="PerVertexDeviationLimits"/> replaced.</summary>
         public FaQemInputs WithPerVertexDeviationLimits(PerVertexDeviationLimits? perVertexDeviationLimits)
-            => new(ActiveBlendShapes, perVertexDeviationLimits, SampledPoses);
+            => new(ActiveBlendShapes, perVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
 
         /// <summary>Returns a copy with <see cref="SampledPoses"/> replaced.</summary>
         public FaQemInputs WithSampledPoses(SampledPoseData? sampledPoses)
-            => new(ActiveBlendShapes, PerVertexDeviationLimits, sampledPoses);
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, sampledPoses, PerVertexImportanceWeights);
+
+        /// <summary>Returns a copy with <see cref="PerVertexImportanceWeights"/> replaced.</summary>
+        public FaQemInputs WithPerVertexImportanceWeights(PerVertexImportanceWeights? perVertexImportanceWeights)
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, perVertexImportanceWeights);
 
         internal void Validate(MeshSimplificationTarget target, Mesh mesh)
         {
@@ -84,6 +99,7 @@ namespace MeshiaKai.MeshSimplification
             ActiveBlendShapes?.Validate(mesh.blendShapeCount);
             PerVertexDeviationLimits?.Validate(mesh.vertexCount);
             SampledPoses?.Validate(mesh);
+            PerVertexImportanceWeights?.Validate(mesh.vertexCount);
         }
 
         /// <inheritdoc/>
@@ -93,7 +109,8 @@ namespace MeshiaKai.MeshSimplification
             if (other == null || hash != other.hash) return false;
             return Equals(ActiveBlendShapes, other.ActiveBlendShapes) &&
                    Equals(PerVertexDeviationLimits, other.PerVertexDeviationLimits) &&
-                   Equals(SampledPoses, other.SampledPoses);
+                   Equals(SampledPoses, other.SampledPoses) &&
+                   Equals(PerVertexImportanceWeights, other.PerVertexImportanceWeights);
         }
 
         /// <inheritdoc/>

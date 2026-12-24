@@ -210,6 +210,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 }
                 var renderers = rendererList.ToArray();
                 var hasLayerProximity = components.Any(c => context.Observe(c, x => x != null && x.AvoidLayerClipping));
+                var hasHairStrands = components.Any(c => context.Observe(c, x =>
+                    x != null && x.Entries.Any(e => e.Enabled && !e.DisableProtections &&
+                        e.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                        !e.Options.AllowUnsafeGeometry && e.Options.FaQem.Effective.PreserveHairStrands)));
                 var hasCuts = false;
                 foreach (var renderer in renderers)
                 {
@@ -222,7 +226,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         break;
                     }
                 }
-                if (hasCuts || hasLayerProximity)
+                if (hasCuts || hasLayerProximity || hasHairStrands)
                 {
 #if ENABLE_NDMF_EXPLICIT_RENDER_GROUP_EQUALITY
                     groups.Add(RenderGroup.For(renderers).WithData((components[0], -1),

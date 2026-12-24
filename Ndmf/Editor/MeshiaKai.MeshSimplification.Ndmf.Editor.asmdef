@@ -5,6 +5,7 @@
         "MeshiaKai.MeshSimplification.Runtime",
         "MeshiaKai.MeshSimplification.Editor",
         "MeshiaKai.MeshSimplification.Ndmf.Runtime",
+        "Unity.Burst",
         "Unity.Mathematics",
         "Unity.Collections",
         "nadena.dev.ndmf",

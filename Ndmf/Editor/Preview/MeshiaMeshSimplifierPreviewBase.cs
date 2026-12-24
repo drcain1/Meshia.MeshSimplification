@@ -168,6 +168,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     : Array.Empty<bool>();
                 var needLayerMask = new bool[pairs.Length];
                 var needPoseMask = new bool[pairs.Length];
+                var needHairMask = new bool[pairs.Length];
                 for (var i = 0; i < pairs.Length; i++)
                 {
                     if (!settings[i].Selected || settings[i].Options.AllowUnsafeGeometry) continue;
@@ -176,16 +177,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     if (!isFaQem) continue;
                     needLayerMask[i] = usesLayerProximity && !excludedHair[i] && UsesLayerProximityForRenderer(context, group, renderers[i]);
                     needPoseMask[i] = usesPoseAwareJoints && UsesPoseAwareJointsForRenderer(context, group, renderers[i]);
+                    needHairMask[i] = settings[i].Options.FaQem.Effective.PreserveHairStrands;
                 }
+                var anyHairStrands = needHairMask.Any(x => x);
+                var hairOccluders = anyHairStrands
+                    ? renderers.Select(r => r != null && r.gameObject.activeInHierarchy && r.enabled &&
+                        !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject)).ToArray()
+                    : Array.Empty<bool>();
                 var poses = pairs.Select(p => new Pose(p.Item2)).ToArray();
                 if (previous != null && changes == 0 &&
                     previous.Inputs.CanReuse(renderers, originals, originalRevisions, originalFingerprints,
                         proxyRevisions, proxyFingerprints, supportsCuts, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints,
-                        needLayerMask, needPoseMask))
+                        needLayerMask, needPoseMask, needHairMask, hairOccluders))
                     prepared = previous.Inputs.Retain();
                 else prepared = new Prepared(pairs, originals, originalRevisions, originalFingerprints,
                     proxyRevisions, proxyFingerprints, supportsCuts, settings, poses, usesLayerProximity, activeObstacles, usesPoseAwareJoints,
-                    needLayerMask, needPoseMask);
+                    needLayerMask, needPoseMask, needHairMask, hairOccluders);
                 prepared.Context.Invalidates(context);
 
                 var work = new List<int>();
@@ -205,13 +212,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             prepared.LayerDeviationLimits != null && i < prepared.LayerDeviationLimits.Length
                             ? prepared.LayerDeviationLimits[i]
                             : null;
-                        var sampledPoses = usesPoseAwareJoints &&
-                            !setting.Options.AllowUnsafeGeometry &&
-                            UsesPoseAwareJointsForRenderer(context, group, renderers[i]) &&
+                        var sampledPoses = !setting.Options.AllowUnsafeGeometry &&
+                            (needPoseMask[i] || needHairMask[i]) &&
                             prepared.SampledPoses != null && i < prepared.SampledPoses.Length
                             ? prepared.SampledPoses[i]
                             : null;
-                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses));
+                        var hairWeights = needHairMask[i] &&
+                            prepared.HairImportanceWeights != null && i < prepared.HairImportanceWeights.Length
+                            ? prepared.HairImportanceWeights[i]
+                            : null;
+                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses, hairWeights));
                     }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&
@@ -395,6 +405,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             internal readonly CutOverlapProtection.Protection[] Protections;
             internal readonly PerVertexDeviationLimits?[]? LayerDeviationLimits;
             internal readonly SampledPoseData?[]? SampledPoses;
+            internal readonly PerVertexImportanceWeights?[]? HairImportanceWeights;
             internal readonly Mesh[] Originals;
             internal readonly SourceMeshRevision[] OriginalRevisions;
             internal readonly (ulong H1, ulong H2)?[] OriginalFingerprints;
@@ -408,6 +419,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             private readonly bool usesPoseAwareJoints;
             private readonly bool[] layerComputedMask;
             private readonly bool[] poseComputedMask;
+            private readonly bool[] hairComputedMask;
+            private readonly bool[] hairOccluders;
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
@@ -415,7 +428,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 (ulong H1, ulong H2)?[] originalFingerprints,
                 SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
                 bool[] supports, Settings[] settings, Pose[] poses, bool usesLayerProximity, bool[] activeObstacles, bool usesPoseAwareJoints,
-                bool[] layerComputedMask, bool[] poseComputedMask)
+                bool[] layerComputedMask, bool[] poseComputedMask, bool[] hairComputedMask, bool[] hairOccluders)
             {
                 Originals = originals; OriginalRevisions = originalRevisions; OriginalFingerprints = originalFingerprints;
                 this.proxyRevisions = proxyRevisions; this.proxyFingerprints = proxyFingerprints;
@@ -425,9 +438,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 this.usesPoseAwareJoints = usesPoseAwareJoints;
                 this.layerComputedMask = layerComputedMask;
                 this.poseComputedMask = poseComputedMask;
+                this.hairComputedMask = hairComputedMask;
+                this.hairOccluders = hairOccluders;
                 renderers = pairs.Select(p => p.Item1).ToArray();
                 try
                 {
+                    var anyHair = hairComputedMask.Any(x => x);
                     var observedTransforms = new HashSet<Transform>();
                     void ObserveParents(Transform transform)
                     {
@@ -437,10 +453,28 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     {
                         var original = pairs[i].Item1;
                         Context.Observe(original); Context.Observe(originals[i]);
-                        if (usesLayerProximity)
+                        if (usesLayerProximity || anyHair)
                         {
-                            Context.Observe(original.gameObject, g => g != null && g.activeInHierarchy);
+                            Context.ActiveInHierarchy(original.gameObject);
                             Context.Observe(original, r => r != null && r.enabled);
+                            for (var t = original.transform; t != null; t = t.parent)
+                                Context.Observe(t.gameObject, g => g != null && g.CompareTag("EditorOnly"));
+                        }
+                        if (anyHair)
+                        {
+                            var mats = Context.Observe(
+                                original,
+                                r => r != null && r.sharedMaterials != null ? r.sharedMaterials : Array.Empty<Material>(),
+                                (a, b) => a.SequenceEqual(b));
+                            for (var m = 0; m < mats.Length; m++)
+                            {
+                                var mat = mats[m];
+                                if (mat != null)
+                                {
+                                    Context.Observe(mat, x => x != null && HairStrandProtection.IsOpaqueOccluderMaterial(x));
+                                    Context.Observe(mat, x => x != null && HairStrandProtection.IsFrontFaceCulledMaterial(x));
+                                }
+                            }
                         }
                         ObserveParents(original.transform);
                         if (original is SkinnedMeshRenderer skin)
@@ -455,10 +489,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         LayerDeviationLimits = LayerProximityProtection.Calculate(
                             proxyRenderers, inputMeshes, layerComputedMask, activeObstacles);
                     }
-                    if (usesPoseAwareJoints && pairs.Length > 0 && pairs[0].Item1 != null && poseComputedMask.Any(x => x))
+                    if (anyHair)
+                    {
+                        HairImportanceWeights = HairStrandProtection.Calculate(
+                            proxyRenderers, inputMeshes, hairComputedMask, hairOccluders);
+                    }
+                    var anyPose = usesPoseAwareJoints && poseComputedMask.Any(x => x);
+                    if ((anyPose || anyHair) && pairs.Length > 0 && pairs[0].Item1 != null)
                     {
                         var avatarRoot = Context.GetAvatarRoot(pairs[0].Item1.gameObject);
-                        var rigSnapshot = HumanoidPoseSampler.Capture(avatarRoot, Context);
+                        var rigSnapshot = HumanoidPoseSampler.Capture(
+                            avatarRoot,
+                            Context,
+                            includeHumanoid: anyPose,
+                            includeSwinging: true);
                         if (rigSnapshot != null)
                         {
                             var sampled = new SampledPoseData?[pairs.Length];
@@ -466,7 +510,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             {
                                 if (poseComputedMask[i])
                                 {
-                                    sampled[i] = rigSnapshot.BuildForRenderer(pairs[i].Item1, inputMeshes[i]);
+                                    sampled[i] = rigSnapshot.BuildForRenderer(
+                                        pairs[i].Item1,
+                                        inputMeshes[i],
+                                        maxPoses: hairComputedMask[i] ? 1 : int.MaxValue,
+                                        swingingOnly: false);
+                                }
+                                else if (hairComputedMask[i])
+                                {
+                                    sampled[i] = rigSnapshot.BuildForRenderer(
+                                        pairs[i].Item1,
+                                        inputMeshes[i],
+                                        maxPoses: 1,
+                                        swingingOnly: true);
                                 }
                             }
                             SampledPoses = sampled;
@@ -493,15 +549,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 }
                 return true;
             }
+            private static bool MatchesPoseMask(bool[] computedPose, bool[] requiredPose, bool[] currentHair)
+            {
+                if (computedPose.Length != requiredPose.Length || computedPose.Length != currentHair.Length) return false;
+                for (var i = 0; i < requiredPose.Length; i++)
+                {
+                    if (requiredPose[i] && !computedPose[i]) return false;
+                    // Hair entries switch between combined (humanoid + swinging) and swinging-only poses
+                    // when PoseAwareJointSimplification toggles, so require exact parity on hair slots.
+                    if (currentHair[i] && computedPose[i] != requiredPose[i]) return false;
+                }
+                return true;
+            }
             internal bool CanReuse(Renderer[] currentRenderers, Mesh[] originals,
                 SourceMeshRevision[] currentOriginalRevisions, (ulong H1, ulong H2)?[] currentOriginalFingerprints,
                 SourceMeshRevision[] currentProxyRevisions, (ulong H1, ulong H2)?[] currentProxyFingerprints,
                 bool[] supports, Pose[] currentPoses, bool currentUsesLayerProximity, bool[] currentActiveObstacles, bool currentUsesPoseAwareJoints,
-                bool[] currentNeedLayerMask, bool[] currentNeedPoseMask) =>
+                bool[] currentNeedLayerMask, bool[] currentNeedPoseMask, bool[] currentNeedHairMask, bool[] currentHairOccluders) =>
                 !Context.IsInvalidated && usesLayerProximity == currentUsesLayerProximity &&
                 usesPoseAwareJoints == currentUsesPoseAwareJoints &&
                 CoversRequiredMask(layerComputedMask, currentNeedLayerMask) &&
-                CoversRequiredMask(poseComputedMask, currentNeedPoseMask) &&
+                MatchesPoseMask(poseComputedMask, currentNeedPoseMask, currentNeedHairMask) &&
+                hairComputedMask.SequenceEqual(currentNeedHairMask) &&
+                hairOccluders.SequenceEqual(currentHairOccluders) &&
                 activeObstacles.SequenceEqual(currentActiveObstacles) &&
                 renderers.SequenceEqual(currentRenderers) &&
                 Originals.SequenceEqual(originals) && OriginalRevisions.SequenceEqual(currentOriginalRevisions) &&

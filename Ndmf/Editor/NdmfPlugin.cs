@@ -440,6 +440,42 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     }
                                 }
                             }
+                            var anyHairStrands = false;
+                            var hairComputeMask = new bool[renderers.Count];
+                            foreach (var work in works)
+                            {
+                                if (!work.Options.AllowUnsafeGeometry &&
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                    work.Options.FaQem.Effective.PreserveHairStrands &&
+                                    indexByRenderer.TryGetValue(work.Renderer, out var index))
+                                {
+                                    hairComputeMask[index] = true;
+                                    anyHairStrands = true;
+                                }
+                            }
+                            if (anyHairStrands)
+                            {
+                                var hairOccluderMask = new bool[renderers.Count];
+                                for (var ri = 0; ri < renderers.Count; ri++)
+                                {
+                                    var r = renderers[ri];
+                                    hairOccluderMask[ri] = r != null && r.gameObject.activeInHierarchy && r.enabled &&
+                                        !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
+                                }
+                                var hairWeights = HairStrandProtection.Calculate(renderers, inputs, hairComputeMask, hairOccluderMask);
+                                foreach (var work in works)
+                                {
+                                    if (!work.Options.AllowUnsafeGeometry &&
+                                        work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                        work.Options.FaQem.Effective.PreserveHairStrands &&
+                                        indexByRenderer.TryGetValue(work.Renderer, out var index) &&
+                                        hairWeights[index] is { IsEmpty: false } weights)
+                                    {
+                                        work.FaQemInputs = FaQemInputs.Normalize(
+                                            (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexImportanceWeights(weights));
+                                    }
+                                }
+                            }
                             var anyPoseAware = false;
                             foreach (var work in works)
                             {
@@ -451,17 +487,26 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     break;
                                 }
                             }
-                            if (anyPoseAware)
+                            if (anyPoseAware || anyHairStrands)
                             {
-                                var rigSnapshot = HumanoidPoseSampler.Capture(context.AvatarRootObject);
+                                var rigSnapshot = HumanoidPoseSampler.Capture(
+                                    context.AvatarRootObject,
+                                    includeHumanoid: anyPoseAware,
+                                    includeSwinging: true);
                                 if (rigSnapshot != null)
                                 {
                                     foreach (var work in works)
                                     {
-                                        if (work.PoseAwareJointSimplification &&
-                                            !work.Options.AllowUnsafeGeometry &&
-                                            work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
-                                            rigSnapshot.BuildForRenderer(work.Renderer, work.Source) is { IsEmpty: false } poseData)
+                                        if (work.Options.AllowUnsafeGeometry ||
+                                            work.Target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount)
+                                            continue;
+                                        var isHair = work.Options.FaQem.Effective.PreserveHairStrands;
+                                        if (!work.PoseAwareJointSimplification && !isHair) continue;
+                                        if (rigSnapshot.BuildForRenderer(
+                                                work.Renderer,
+                                                work.Source,
+                                                maxPoses: isHair ? 1 : int.MaxValue,
+                                                swingingOnly: !work.PoseAwareJointSimplification) is { IsEmpty: false } poseData)
                                         {
                                             work.FaQemInputs = FaQemInputs.Normalize(
                                                 (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithSampledPoses(poseData));

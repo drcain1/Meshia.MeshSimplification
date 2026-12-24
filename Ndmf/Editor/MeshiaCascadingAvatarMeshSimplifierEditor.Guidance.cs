@@ -1117,6 +1117,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var proximitySignature = Target.AvoidLayerClipping
                 ? LayerProximityProtection.ComputeObstacleDependencySignature(avatarRoot, avatarState + "|ext:" + externalInputRevision)
                 : null;
+            var anyHairEntry = false;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
+                    entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                    entry.Options.FaQem.Effective.PreserveHairStrands)
+                {
+                    anyHairEntry = true;
+                    break;
+                }
+            }
+            var hairOccluderSignature = anyHairEntry
+                ? HairStrandProtection.ComputeOccluderDependencySignature(avatarRoot)
+                : null;
             var maskSignatures = new System.Text.StringBuilder();
             for (var i = 0; i < entries.Count; i++)
             {
@@ -1127,14 +1142,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var entryProx = proximitySignature != null && !entries[i].DisableProtections && !entries[i].Options.AllowUnsafeGeometry
                     ? "|prox:" + proximitySignature
                     : "|prox:off";
-                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx;
+                var entryHair = hairOccluderSignature != null && !entries[i].DisableProtections &&
+                    !entries[i].Options.AllowUnsafeGeometry &&
+                    entries[i].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                    entries[i].Options.FaQem.Effective.PreserveHairStrands
+                    ? "|hair:" + hairOccluderSignature
+                    : "|hair:off";
+                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx + entryHair;
             }
             var settings = EditorJsonUtility.ToJson(Target) + maskSignatures.ToString();
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
             settings = ProtectionCycleBackupRegex.Replace(settings, "\"ProtectionCycleBackup\":{}");
             settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
-            settings += "|state:" + avatarState + "|prox:" + (proximitySignature ?? "off");
+            settings += "|state:" + avatarState + "|prox:" + (proximitySignature ?? "off") + "|hair:" + (hairOccluderSignature ?? "off");
             return new AllocationSnapshot
             {
                 Counts = counts,

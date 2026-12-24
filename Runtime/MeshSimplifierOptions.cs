@@ -98,6 +98,7 @@ namespace MeshiaKai.MeshSimplification
             options.FaQem = options.FaQem.Effective;
             options.FaQem.PreserveAttributeSeams = false;
             options.FaQem.AllowWeldedSeamCollapse = false;
+            options.FaQem.PreserveHairStrands = false;
             options.FaQem.MaxSurfaceDeviation = 0f;
             options.FaQem.ExperimentalUvEnabled = false;
             options.FaQem.AllowRelaxedFallback = false;

@@ -1,0 +1,843 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Unity.Mathematics;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace MeshiaKai.MeshSimplification.Tests
+{
+    public class FaQemHairStrandAndFallbackTests
+    {
+        /// <summary>
+        /// Builds a curved V-creased hair ribbon made of two UV/normal-split half-strips meeting
+        /// along a sharp 90-degree center ridge, tapering to a pointed tip at y = -length.
+        /// Exercises sharp-crease seam welding, open outer borders, curvature, and pointed tip geometry.
+        /// </summary>
+        private static Mesh BuildCreasedPointedRibbon(
+            int segments = 16,
+            int colsPerSide = 2,
+            float length = 0.40f,
+            float halfWidth = 0.03f,
+            float ridgeDepth = 0.015f,
+            float curveZ = 0.06f,
+            Vector3 offset = default)
+        {
+            var verts = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+
+            // Left half: cols 0..colsPerSide (0 = outer left border, colsPerSide = center ridge)
+            // Right half: cols 0..colsPerSide (0 = center ridge duplicate with sharp normal & different UV, colsPerSide = outer right border)
+            var leftIdx = new int[segments, colsPerSide + 1];
+            var rightIdx = new int[segments, colsPerSide + 1];
+
+            Vector3 EvalPoint(float s, float sideSign, float across01)
+            {
+                // Taper width smoothly toward tip (s = 1)
+                var widthScale = Mathf.Pow(1f - s, 0.7f);
+                var x = offset.x + sideSign * halfWidth * across01 * widthScale;
+                var y = offset.y - s * length;
+                var z = offset.z + curveZ * Mathf.Sin(s * Mathf.PI) + ridgeDepth * (1f - across01) * widthScale;
+                return new Vector3(x, y, z);
+            }
+
+            for (var r = 0; r < segments; r++)
+            {
+                var s = (float)r / segments;
+                for (var c = 0; c <= colsPerSide; c++)
+                {
+                    var across = 1f - (float)c / colsPerSide; // 1 at outer border, 0 at ridge
+                    leftIdx[r, c] = verts.Count;
+                    verts.Add(EvalPoint(s, -1f, across));
+                    normals.Add(new Vector3(-0.7071f, 0f, 0.7071f));
+                    uvs.Add(new Vector2(0.05f + 0.40f * ((float)c / colsPerSide), s));
+                }
+                for (var c = 0; c <= colsPerSide; c++)
+                {
+                    var across = (float)c / colsPerSide; // 0 at ridge, 1 at outer border
+                    rightIdx[r, c] = verts.Count;
+                    verts.Add(EvalPoint(s, 1f, across));
+                    normals.Add(new Vector3(0.7071f, 0f, 0.7071f));
+                    uvs.Add(new Vector2(0.55f + 0.40f * across, s));
+                }
+            }
+
+            // Pointed tip (duplicated per side to keep UV/normal crease clean all the way to the apex)
+            var tipPos = offset + new Vector3(0f, -length, 0f);
+            var tipLeft = verts.Count;
+            verts.Add(tipPos);
+            normals.Add(new Vector3(-0.7071f, 0f, 0.7071f));
+            uvs.Add(new Vector2(0.45f, 1f));
+            var tipRight = verts.Count;
+            verts.Add(tipPos);
+            normals.Add(new Vector3(0.7071f, 0f, 0.7071f));
+            uvs.Add(new Vector2(0.55f, 1f));
+
+            for (var r = 0; r < segments - 1; r++)
+            {
+                for (var c = 0; c < colsPerSide; c++)
+                {
+                    // Left side (+Z facing normals)
+                    int la = leftIdx[r, c], lb = leftIdx[r, c + 1], lc = leftIdx[r + 1, c], ld = leftIdx[r + 1, c + 1];
+                    tris.Add(la); tris.Add(lc); tris.Add(lb);
+                    tris.Add(lb); tris.Add(lc); tris.Add(ld);
+                    // Right side (+Z facing normals)
+                    int ra = rightIdx[r, c], rb = rightIdx[r, c + 1], rc = rightIdx[r + 1, c], rd = rightIdx[r + 1, c + 1];
+                    tris.Add(ra); tris.Add(rc); tris.Add(rb);
+                    tris.Add(rb); tris.Add(rc); tris.Add(rd);
+                }
+            }
+
+            // Connect final ring to pointed tip
+            var last = segments - 1;
+            for (var c = 0; c < colsPerSide; c++)
+            {
+                tris.Add(leftIdx[last, c]); tris.Add(tipLeft); tris.Add(leftIdx[last, c + 1]);
+                tris.Add(rightIdx[last, c]); tris.Add(tipRight); tris.Add(rightIdx[last, c + 1]);
+            }
+
+            var mesh = new Mesh { name = "CreasedPointedRibbon" };
+            mesh.SetVertices(verts);
+            mesh.SetNormals(normals);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static Mesh BuildThinOpenStrip(int segments = 14, float length = 0.35f, float width = 0.015f, Vector3 offset = default)
+        {
+            var verts = new Vector3[(segments + 1) * 2];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[segments * 6];
+            for (var r = 0; r <= segments; r++)
+            {
+                var t = (float)r / segments;
+                var y = offset.y - t * length;
+                var z = offset.z + 0.02f * Mathf.Sin(t * Mathf.PI);
+                verts[r * 2] = new Vector3(offset.x - width * 0.5f, y, z);
+                verts[r * 2 + 1] = new Vector3(offset.x + width * 0.5f, y, z);
+                uvs[r * 2] = new Vector2(0.1f, t);
+                uvs[r * 2 + 1] = new Vector2(0.9f, t);
+            }
+            var ti = 0;
+            for (var r = 0; r < segments; r++)
+            {
+                var a = r * 2; var b = a + 1; var c = a + 2; var d = a + 3;
+                tris[ti++] = a; tris[ti++] = c; tris[ti++] = b;
+                tris[ti++] = b; tris[ti++] = c; tris[ti++] = d;
+            }
+            var mesh = new Mesh { name = "ThinOpenStrip" };
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static Mesh CombineMeshes(Mesh a, Mesh b)
+        {
+            var va = a.vertices; var vb = b.vertices;
+            var na = a.normals; var nb = b.normals;
+            var uva = a.uv; var uvb = b.uv;
+            var ta = a.triangles; var tb = b.triangles;
+            var verts = new Vector3[va.Length + vb.Length];
+            var norms = new Vector3[na.Length + nb.Length];
+            var uvs = new Vector2[uva.Length + uvb.Length];
+            var tris = new int[ta.Length + tb.Length];
+            Array.Copy(va, 0, verts, 0, va.Length);
+            Array.Copy(vb, 0, verts, va.Length, vb.Length);
+            Array.Copy(na, 0, norms, 0, na.Length);
+            Array.Copy(nb, 0, norms, na.Length, nb.Length);
+            Array.Copy(uva, 0, uvs, 0, uva.Length);
+            Array.Copy(uvb, 0, uvs, uva.Length, uvb.Length);
+            Array.Copy(ta, 0, tris, 0, ta.Length);
+            for (var i = 0; i < tb.Length; i++) tris[ta.Length + i] = tb[i] + va.Length;
+            var mesh = new Mesh { name = "Combined" };
+            mesh.vertices = verts;
+            mesh.normals = norms;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static (int MaxValence, int GeometricBorderEdges, int NegativeZTriangles) AnalyzeRibbonTopology(Mesh mesh)
+        {
+            var verts = mesh.vertices;
+            var tris = mesh.triangles;
+            var neighbors = new HashSet<int>[verts.Length];
+            for (var i = 0; i < verts.Length; i++) neighbors[i] = new HashSet<int>();
+
+            var posId = new Dictionary<(int, int, int), int>();
+            var v2p = new int[verts.Length];
+            for (var i = 0; i < verts.Length; i++)
+            {
+                var p = verts[i];
+                var key = (Mathf.RoundToInt(p.x * 1e4f), Mathf.RoundToInt(p.y * 1e4f), Mathf.RoundToInt(p.z * 1e4f));
+                if (!posId.TryGetValue(key, out var id)) posId[key] = id = posId.Count;
+                v2p[i] = id;
+            }
+
+            var geoEdgeCounts = new Dictionary<long, int>();
+            var negZ = 0;
+            for (var i = 0; i < tris.Length; i += 3)
+            {
+                int a = tris[i], b = tris[i + 1], c = tris[i + 2];
+                neighbors[a].Add(b); neighbors[a].Add(c);
+                neighbors[b].Add(a); neighbors[b].Add(c);
+                neighbors[c].Add(a); neighbors[c].Add(b);
+
+                var faceN = Vector3.Cross(verts[b] - verts[a], verts[c] - verts[a]);
+                if (faceN.z < -1e-9f) negZ++;
+
+                int[] ps = { v2p[a], v2p[b], v2p[c] };
+                for (var e = 0; e < 3; e++)
+                {
+                    int p0 = Math.Min(ps[e], ps[(e + 1) % 3]);
+                    int p1 = Math.Max(ps[e], ps[(e + 1) % 3]);
+                    if (p0 == p1) continue;
+                    var ek = ((long)p0 << 32) | (uint)p1;
+                    geoEdgeCounts[ek] = geoEdgeCounts.TryGetValue(ek, out var cnt) ? cnt + 1 : 1;
+                }
+            }
+
+            var maxVal = 0;
+            for (var i = 0; i < neighbors.Length; i++)
+                if (neighbors[i].Count > maxVal) maxVal = neighbors[i].Count;
+
+            var geoBorders = 0;
+            foreach (var kv in geoEdgeCounts)
+                if (kv.Value == 1) geoBorders++;
+
+            return (maxVal, geoBorders, negZ);
+        }
+
+        [Test]
+        public async Task BelowFloorFallbackPreventsStarburstHubsSeamCracksAndInvertedFaces()
+        {
+            var source = BuildCreasedPointedRibbon(segments: 20, colsPerSide: 2);
+            var stage1Only = new Mesh();
+            var belowFloor = new Mesh();
+            var replayed = new Mesh();
+            var protectedMesh = new Mesh();
+            try
+            {
+                var srcTopo = AnalyzeRibbonTopology(source);
+                Assert.AreEqual(0, srcTopo.NegativeZTriangles, "Source ribbon must face +Z.");
+
+                var optsNoFallback = MeshSimplifierOptions.ExtremeAvatar;
+                optsNoFallback.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                optsNoFallback.SkinningProtection.Enabled = false;
+                optsNoFallback.SkinningProtection.PreserveJointTransitions = false;
+                optsNoFallback.FaQem.PreserveHairStrands = false;
+                optsNoFallback.FaQem.MaxSurfaceDeviation = 0.0005f;
+                optsNoFallback.FaQem.AllowRelaxedFallback = false;
+
+                var optsFallback = optsNoFallback;
+                optsFallback.FaQem.AllowRelaxedFallback = true;
+
+                // Verify Stage 1 floor is identical when target is at/above floor.
+                var floorReport = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 },
+                    optsNoFallback, null, stage1Only);
+                var floorTris = floorReport.OutputTriangleCount;
+                Assert.Greater(floorTris, 80, "High-border sharp-crease ribbon with tight deviation should have a high Stage 1 floor.");
+
+                // Now push far below the Stage 1 floor (35% of source triangles).
+                var targetBelow = Math.Max(20, (source.triangles.Length / 3) * 35 / 100);
+                Assert.Less(targetBelow, floorTris);
+
+                var fbReport = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetBelow },
+                    optsFallback, null, belowFloor);
+
+                Assert.IsTrue(fbReport.UsedFaQemRelaxedFallback, "Reducing below Stage 1 floor must report relaxed fallback.");
+                Assert.AreEqual(floorTris, fbReport.FaQemProtectedFloorTriangleCount, "Protected floor must remain invariant to AllowRelaxedFallback.");
+                Assert.LessOrEqual(fbReport.OutputTriangleCount, targetBelow + 2);
+
+                var outTopo = AnalyzeRibbonTopology(belowFloor);
+                Assert.AreEqual(0, outTopo.NegativeZTriangles, "Below-floor fallback must not invert face normals.");
+                Assert.LessOrEqual(outTopo.GeometricBorderEdges, srcTopo.GeometricBorderEdges,
+                    "Below-floor fallback must keep sharp-crease seam partners welded (zero new seam cracks).");
+                Assert.LessOrEqual(outTopo.MaxValence, 16,
+                    "Below-floor fallback must cap interior hub valence instead of creating starburst center hubs.");
+
+                // Explicit Protected Areas must still be honored even below the protection floor.
+                var protectedBits = new bool[source.vertexCount];
+                protectedBits[0] = true;
+                protectedBits[1] = true;
+                var protection = new ProtectedVertexSelection(protectedBits);
+                MeshSimplifier.Simplify(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetBelow },
+                    optsFallback, null, protectedMesh, protection);
+                CollectionAssert.Contains(protectedMesh.vertices, source.vertices[0]);
+                CollectionAssert.Contains(protectedMesh.vertices, source.vertices[1]);
+
+                // Bit-exact FaQemReplay & FaQemCountProfile parity across Stage 1, Stage 2a, and Stage 2b.
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, optsFallback);
+                foreach (var sampleTarget in new[] { floorTris + 10, targetBelow + 20, targetBelow })
+                {
+                    var fresh = new Mesh();
+                    try
+                    {
+                        MeshSimplifier.Simplify(
+                            source,
+                            new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = sampleTarget },
+                            optsFallback, fresh);
+                        await plan.WriteAsync(sampleTarget, replayed);
+                        CollectionAssert.AreEqual(fresh.vertices, replayed.vertices, $"Replay vertex mismatch at target={sampleTarget}");
+                        CollectionAssert.AreEqual(fresh.triangles, replayed.triangles, $"Replay triangle mismatch at target={sampleTarget}");
+                    }
+                    finally { Object.DestroyImmediate(fresh); }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(stage1Only);
+                Object.DestroyImmediate(belowFloor);
+                Object.DestroyImmediate(replayed);
+                Object.DestroyImmediate(protectedMesh);
+            }
+        }
+
+        [Test]
+        public async Task HairStrandModeAnchorsPointedTipsPreservesThinStripsAndMatchesReplay()
+        {
+            var ribbon = BuildCreasedPointedRibbon(segments: 16, colsPerSide: 2, offset: new Vector3(0f, 0f, 0f));
+            var thinStrip = BuildThinOpenStrip(segments: 14, offset: new Vector3(0.15f, 0f, 0f));
+            var source = CombineMeshes(ribbon, thinStrip);
+            var outMesh = new Mesh();
+            var replayed = new Mesh();
+            try
+            {
+                var tipPos = new Vector3(0f, -0.40f, 0f);
+                var rawWeights = new float[source.vertexCount];
+                for (var i = 0; i < rawWeights.Length; i++) rawWeights[i] = 4.0f;
+                var importance = PerVertexImportanceWeights.FromWeights(rawWeights)!;
+                var inputs = FaQemInputs.FromPerVertexImportanceWeights(importance);
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.AllowRelaxedFallback = false;
+
+                var targetTris = (source.triangles.Length / 3) * 40 / 100;
+                var report = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetTris },
+                    opts, null, outMesh, null, inputs);
+
+                Assert.IsFalse(report.UsedFaQemRelaxedFallback);
+                Assert.LessOrEqual(report.OutputTriangleCount, targetTris + 2);
+
+                // Verify pointed tip remained anchored within 1 mm.
+                var minTipDist = float.MaxValue;
+                foreach (var v in outMesh.vertices)
+                    minTipDist = Mathf.Min(minTipDist, Vector3.Distance(v, tipPos));
+                Assert.Less(minTipDist, 0.001f, $"Pointed ribbon tip drifted by {minTipDist * 1000f:F2} mm.");
+
+                // Verify zero inverted faces & zero seam cracks along the sharp crease.
+                var srcTopo = AnalyzeRibbonTopology(source);
+                var outTopo = AnalyzeRibbonTopology(outMesh);
+                Assert.AreEqual(0, outTopo.NegativeZTriangles, "Hair mode must not invert faces.");
+                Assert.LessOrEqual(outTopo.GeometricBorderEdges, srcTopo.GeometricBorderEdges,
+                    "Hair mode MoveSeams must keep sharp crease partners welded.");
+
+                // Verify the thin open strip at x = +0.15 survived intact without pinching apart.
+                var stripTris = 0;
+                var ov = outMesh.vertices;
+                var ot = outMesh.triangles;
+                for (var i = 0; i < ot.Length; i += 3)
+                {
+                    if (ov[ot[i]].x > 0.08f) stripTris++;
+                }
+                Assert.GreaterOrEqual(stripTris, 4, "Guarded thin open strip must not break or vanish.");
+
+                // Verify bit-exact FaQemReplay parity with PreserveHairStrands + PerVertexImportanceWeights.
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, opts, faQemInputs: inputs);
+                await plan.WriteAsync(targetTris, replayed);
+                CollectionAssert.AreEqual(outMesh.vertices, replayed.vertices);
+                CollectionAssert.AreEqual(outMesh.triangles, replayed.triangles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(ribbon);
+                Object.DestroyImmediate(thinStrip);
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outMesh);
+                Object.DestroyImmediate(replayed);
+            }
+        }
+
+        [Test]
+        public void PerVertexImportanceWeightsPrioritizesVisibleStrandsAndPartitionsEquality()
+        {
+            var hiddenStrip = BuildThinOpenStrip(segments: 16, offset: new Vector3(-0.10f, 0f, 0f));
+            var visibleStrip = BuildThinOpenStrip(segments: 16, offset: new Vector3(0.10f, 0f, 0f));
+            var source = CombineMeshes(hiddenStrip, visibleStrip);
+            var outMesh = new Mesh();
+            try
+            {
+                var split = hiddenStrip.vertexCount;
+                var rawWeights = new float[source.vertexCount];
+                for (var i = 0; i < source.vertexCount; i++)
+                    rawWeights[i] = i < split ? 0.005f : 15.0f;
+
+                var w1 = PerVertexImportanceWeights.FromWeights(rawWeights)!;
+                // Tiny sub-quantization jitter (< 0.0004) must map to an equal replay-stable key.
+                var jittered = (float[])rawWeights.Clone();
+                jittered[0] += 0.0001f;
+                var w1Jitter = PerVertexImportanceWeights.FromWeights(jittered)!;
+                Assert.AreEqual(w1, w1Jitter);
+                Assert.AreEqual(w1.GetHashCode(), w1Jitter.GetHashCode());
+
+                var changed = (float[])rawWeights.Clone();
+                changed[0] = 2.0f;
+                var w2 = PerVertexImportanceWeights.FromWeights(changed)!;
+                Assert.AreNotEqual(w1, w2);
+
+                var inputs1 = FaQemInputs.FromPerVertexImportanceWeights(w1)!;
+                var inputs2 = inputs1.WithPerVertexImportanceWeights(w2);
+                Assert.AreNotEqual(inputs1, inputs2);
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.AllowRelaxedFallback = false;
+
+                Assert.IsFalse(opts.WithoutProtections().FaQem.PreserveHairStrands,
+                    "WithoutProtections must clear PreserveHairStrands.");
+
+                var targetTris = source.triangles.Length / 3 / 2;
+                MeshSimplifier.Simplify(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetTris },
+                    opts, null, outMesh, null, inputs1);
+
+                var hiddenTris = 0;
+                var visibleTris = 0;
+                var ov = outMesh.vertices;
+                var ot = outMesh.triangles;
+                for (var i = 0; i < ot.Length; i += 3)
+                {
+                    if (ov[ot[i]].x < 0f) hiddenTris++; else visibleTris++;
+                }
+                Assert.Less(hiddenTris, visibleTris,
+                    $"Low-weight occluded strand ({hiddenTris} tris) should simplify much more than high-weight visible strand ({visibleTris} tris).");
+            }
+            finally
+            {
+                Object.DestroyImmediate(hiddenStrip);
+                Object.DestroyImmediate(visibleStrip);
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outMesh);
+            }
+        }
+
+        [Test]
+        public async Task HairStrandModeRespectsVisibleSurfaceAndBorderFloorAcrossPresetsAndReplay()
+        {
+            var visibleRibbon = BuildCreasedPointedRibbon(segments: 18, colsPerSide: 2, offset: Vector3.zero);
+            var hiddenRibbon = BuildCreasedPointedRibbon(segments: 18, colsPerSide: 2, offset: new Vector3(0.20f, 0f, 0f));
+            var source = CombineMeshes(visibleRibbon, hiddenRibbon);
+            var outCons = new Mesh();
+            var outAgg = new Mesh();
+            var outExt = new Mesh();
+            var outUnbounded = new Mesh();
+            var outFallback = new Mesh();
+            var replayed = new Mesh();
+            try
+            {
+                var split = visibleRibbon.vertexCount;
+                var rawWeights = new float[source.vertexCount];
+                for (var i = 0; i < source.vertexCount; i++)
+                    rawWeights[i] = i < split ? 5.0f : 0.005f;
+                var importance = PerVertexImportanceWeights.FromWeights(rawWeights)!;
+                var inputs = FaQemInputs.FromPerVertexImportanceWeights(importance)!;
+
+                MeshSimplifierOptions MakeHairOptions(float maxDev, bool allowFallback = false)
+                {
+                    var o = MeshSimplifierOptions.ExtremeAvatar;
+                    o.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                    o.SkinningProtection.Enabled = false;
+                    o.SkinningProtection.PreserveJointTransitions = false;
+                    o.FaQem.PreserveHairStrands = true;
+                    o.FaQem.MaxSurfaceDeviation = maxDev;
+                    o.FaQem.AllowRelaxedFallback = allowFallback;
+                    return o;
+                }
+
+                var minTarget = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                var rCons = MeshSimplifier.SimplifyWithReport(source, minTarget, MakeHairOptions(0.0005f), null, outCons, null, inputs);
+                var rAgg = MeshSimplifier.SimplifyWithReport(source, minTarget, MakeHairOptions(0.0015f), null, outAgg, null, inputs);
+                var rExt = MeshSimplifier.SimplifyWithReport(source, minTarget, MakeHairOptions(0.0040f), null, outExt, null, inputs);
+                var rUnb = MeshSimplifier.SimplifyWithReport(source, minTarget, MakeHairOptions(0f), null, outUnbounded, null, inputs);
+
+                Assert.Greater(rCons.OutputTriangleCount, rAgg.OutputTriangleCount,
+                    "Tighter Conservative surface deviation must yield a higher Stage 1 hair protection floor than Aggressive.");
+                Assert.Greater(rAgg.OutputTriangleCount, rExt.OutputTriangleCount,
+                    "Aggressive surface deviation must yield a higher Stage 1 hair protection floor than Extreme.");
+                Assert.Greater(rExt.OutputTriangleCount, rUnb.OutputTriangleCount,
+                    "Finite Extreme surface deviation must protect visible hair strands above the unbounded topological floor.");
+
+                // Hidden occluded ribbon (x > 0.1) must simplify much further than the guarded visible ribbon (x < 0.1).
+                int CountSideTris(Mesh m, bool hidden)
+                {
+                    var v = m.vertices; var t = m.triangles; var c = 0;
+                    for (var i = 0; i < t.Length; i += 3)
+                        if (hidden ? v[t[i]].x > 0.1f : v[t[i]].x < 0.1f) c++;
+                    return c;
+                }
+                Assert.Less(CountSideTris(outAgg, hidden: true), CountSideTris(outAgg, hidden: false),
+                    "Occluded inner hair ribbon must remain unconstrained and simplify further than the visible guarded ribbon.");
+
+                // Explicit AllowRelaxedFallback must preserve the exact same Stage 1 protected floor and allow going below it cleanly.
+                var optExtFb = MakeHairOptions(0.0015f, allowFallback: true);
+                var belowTarget = Math.Max(16, rAgg.OutputTriangleCount / 2);
+                var rFb = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = belowTarget },
+                    optExtFb, null, outFallback, null, inputs);
+                Assert.IsTrue(rFb.UsedFaQemRelaxedFallback);
+                Assert.AreEqual(rAgg.OutputTriangleCount, rFb.FaQemProtectedFloorTriangleCount,
+                    "Hair Stage 1 protected floor must be invariant to AllowRelaxedFallback.");
+                Assert.LessOrEqual(rFb.OutputTriangleCount, belowTarget + 2);
+
+                // Bit-exact FaQemReplay parity across both Stage 1 (bounded) and Stage 2 (relaxed fallback).
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, optExtFb, faQemInputs: inputs);
+                foreach (var sample in new[] { rAgg.OutputTriangleCount + 12, belowTarget })
+                {
+                    var fresh = new Mesh();
+                    try
+                    {
+                        MeshSimplifier.Simplify(
+                            source,
+                            new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = sample },
+                            optExtFb, null, fresh, null, inputs);
+                        await plan.WriteAsync(sample, replayed);
+                        CollectionAssert.AreEqual(fresh.vertices, replayed.vertices, $"Hair replay vertex mismatch at {sample}");
+                        CollectionAssert.AreEqual(fresh.triangles, replayed.triangles, $"Hair replay triangle mismatch at {sample}");
+                    }
+                    finally { Object.DestroyImmediate(fresh); }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(visibleRibbon);
+                Object.DestroyImmediate(hiddenRibbon);
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outCons);
+                Object.DestroyImmediate(outAgg);
+                Object.DestroyImmediate(outExt);
+                Object.DestroyImmediate(outUnbounded);
+                Object.DestroyImmediate(outFallback);
+                Object.DestroyImmediate(replayed);
+            }
+        }
+
+        private static Mesh BuildDoubleSidedCurvedCard(int segments = 12, float length = 0.30f, float width = 0.025f)
+        {
+            var front = BuildThinOpenStrip(segments: segments, length: length, width: width);
+            try
+            {
+                var fv = front.vertices;
+                var fu = front.uv;
+                var ft = front.triangles;
+                var vCount = fv.Length;
+                var verts = new Vector3[vCount * 2];
+                var uvs = new Vector2[vCount * 2];
+                var tris = new int[ft.Length * 2];
+                Array.Copy(fv, 0, verts, 0, vCount);
+                Array.Copy(fv, 0, verts, vCount, vCount);
+                Array.Copy(fu, 0, uvs, 0, vCount);
+                for (var i = 0; i < vCount; i++) uvs[vCount + i] = new Vector2(fu[i].x, fu[i].y);
+                Array.Copy(ft, 0, tris, 0, ft.Length);
+                for (var i = 0; i < ft.Length; i += 3)
+                {
+                    // Exact opposite winding on coincident back sheet.
+                    tris[ft.Length + i] = ft[i] + vCount;
+                    tris[ft.Length + i + 1] = ft[i + 2] + vCount;
+                    tris[ft.Length + i + 2] = ft[i + 1] + vCount;
+                }
+                var mesh = new Mesh { name = "DoubleSidedCurvedCard" };
+                mesh.vertices = verts;
+                mesh.uv = uvs;
+                mesh.triangles = tris;
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+            finally { Object.DestroyImmediate(front); }
+        }
+
+        [Test]
+        public async Task BlendShapeDivergingSeamMatchesCountMeasurementAndReplay()
+        {
+            var source = BuildCreasedPointedRibbon(segments: 12, colsPerSide: 2);
+            var outHair = new Mesh();
+            var replayedHair = new Mesh();
+            var outFallback = new Mesh();
+            var replayedFallback = new Mesh();
+            try
+            {
+                // Add a blendshape whose deltas diverge across the center crease seam so FaQemSeamGroups
+                // must lock the seam identically across Simplify, MeasureFaQemCounts, and PrepareFaQemReplayAsync.
+                var verts = source.vertices;
+                var normals = source.normals;
+                var deltaV = new Vector3[verts.Length];
+                for (var i = 0; i < verts.Length; i++)
+                {
+                    if (Mathf.Abs(verts[i].x) < 1e-4f)
+                        deltaV[i] = normals[i].x < 0f ? new Vector3(-0.04f, 0f, 0f) : new Vector3(0.04f, 0f, 0f);
+                }
+                source.AddBlendShapeFrame("DivergeSeam", 100f, deltaV, null, null);
+
+                var hairOpts = MeshSimplifierOptions.ExtremeAvatar;
+                hairOpts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                hairOpts.SkinningProtection.Enabled = false;
+                hairOpts.SkinningProtection.PreserveJointTransitions = false;
+                hairOpts.FaQem.PreserveHairStrands = true;
+                hairOpts.FaQem.AllowRelaxedFallback = false;
+
+                var targetTris = source.triangles.Length / 3 / 2;
+                var hairReport = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = targetTris },
+                    hairOpts, null, outHair);
+                var hairFloorMesh = new Mesh();
+                FaQemCountProfile hairProfile;
+                try
+                {
+                    var hairFloorReport = MeshSimplifier.SimplifyWithReport(
+                        source,
+                        new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 },
+                        hairOpts, null, hairFloorMesh);
+                    hairProfile = MeshSimplifier.MeasureFaQemCounts(source, 0, hairOpts);
+                    Assert.AreEqual(hairFloorReport.FaQemProtectedFloorTriangleCount, hairProfile.ProtectedFloorCount,
+                        "MeasureFaQemCounts must load blendshapes and match Simplify protected floor on diverging seams.");
+                }
+                finally { Object.DestroyImmediate(hairFloorMesh); }
+                Assert.IsTrue(hairProfile.TryGetOutput(targetTris, out var measuredHairOut));
+                Assert.AreEqual(hairReport.OutputTriangleCount, measuredHairOut);
+
+                var hairPlan = await MeshSimplifier.PrepareFaQemReplayAsync(source, hairOpts);
+                await hairPlan.WriteAsync(targetTris, replayedHair);
+                CollectionAssert.AreEqual(outHair.vertices, replayedHair.vertices);
+                CollectionAssert.AreEqual(outHair.triangles, replayedHair.triangles);
+
+                var fbOpts = hairOpts;
+                fbOpts.FaQem.PreserveHairStrands = false;
+                fbOpts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                fbOpts.FaQem.AllowRelaxedFallback = true;
+                var fbTarget = Math.Max(18, source.triangles.Length / 3 / 3);
+                var fbReport = MeshSimplifier.SimplifyWithReport(
+                    source,
+                    new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = fbTarget },
+                    fbOpts, null, outFallback);
+                var fbProfile = MeshSimplifier.MeasureFaQemCounts(source, 0, fbOpts);
+                Assert.AreEqual(fbReport.FaQemProtectedFloorTriangleCount, fbProfile.ProtectedFloorCount);
+                var fbPlan = await MeshSimplifier.PrepareFaQemReplayAsync(source, fbOpts);
+                await fbPlan.WriteAsync(fbTarget, replayedFallback);
+                CollectionAssert.AreEqual(outFallback.vertices, replayedFallback.vertices);
+                CollectionAssert.AreEqual(outFallback.triangles, replayedFallback.triangles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outHair);
+                Object.DestroyImmediate(replayedHair);
+                Object.DestroyImmediate(outFallback);
+                Object.DestroyImmediate(replayedFallback);
+            }
+        }
+
+        [Test]
+        public void DoubleSidedHairCardRetainsOpenBorderProtectionAndStrandGuard()
+        {
+            var source = BuildDoubleSidedCurvedCard(segments: 14, length: 0.32f, width: 0.025f);
+            var outHair = new Mesh();
+            var outUnbounded = new Mesh();
+            try
+            {
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.MaxSurfaceDeviation = 0.0008f;
+                opts.FaQem.AllowRelaxedFallback = false;
+
+                var minTarget = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                var report = MeshSimplifier.SimplifyWithReport(source, minTarget, opts, null, outHair);
+
+                var unboundedOpts = opts;
+                unboundedOpts.FaQem.MaxSurfaceDeviation = 0f;
+                var unboundedReport = MeshSimplifier.SimplifyWithReport(source, minTarget, unboundedOpts, null, outUnbounded);
+
+                // Antiparallel back-to-back perimeter edges must still be recognized as open outer borders
+                // (retaining HairBoundaryQuadrics and WouldBreakStrand rule #1 instead of collapsing to 0 width).
+                Assert.GreaterOrEqual(report.OutputTriangleCount, 8,
+                    "Double-sided hair card must retain its outer silhouette border and not pinch away.");
+                Assert.Greater(report.OutputTriangleCount, unboundedReport.OutputTriangleCount,
+                    "Double-sided curved hair card must enforce HairBoundaryQuadrics along antiparallel outer rims.");
+                Assert.Greater(outHair.bounds.size.x, 0.020f,
+                    "Double-sided hair card must preserve its silhouette width.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outHair);
+                Object.DestroyImmediate(outUnbounded);
+            }
+        }
+
+        [Test]
+        public void MultiPairSeamGroupCollapseDoesNotDiscardSharedExplicitlyProtectedVertex()
+        {
+            // Back-to-back double-sided flap where two coincident seam pairs (q0, p0) and (q1, p1)
+            // share a single explicitly protected apex vertex `v` whose ONLY triangles are (q0, p0, v)
+            // and (p1, q1, v). Each individual pair leaves one triangle on `v`, so only the multi-pair
+            // seam-group check prevents silently discarding `v`.
+            var verts = new[]
+            {
+                // Front sheet (0..3)
+                new Vector3(0f, 0f, 0f),       // 0: q0
+                new Vector3(0.05f, 0f, 0f),    // 1: p0
+                new Vector3(0f, -0.10f, 0f),   // 2: b0
+                new Vector3(0.05f, -0.10f, 0f),// 3: c0
+                // Back sheet (4..7) coincident with front (0..3)
+                new Vector3(0f, 0f, 0f),       // 4: q1
+                new Vector3(0.05f, 0f, 0f),    // 5: p1
+                new Vector3(0f, -0.10f, 0f),   // 6: b1
+                new Vector3(0.05f, -0.10f, 0f),// 7: c1
+                // Shared explicitly protected apex vertex (8)
+                new Vector3(0.025f, 0.04f, 0f),// 8: v (protected)
+            };
+            var uvs = new[]
+            {
+                new Vector2(0f, 0.5f), new Vector2(0.4f, 0.5f), new Vector2(0f, 0f), new Vector2(0.4f, 0f),
+                new Vector2(0.6f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0.6f, 0f), new Vector2(1f, 0f),
+                new Vector2(0.5f, 1f),
+            };
+            var tris = new[]
+            {
+                // Front sheet (+Z)
+                0, 1, 8,
+                0, 2, 1,
+                1, 2, 3,
+                // Back sheet (-Z, exact opposite winding)
+                5, 4, 8,
+                4, 5, 6,
+                5, 7, 6,
+            };
+            var source = new Mesh { name = "SharedProtectedApexSeamGroup" };
+            var outHair = new Mesh();
+            var outFallback = new Mesh();
+            try
+            {
+                source.vertices = verts;
+                source.uv = uvs;
+                source.triangles = tris;
+                source.RecalculateNormals();
+                source.RecalculateBounds();
+
+                var protectedMask = new bool[verts.Length];
+                protectedMask[8] = true;
+                var protection = new ProtectedVertexSelection(protectedMask);
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.MaxSurfaceDeviation = 0f;
+                opts.FaQem.AllowRelaxedFallback = false;
+
+                var minTarget = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                MeshSimplifier.Simplify(source, minTarget, opts, null, outHair, protection);
+                CollectionAssert.Contains(outHair.vertices, verts[8],
+                    "Hair-mode multi-pair seam-group collapse must not discard a shared explicitly protected vertex.");
+
+                opts.FaQem.AllowRelaxedFallback = true;
+                MeshSimplifier.Simplify(source, minTarget, opts, null, outFallback, protection);
+                CollectionAssert.Contains(outFallback.vertices, verts[8],
+                    "Relaxed fallback multi-pair seam-group collapse must not discard a shared explicitly protected vertex.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(outHair);
+                Object.DestroyImmediate(outFallback);
+            }
+        }
+
+        [Test]
+        public void GuardThresholdZeroStillEnforcesHairSurfaceDeviationAndFullSeamGroupStrandGuard()
+        {
+            var ribbon = BuildCreasedPointedRibbon(segments: 14, colsPerSide: 2);
+            var outBoundedZeroThresh = new Mesh();
+            var outUnboundedZeroThresh = new Mesh();
+            var card = BuildDoubleSidedCurvedCard(segments: 10, length: 0.25f, width: 0.02f);
+            var outMixedSeamGuard = new Mesh();
+            try
+            {
+                var visibleWeights = new float[ribbon.vertexCount];
+                for (var i = 0; i < visibleWeights.Length; i++) visibleWeights[i] = 5.0f;
+                var zeroGuardInputs = FaQemInputs.FromPerVertexImportanceWeights(
+                    PerVertexImportanceWeights.FromWeights(visibleWeights, guardThreshold: 0f)!)!;
+
+                var boundedOpts = MeshSimplifierOptions.ExtremeAvatar;
+                boundedOpts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                boundedOpts.SkinningProtection.Enabled = false;
+                boundedOpts.SkinningProtection.PreserveJointTransitions = false;
+                boundedOpts.FaQem.PreserveHairStrands = true;
+                boundedOpts.FaQem.MaxSurfaceDeviation = 0.0008f;
+                boundedOpts.FaQem.AllowRelaxedFallback = false;
+
+                var unboundedOpts = boundedOpts;
+                unboundedOpts.FaQem.MaxSurfaceDeviation = 0f;
+
+                var minTarget = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                var rBounded = MeshSimplifier.SimplifyWithReport(ribbon, minTarget, boundedOpts, null, outBoundedZeroThresh, null, zeroGuardInputs);
+                var rUnbounded = MeshSimplifier.SimplifyWithReport(ribbon, minTarget, unboundedOpts, null, outUnboundedZeroThresh, null, zeroGuardInputs);
+                Assert.Greater(rBounded.OutputTriangleCount, rUnbounded.OutputTriangleCount,
+                    "Setting guardThreshold=0 must disable only strand-break deferral and keep MaxSurfaceDeviation + HairBoundaryQuadrics active.");
+
+                // On a double-sided card where low-index front sheet is marked occluded (0.005)
+                // and high-index coincident back sheet is visible (5.0), the full-group strand guard
+                // must still prevent cross-strip pinching.
+                var half = card.vertexCount / 2;
+                var mixedWeights = new float[card.vertexCount];
+                for (var i = 0; i < card.vertexCount; i++)
+                    mixedWeights[i] = i < half ? 0.005f : 5.0f;
+                var mixedInputs = FaQemInputs.FromPerVertexImportanceWeights(
+                    PerVertexImportanceWeights.FromWeights(mixedWeights)!)!;
+                MeshSimplifier.Simplify(card, minTarget, unboundedOpts, null, outMixedSeamGuard, null, mixedInputs);
+                Assert.Greater(outMixedSeamGuard.bounds.size.x, 0.015f,
+                    "Low-index occluded seam partner must not bypass WouldBreakStrand for a higher-index visible partner.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(ribbon);
+                Object.DestroyImmediate(outBoundedZeroThresh);
+                Object.DestroyImmediate(outUnboundedZeroThresh);
+                Object.DestroyImmediate(card);
+                Object.DestroyImmediate(outMixedSeamGuard);
+            }
+        }
+    }
+}

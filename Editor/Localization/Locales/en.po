@@ -1630,3 +1630,9 @@ msgstr "Undo restores the previous target."
 
 msgid "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."
 msgstr "At protection floor ({0:N0}). Drag the slider lower or enter a smaller number to manually relax protections, or adjust this mesh's protection settings."
+
+msgid "Preserve Hair Strands"
+msgstr "Preserve Hair Strands"
+
+msgid "Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored, prevents strand breaking, welds hair creases and folds cleanly, and prioritizes visible and thin strands."
+msgstr "Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored, prevents strand breaking, welds hair creases and folds cleanly, and prioritizes visible and thin strands."

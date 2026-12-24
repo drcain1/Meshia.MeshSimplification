@@ -44,6 +44,12 @@ namespace MeshiaKai.MeshSimplification
         /// together as synchronized groups while keeping seams closed and protecting true open borders.
         /// </summary>
         public bool AllowWeldedSeamCollapse;
+        /// <summary>
+        /// Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored,
+        /// defers collapses that would pinch or break thin strands, welds hair creases/folds cleanly,
+        /// and applies per-vertex visibility and strand-width importance weights when supplied.
+        /// </summary>
+        public bool PreserveHairStrands;
         /// <summary>Minimum dot product of a surviving face's normals before and after a collapse.</summary>
         [Range(0, 1)] public float MinNormalDot;
         /// <summary>Maximum sampled distance from the original surface, as a fraction of the mesh bounds diagonal. Zero disables this guard.</summary>
@@ -93,7 +99,9 @@ namespace MeshiaKai.MeshSimplification
                    a.NormalWeight == b.NormalWeight && a.AreaWeight == b.AreaWeight &&
                    a.UseInverseAreaWeighting == b.UseInverseAreaWeighting &&
                    a.PreserveAttributeSeams == b.PreserveAttributeSeams &&
-                   a.AllowWeldedSeamCollapse == b.AllowWeldedSeamCollapse && a.MinNormalDot == b.MinNormalDot &&
+                   a.AllowWeldedSeamCollapse == b.AllowWeldedSeamCollapse &&
+                   a.PreserveHairStrands == b.PreserveHairStrands &&
+                   a.MinNormalDot == b.MinNormalDot &&
                    a.MaxSurfaceDeviation == b.MaxSurfaceDeviation && a.ExperimentalUvWeight == b.ExperimentalUvWeight &&
                    a.ExperimentalUvEnabled == b.ExperimentalUvEnabled && a.ExperimentalJointUv == b.ExperimentalJointUv &&
                    a.AllowRelaxedFallback == b.AllowRelaxedFallback;
@@ -106,7 +114,7 @@ namespace MeshiaKai.MeshSimplification
         {
             var a = Effective;
             return HashCode.Combine(
-                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse, a.AllowRelaxedFallback),
+                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse, a.AllowRelaxedFallback, a.PreserveHairStrands),
                 a.UseInverseAreaWeighting, a.PreserveAttributeSeams, a.MinNormalDot, a.MaxSurfaceDeviation, a.ExperimentalUvWeight, a.ExperimentalUvEnabled, a.ExperimentalJointUv);
         }
     }

@@ -96,6 +96,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     .Invoke(button.clickable, new object[] { null, 0 });
                 var protectedOptions = MeshSimplifierOptions.ExtremeAvatar;
                 var hairOptions = protectedOptions;
+                hairOptions.FaQem.PreserveHairStrands = true;
                 if (extreme) hairOptions.FaQem.MaxSurfaceDeviation = .0012f;
                 var geometryOptions = protectedOptions;
                 geometryOptions.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
@@ -174,9 +175,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(SkinningProtectionPolicy.Off, component.Entries[0].Options.SkinningProtection.Policy);
 
                 AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Conservative);
+                var expectedOutfitConservative = MeshSimplifierOptions.ConservativeAvatar;
+                var expectedHairConservative = MeshSimplifierOptions.ConservativeAvatar;
+                expectedHairConservative.FaQem.PreserveHairStrands = true;
+                Assert.AreEqual(expectedOutfitConservative, component.Entries[0].Options);
+                Assert.AreEqual(expectedHairConservative, component.Entries[1].Options);
                 foreach (var entry in component.Entries)
                 {
-                    Assert.AreEqual(MeshSimplifierOptions.ConservativeAvatar, entry.Options);
                     Assert.AreEqual(MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones, entry.PreserveJointTransitionsBones);
                     Assert.AreEqual(7, entry.TargetTriangleCount);
                     Assert.IsTrue(entry.Fixed);

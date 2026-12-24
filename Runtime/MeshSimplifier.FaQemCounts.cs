@@ -122,9 +122,17 @@ namespace MeshiaKai.MeshSimplification
                 {
                     original = MeshDataHelpers.AcquireReadOnlyMeshData(source, useMeshUtility);
                     hasOriginal = true;
-                    // Count and replay preparation never write an output mesh, so skip loading
-                    // and merging blendshape deltas while preserving the deformation-presence check.
-                    blendShapes = new NativeList<BlendShapeData>(0, Unity.Collections.Allocator.Persistent);
+                    var faQem = options.FaQem.Effective;
+                    // Load blendshapes whenever welded seam grouping can run (Stage 1 hair/seam
+                    // modes or Stage 2a/2b fallback) so FaQemSeamGroups locks blendshape-diverging
+                    // seams identically to full Simplify output.
+                    var needBlendShapesForSeams = source.blendShapeCount > 0 &&
+                        !options.AllowUnsafeGeometry &&
+                        faQem.PreserveAttributeSeams &&
+                        (faQem.AllowWeldedSeamCollapse || faQem.PreserveHairStrands || faQem.AllowRelaxedFallback);
+                    blendShapes = needBlendShapesForSeams
+                        ? BlendShapeData.GetMeshBlendShapes(source, Unity.Collections.Allocator.Persistent)
+                        : new NativeList<BlendShapeData>(0, Unity.Collections.Allocator.Persistent);
                     preserve = CopyPreserveBones(bones, Unity.Collections.Allocator.Persistent);
                     simplifier = new MeshSimplifier(Unity.Collections.Allocator.Persistent)
                     {

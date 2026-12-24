@@ -245,10 +245,13 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        readonly float2 PredictFaQemMergedUv(int a, int b, float3 position)
+        readonly float2 PredictFaQemMergedUv(int a, int b, float3 position, bool ignoreBorderPreservation = false)
         {
-            if (PreservedVertexPredicator.IsPreserved(a)) return VertexTexCoord0Buffer[a].xy;
-            if (PreservedVertexPredicator.IsPreserved(b)) return VertexTexCoord0Buffer[b].xy;
+            if (!ignoreBorderPreservation)
+            {
+                if (PreservedVertexPredicator.IsPreserved(a)) return VertexTexCoord0Buffer[a].xy;
+                if (PreservedVertexPredicator.IsPreserved(b)) return VertexTexCoord0Buffer[b].xy;
+            }
             if (Options.UseBarycentricCoordinateInterpolation)
             {
                 // Keep the same triangle traversal and interpolation as MergeVertexAttributeData.
