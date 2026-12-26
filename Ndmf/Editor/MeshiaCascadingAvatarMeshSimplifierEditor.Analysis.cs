@@ -733,7 +733,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             }
                         }
                     }
-                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses, hairWeights));
+                    PerVertexDeviationLimits? fingerLimits = null;
+                    if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry)
+                    {
+                        fingerLimits = FingerDeviationProtection.Calculate(
+                            avatarRoot, renderer, sourceCopy, resolvedOptions);
+                    }
+                    var combinedLimits = PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits);
+                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights));
                 }
                 MeasuredMeshResponse response;
                 if (unsupportedMaskedAlgorithm)

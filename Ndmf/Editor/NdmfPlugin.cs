@@ -434,9 +434,27 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                             layerComputeMask[index] &&
                                             proximityLimits[index] is { HasAnyLimit: true } limits)
                                         {
+                                            var mergedLimits = PerVertexDeviationLimits.CombineMin(
+                                                work.FaQemInputs?.PerVertexDeviationLimits, limits);
                                             work.FaQemInputs = FaQemInputs.Normalize(
-                                                (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(limits));
+                                                (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(mergedLimits));
                                         }
+                                    }
+                                }
+                            }
+                            foreach (var work in works)
+                            {
+                                if (!work.Options.AllowUnsafeGeometry &&
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
+                                {
+                                    var fingerLimits = FingerDeviationProtection.Calculate(
+                                        context.AvatarRootObject, work.Renderer, work.Source, work.Options);
+                                    if (fingerLimits != null)
+                                    {
+                                        var mergedLimits = PerVertexDeviationLimits.CombineMin(
+                                            work.FaQemInputs?.PerVertexDeviationLimits, fingerLimits);
+                                        work.FaQemInputs = FaQemInputs.Normalize(
+                                            (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(mergedLimits));
                                     }
                                 }
                             }

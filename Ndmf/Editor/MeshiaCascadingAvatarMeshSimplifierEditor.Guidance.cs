@@ -1038,6 +1038,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AddInt(Target.enabled ? 1 : 0);
             AddInt(Target.gameObject.activeInHierarchy ? 1 : 0);
             AddInt(avatarRoot.activeInHierarchy ? 1 : 0);
+            var rootScale = avatarRoot.transform.lossyScale;
+            AddInt(Mathf.RoundToInt(rootScale.x * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.y * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.z * 10000f));
+            var animator = avatarRoot.GetComponent<Animator>();
+            AddInt(animator != null && animator.isHuman ? 1 : 0);
+            AddInt(animator != null && animator.avatar != null ? animator.avatar.GetInstanceID() : 0);
 
             using (ListPool<Transform>.Get(out var transforms))
             {

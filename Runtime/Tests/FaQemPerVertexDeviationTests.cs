@@ -360,5 +360,46 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(managedOut);
             }
         }
+
+        [Test]
+        public void CombineMinTakesStricterCapPerVertexAndHandlesNullAndStrictZero()
+        {
+            Assert.IsNull(PerVertexDeviationLimits.CombineMin(null, null));
+
+            var a = PerVertexDeviationLimits.FromNormalizedLimits(new[]
+            {
+                0.0020f,
+                float.PositiveInfinity,
+                0.0005f,
+                1e-6f, // StrictZeroBucket (0f)
+                float.PositiveInfinity,
+            });
+            var b = PerVertexDeviationLimits.FromNormalizedLimits(new[]
+            {
+                0.0004f,
+                0.0010f,
+                0.0030f,
+                0.0002f,
+                float.PositiveInfinity,
+            });
+            Assert.IsNotNull(a);
+            Assert.IsNotNull(b);
+
+            Assert.AreSame(a, PerVertexDeviationLimits.CombineMin(a, null));
+            Assert.AreSame(b, PerVertexDeviationLimits.CombineMin(null, b));
+            Assert.AreSame(a, PerVertexDeviationLimits.CombineMin(a, a));
+
+            var combined = PerVertexDeviationLimits.CombineMin(a, b);
+            Assert.IsNotNull(combined);
+            Assert.AreEqual(4, combined!.ConstrainedCount);
+            Assert.That(combined[0], Is.EqualTo(b![0]).Within(1e-7f));
+            Assert.That(combined[1], Is.EqualTo(b[1]).Within(1e-7f));
+            Assert.That(combined[2], Is.EqualTo(a![2]).Within(1e-7f));
+            Assert.AreEqual(0f, combined[3], "StrictZeroBucket must beat any positive finite cap.");
+            Assert.IsTrue(float.IsPositiveInfinity(combined[4]));
+
+            var shortTable = PerVertexDeviationLimits.FromNormalizedLimits(new[] { 0.001f });
+            Assert.Throws<System.ArgumentException>(() => PerVertexDeviationLimits.CombineMin(a, shortTable));
+        }
     }
 }

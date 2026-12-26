@@ -125,6 +125,46 @@ namespace MeshiaKai.MeshSimplification
             return FromNormalizedLimits(normalizedLimits.AsSpan());
         }
 
+        /// <summary>
+        /// Combines two per-vertex deviation tables by taking the stricter (minimum) cap at every vertex.
+        /// Returns <see langword="null"/> when neither table constrains any vertex.
+        /// </summary>
+        public static PerVertexDeviationLimits? CombineMin(PerVertexDeviationLimits? first, PerVertexDeviationLimits? second)
+        {
+            if (first == null || !first.HasAnyLimit) return second != null && second.HasAnyLimit ? second : null;
+            if (second == null || !second.HasAnyLimit) return first;
+            if (first.Length != second.Length)
+            {
+                throw new ArgumentException(
+                    $"Cannot combine per-vertex deviation limits of different lengths ({first.Length} vs {second.Length}).");
+            }
+
+            var length = first.Length;
+            var merged = new ushort[length];
+            var constrainedCount = 0;
+            var sameAsFirst = true;
+            var sameAsSecond = true;
+            for (var i = 0; i < length; i++)
+            {
+                var qa = first.quantizedLimits[i];
+                var qb = second.quantizedLimits[i];
+                ushort q;
+                if (qa == 0) q = qb;
+                else if (qb == 0) q = qa;
+                else if (qa == StrictZeroBucket || qb == StrictZeroBucket) q = StrictZeroBucket;
+                else q = qa <= qb ? qa : qb;
+                merged[i] = q;
+                if (q != 0) constrainedCount++;
+                if (q != qa) sameAsFirst = false;
+                if (q != qb) sameAsSecond = false;
+            }
+
+            if (constrainedCount == 0) return null;
+            if (sameAsFirst) return first;
+            if (sameAsSecond) return second;
+            return new PerVertexDeviationLimits(merged, constrainedCount);
+        }
+
         internal void Validate(int vertexCount)
         {
             if (Length != vertexCount)

@@ -212,6 +212,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             prepared.LayerDeviationLimits != null && i < prepared.LayerDeviationLimits.Length
                             ? prepared.LayerDeviationLimits[i]
                             : null;
+                        var fingerAvatarRoot = renderers[i] != null ? context.GetAvatarRoot(renderers[i].gameObject) : null;
+                        var fingerLimits = !setting.Options.AllowUnsafeGeometry
+                            ? FingerDeviationProtection.Calculate(
+                                fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options, context)
+                            : null;
+                        var combinedLimits = PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits);
                         var sampledPoses = !setting.Options.AllowUnsafeGeometry &&
                             (needPoseMask[i] || needHairMask[i]) &&
                             prepared.SampledPoses != null && i < prepared.SampledPoses.Length
@@ -221,7 +227,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             prepared.HairImportanceWeights != null && i < prepared.HairImportanceWeights.Length
                             ? prepared.HairImportanceWeights[i]
                             : null;
-                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, layerLimits, sampledPoses, hairWeights));
+                        setting.FaQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights));
                     }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&
