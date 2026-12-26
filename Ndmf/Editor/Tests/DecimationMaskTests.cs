@@ -2582,7 +2582,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
         [Test]
         public void ShouldNotInvalidateClothingBoneMappingOnUnrelatedHierarchyChanges()
         {
-            var avatar = new GameObject("HierarchyStableAvatar");
+            var avatar = new GameObject("HierarchyStableAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
             var armature = new GameObject("Armature");
             var hips = new GameObject("Hips");
             var outfit = new GameObject("Outfit");

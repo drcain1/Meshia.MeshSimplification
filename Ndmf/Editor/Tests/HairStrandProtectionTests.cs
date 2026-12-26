@@ -703,6 +703,306 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(avatar);
             }
         }
+
+        [Test]
+        public void LongThinHairCardOrphanVertexAndParallelAdjacentOccluderAreAccurate()
+        {
+            var root = new GameObject("HairExactMathAndOcclusionTest");
+            Mesh? thinCardMesh = null;
+            Mesh? cleanOccludedMesh = null;
+            Mesh? orphanOccludedMesh = null;
+            Mesh? boxMesh = null;
+            Mesh? centerCardMesh = null;
+            Mesh? frontCardMesh = null;
+            Mesh? backCardMesh = null;
+            try
+            {
+                // 1. Exact counterexample: 0.3 mm x 100 mm right triangle where 5x5 centroids all miss Radius=6mm.
+                // Exact intersection area is ~1.745 mm^2 -> width ~0.145 mm -> full MaxThinWeight (30x), NOT ~8x.
+                thinCardMesh = new Mesh
+                {
+                    name = "LongThinRightTri",
+                    vertices = new[] { new Vector3(0f, 0f, 0f), new Vector3(0.0003f, 0f, 0f), new Vector3(0f, 0.1f, 0f) },
+                    triangles = new[] { 0, 1, 2 },
+                };
+                thinCardMesh.RecalculateNormals();
+                var thinGo = new GameObject("ThinCard");
+                thinGo.transform.SetParent(root.transform, false);
+                thinGo.AddComponent<MeshFilter>().sharedMesh = thinCardMesh;
+                var thinR = thinGo.AddComponent<MeshRenderer>();
+                var thinWeights = HairStrandProtection.Calculate(
+                    new Renderer[] { thinR }, new[] { thinCardMesh }, new[] { true })[0];
+                Assert.IsNotNull(thinWeights);
+                Assert.GreaterOrEqual(thinWeights![0], 25f,
+                    $"Long narrow 0.3 mm x 100 mm card corner must receive near-MaxThinWeight (~30), got {thinWeights[0]:F2}.");
+
+                // 2. Orphan vertex 10m away (e.g. retained by AAO cut) must NOT inflate bounds / ruin depth resolution.
+                cleanOccludedMesh = BuildStripMesh("CleanInner", width: 0.008f, height: 0.06f, segY: 6, center: Vector3.zero);
+                orphanOccludedMesh = Object.Instantiate(cleanOccludedMesh);
+                var vertsWithOrphan = orphanOccludedMesh.vertices.Append(new Vector3(10f, 0f, 0f)).ToArray();
+                orphanOccludedMesh.vertices = vertsWithOrphan;
+                boxMesh = BuildClosedBoxOccluder("Box10cm", center: Vector3.zero, size: new Vector3(0.14f, 0.14f, 0.14f));
+
+                var cleanGo = new GameObject("CleanInner"); cleanGo.transform.SetParent(root.transform, false);
+                cleanGo.AddComponent<MeshFilter>().sharedMesh = cleanOccludedMesh;
+                var cleanR = cleanGo.AddComponent<MeshRenderer>();
+                var orphanGo = new GameObject("OrphanInner"); orphanGo.transform.SetParent(root.transform, false);
+                orphanGo.AddComponent<MeshFilter>().sharedMesh = orphanOccludedMesh;
+                var orphanR = orphanGo.AddComponent<MeshRenderer>();
+                var boxGo = new GameObject("Box"); boxGo.transform.SetParent(root.transform, false);
+                boxGo.AddComponent<MeshFilter>().sharedMesh = boxMesh;
+                var boxR = boxGo.AddComponent<MeshRenderer>();
+
+                var wClean = HairStrandProtection.Calculate(
+                    new Renderer[] { cleanR, boxR }, new[] { cleanOccludedMesh, boxMesh }, new[] { true, false })[0]!;
+                var wOrphan = HairStrandProtection.Calculate(
+                    new Renderer[] { orphanR, boxR }, new[] { orphanOccludedMesh, boxMesh }, new[] { true, false })[0]!;
+                for (var i = 0; i < wClean.Length; i++)
+                {
+                    Assert.AreEqual(wClean[i], wOrphan[i], 1e-4f,
+                        $"Orphan vertex 10m away must not degrade visibility weights (vertex {i}).");
+                }
+
+                // 3. Parallel adjacent opaque cards at z = +/-0.002 m (strict 3D AABBs do NOT intersect z = 0)
+                // must still occlude the sandwiched inner card.
+                centerCardMesh = BuildGridMesh("Sandwiched", width: 0.04f, height: 0.04f, segX: 4, segY: 4, center: Vector3.zero);
+                frontCardMesh = BuildGridMesh("FrontCard", width: 0.12f, height: 0.12f, segX: 2, segY: 2, center: new Vector3(0f, 0f, 0.002f));
+                backCardMesh = BuildGridMesh("BackCard", width: 0.12f, height: 0.12f, segX: 2, segY: 2, center: new Vector3(0f, 0f, -0.002f));
+                var cGo = new GameObject("Center"); cGo.transform.SetParent(root.transform, false);
+                cGo.AddComponent<MeshFilter>().sharedMesh = centerCardMesh; var cR = cGo.AddComponent<MeshRenderer>();
+                var fGo = new GameObject("Front"); fGo.transform.SetParent(root.transform, false);
+                fGo.AddComponent<MeshFilter>().sharedMesh = frontCardMesh; var fR = fGo.AddComponent<MeshRenderer>();
+                var bGo = new GameObject("Back"); bGo.transform.SetParent(root.transform, false);
+                bGo.AddComponent<MeshFilter>().sharedMesh = backCardMesh; var bR = bGo.AddComponent<MeshRenderer>();
+
+                var wUnoccluded = HairStrandProtection.Calculate(
+                    new Renderer[] { cR }, new[] { centerCardMesh }, new[] { true })[0]!;
+                var wSandwiched = HairStrandProtection.Calculate(
+                    new Renderer[] { cR, fR, bR }, new[] { centerCardMesh, frontCardMesh, backCardMesh }, new[] { true, false, false })[0]!;
+                float Mean(PerVertexImportanceWeights w) { var s = 0f; for (var i = 0; i < w.Length; i++) s += w[i]; return s / w.Length; }
+                Assert.Less(Mean(wSandwiched), Mean(wUnoccluded) * 0.25f,
+                    $"Parallel adjacent opaque cards at z=+/-2mm must occlude sandwiched inner card (unoccluded={Mean(wUnoccluded):F3}, sandwiched={Mean(wSandwiched):F3}).");
+            }
+            finally
+            {
+                if (thinCardMesh != null) Object.DestroyImmediate(thinCardMesh);
+                if (cleanOccludedMesh != null) Object.DestroyImmediate(cleanOccludedMesh);
+                if (orphanOccludedMesh != null) Object.DestroyImmediate(orphanOccludedMesh);
+                if (boxMesh != null) Object.DestroyImmediate(boxMesh);
+                if (centerCardMesh != null) Object.DestroyImmediate(centerCardMesh);
+                if (frontCardMesh != null) Object.DestroyImmediate(frontCardMesh);
+                if (backCardMesh != null) Object.DestroyImmediate(backCardMesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void OverlappingSwingingChainsAreOrderIndependentAndUnassignedDynamicBoneIsIgnored()
+        {
+            var root = new GameObject("OverlappingChainsRoot");
+            var hairRoot = new GameObject("HairRoot").transform; hairRoot.SetParent(root.transform, false);
+            var left = new GameObject("Left").transform; left.SetParent(hairRoot, false); left.localPosition = new Vector3(-0.05f, -0.05f, 0f);
+            var leftTip = new GameObject("LeftTip").transform; leftTip.SetParent(left, false); leftTip.localPosition = new Vector3(0f, -0.10f, 0f);
+            var right = new GameObject("Right").transform; right.SetParent(hairRoot, false); right.localPosition = new Vector3(0.05f, -0.05f, 0f);
+            var rightTip = new GameObject("RightTip").transform; rightTip.SetParent(right, false); rightTip.localPosition = new Vector3(0f, -0.10f, 0f);
+
+            Mesh? mesh = null;
+            try
+            {
+                var meshGo = new GameObject("SymHair"); meshGo.transform.SetParent(root.transform, false);
+                var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
+                mesh = BuildStripMesh("SymHairMesh", 0.04f, 0.10f, 4, Vector3.zero);
+                var bones = new[] { hairRoot, left, right };
+                mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * meshGo.transform.localToWorldMatrix).ToArray();
+                mesh.boneWeights = Enumerable.Range(0, mesh.vertexCount)
+                    .Select(i => new BoneWeight { boneIndex0 = i % 3, weight0 = 1f }).ToArray();
+                smr.bones = bones;
+                smr.sharedMesh = mesh;
+
+                // 1. Unassigned DynamicBone (m_Root == null, m_Roots empty) must NOT curl the hierarchy.
+                var dyn = root.AddComponent<DynamicBone>();
+                Assert.IsNull(HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true),
+                    "Unassigned DynamicBone with null m_Root and empty m_Roots must not fall back to comp.transform.");
+                Object.DestroyImmediate(dyn);
+
+                // 2. Overlapping PhysBones sharing HairRoot with complementary ignore lists must curl BOTH
+                // Left and Right, keep shared HairRoot stationary, and be invariant to component order.
+                var pbA = hairRoot.gameObject.AddComponent<VRCPhysBone>();
+                pbA.rootTransform = hairRoot;
+                pbA.ignoreTransforms.Add(right);
+                var pbB = hairRoot.gameObject.AddComponent<VRCPhysBone>();
+                pbB.rootTransform = hairRoot;
+                pbB.ignoreTransforms.Add(left);
+                // Also attach a PhysBone with a NaN endpointPosition to confirm non-finite endpoints cannot poison valid chains.
+                var pbBad = root.AddComponent<VRCPhysBone>();
+                pbBad.rootTransform = leftTip;
+                pbBad.endpointPosition = new Vector3(float.NaN, 0f, 0f);
+
+                var snapOrderAB = HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true);
+                Assert.IsNotNull(snapOrderAB);
+                var poseAB = snapOrderAB!.BuildForRenderer(smr, mesh, maxPoses: 1, swingingOnly: true);
+                Assert.IsNotNull(poseAB);
+
+                bool IsIdentity(float4x4 m) =>
+                    math.lengthsq(m.c0 - float4x4.identity.c0) + math.lengthsq(m.c1 - float4x4.identity.c1) +
+                    math.lengthsq(m.c2 - float4x4.identity.c2) + math.lengthsq(m.c3 - float4x4.identity.c3) < 1e-4f;
+                Assert.IsTrue(IsIdentity(poseAB!.GetMatrix(0, 0)), "Shared multi-branch HairRoot must stay stationary.");
+                Assert.IsFalse(IsIdentity(poseAB.GetMatrix(0, 1)), "Left branch must curl.");
+                Assert.IsFalse(IsIdentity(poseAB.GetMatrix(0, 2)), "Right branch must curl even when second PhysBone shares HairRoot.");
+
+                // Swap component order (B before A) -> bit-identical SampledPoseData.
+                pbA.ignoreTransforms.Clear(); pbA.ignoreTransforms.Add(left);
+                pbB.ignoreTransforms.Clear(); pbB.ignoreTransforms.Add(right);
+                var snapOrderBA = HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true);
+                var poseBA = snapOrderBA!.BuildForRenderer(smr, mesh, maxPoses: 1, swingingOnly: true);
+                Assert.AreEqual(poseAB, poseBA, "Overlapping swinging chain sampling must be independent of component order.");
+
+                // 3. Zero-scale avatarRoot must safely return null instead of degenerate zero matrices.
+                root.transform.localScale = Vector3.zero;
+                Assert.IsNull(HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true));
+            }
+            finally
+            {
+                if (mesh != null) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void InactiveAvatarRootKeepsRelativeActivityAndPoseSignatureDetectsHolderToggle()
+        {
+            var root = new GameObject("InactiveAvatarSignatureTest");
+            var hairGo = new GameObject("Hair"); hairGo.transform.SetParent(root.transform, false);
+            var hairMesh = BuildStripMesh("HairMesh", 0.02f, 0.1f, 4, Vector3.zero);
+            hairGo.AddComponent<MeshFilter>().sharedMesh = hairMesh;
+            var hairR = hairGo.AddComponent<MeshRenderer>();
+            var mat = new Material(Shader.Find("Standard"));
+            hairR.sharedMaterial = mat;
+
+            var pbHolder = new GameObject("PhysBoneHolder"); pbHolder.transform.SetParent(root.transform, false);
+            var strand = new GameObject("Strand").transform; strand.SetParent(root.transform, false);
+            var tip = new GameObject("Tip").transform; tip.SetParent(strand, false); tip.localPosition = Vector3.down * 0.1f;
+            var pb = pbHolder.AddComponent<VRCPhysBone>();
+            pb.rootTransform = strand;
+
+            // Also test disabled sibling Cascading component does not throw on GetOwnedRenderers().
+            var c1Go = new GameObject("Cascading1"); c1Go.transform.SetParent(root.transform, false);
+            var c2Go = new GameObject("Cascading2"); c2Go.transform.SetParent(root.transform, false);
+            var c1 = c1Go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            var c2 = c2Go.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            c2.enabled = false;
+            try
+            {
+                Assert.DoesNotThrow(() => c1.RefreshEntries(),
+                    "Disabled sibling MeshiaCascadingAvatarMeshSimplifier must not block active sibling GetOwnedRenderers().");
+                Assert.DoesNotThrow(() => c2.RefreshEntries(),
+                    "Refreshing a disabled sibling MeshiaCascadingAvatarMeshSimplifier must not throw a multiple-component exception.");
+
+                // Inactive avatar root: relative activity remains true, and material _Cull changes still invalidate signature.
+                root.SetActive(false);
+                Assert.IsFalse(hairGo.activeInHierarchy);
+                Assert.IsTrue(RendererUtility.IsActiveRelativeToRoot(hairGo, root));
+                var sigOpaque = HairStrandProtection.ComputeOccluderDependencySignature(root);
+                mat.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Front);
+                var sigFrontCulled = HairStrandProtection.ComputeOccluderDependencySignature(root);
+                Assert.AreNotEqual(sigOpaque, sigFrontCulled,
+                    "Hair occluder dependency signature must detect material _Cull changes even when avatarRoot is inactive.");
+
+                // Disabling an empty PhysBone holder GO (no Renderer) must change the pose dependency signature.
+                var poseBefore = HumanoidPoseSampler.ComputePoseDependencySignature(root, includeHumanoid: false, includeSwinging: true);
+                pbHolder.SetActive(false);
+                var poseAfter = HumanoidPoseSampler.ComputePoseDependencySignature(root, includeHumanoid: false, includeSwinging: true);
+                Assert.AreNotEqual(poseBefore, poseAfter,
+                    "Pose dependency signature must invalidate when a non-renderer PhysBone holder GameObject is disabled.");
+
+                // Moving an unweighted PhysBone tip without Undo must invalidate the pose dependency signature.
+                pbHolder.SetActive(true);
+                var poseBeforeTipMove = HumanoidPoseSampler.ComputePoseDependencySignature(root, includeHumanoid: false, includeSwinging: true);
+                tip.localPosition = new Vector3(0.1f, 0f, 0f);
+                var poseAfterTipMove = HumanoidPoseSampler.ComputePoseDependencySignature(root, includeHumanoid: false, includeSwinging: true);
+                Assert.AreNotEqual(poseBeforeTipMove, poseAfterTipMove,
+                    "Pose dependency signature must invalidate when an unweighted swinging tip moves.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(mat);
+                Object.DestroyImmediate(hairMesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void EqualLengthEndpointsNestedIgnoredRootsAndInPlaceBoneRotationAreDeterministicAndTracked()
+        {
+            var root = new GameObject("Round2DeterminismRoot");
+            var leaf = new GameObject("Leaf").transform; leaf.SetParent(root.transform, false);
+            var boneA = new GameObject("BoneA").transform; boneA.SetParent(root.transform, false);
+            var boneATip = new GameObject("BoneATip").transform; boneATip.SetParent(boneA, false); boneATip.localPosition = new Vector3(0f, -0.1f, 0f);
+            var boneB = new GameObject("BoneB").transform; boneB.SetParent(boneA, false); boneB.localPosition = new Vector3(0.05f, 0f, 0f);
+            var boneBTip = new GameObject("BoneBTip").transform; boneBTip.SetParent(boneB, false); boneBTip.localPosition = new Vector3(0.1f, 0f, 0f);
+            var holder = new GameObject("PBHolder"); holder.transform.SetParent(root.transform, false);
+
+            Mesh? mesh = null;
+            try
+            {
+                var meshGo = new GameObject("SkinHair"); meshGo.transform.SetParent(root.transform, false);
+                var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
+                mesh = BuildStripMesh("SkinHairMesh", 0.04f, 0.1f, 4, Vector3.zero);
+                var delta = new Vector3[mesh.vertexCount];
+                delta[0] = new Vector3(0f, 0f, 0.02f);
+                mesh.AddBlendShapeFrame("Deform", 100f, delta, null, null);
+                var bones = new[] { root.transform, leaf, boneA, boneB };
+                mesh.bindposes = bones.Select(b => b.worldToLocalMatrix * meshGo.transform.localToWorldMatrix).ToArray();
+                mesh.boneWeights = Enumerable.Range(0, mesh.vertexCount)
+                    .Select(i => new BoneWeight { boneIndex0 = i % bones.Length, weight0 = 1f }).ToArray();
+                smr.bones = bones;
+                smr.sharedMesh = mesh;
+
+                // 1. Equal-length conflicting endpoints + nested independent roots (A ignoring B, B below A)
+                // must produce identical SampledPoseData regardless of component enumeration order.
+                var ep1 = holder.AddComponent<VRCPhysBone>(); ep1.rootTransform = leaf; ep1.endpointPosition = new Vector3(0.1f, 0f, 0f);
+                var ep2 = holder.AddComponent<VRCPhysBone>(); ep2.rootTransform = leaf; ep2.endpointPosition = new Vector3(0f, 0.1f, 0f);
+                var pbA = holder.AddComponent<VRCPhysBone>(); pbA.rootTransform = boneA; pbA.ignoreTransforms.Add(boneB);
+                var pbB = holder.AddComponent<VRCPhysBone>(); pbB.rootTransform = boneB;
+
+                var poseOrder1 = HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true)!
+                    .BuildForRenderer(smr, mesh, maxPoses: 2, swingingOnly: true);
+                Assert.IsNotNull(poseOrder1);
+
+                // Reverse component order on the holder.
+                Object.DestroyImmediate(ep1); Object.DestroyImmediate(ep2); Object.DestroyImmediate(pbA); Object.DestroyImmediate(pbB);
+                var pbB2 = holder.AddComponent<VRCPhysBone>(); pbB2.rootTransform = boneB;
+                var pbA2 = holder.AddComponent<VRCPhysBone>(); pbA2.rootTransform = boneA; pbA2.ignoreTransforms.Add(boneB);
+                var ep2b = holder.AddComponent<VRCPhysBone>(); ep2b.rootTransform = leaf; ep2b.endpointPosition = new Vector3(0f, 0.1f, 0f);
+                var ep1b = holder.AddComponent<VRCPhysBone>(); ep1b.rootTransform = leaf; ep1b.endpointPosition = new Vector3(0.1f, 0f, 0f);
+
+                var poseOrder2 = HumanoidPoseSampler.Capture(root, includeHumanoid: false, includeSwinging: true)!
+                    .BuildForRenderer(smr, mesh, maxPoses: 2, swingingOnly: true);
+                Assert.AreEqual(poseOrder1, poseOrder2,
+                    "Equal-length endpoints and nested ignored independent roots must produce identical SampledPoseData in any component order.");
+
+                // 2. Rotating an occluder bone in place (fixed pivot position) must invalidate hair occluder signature.
+                var sigBeforeRot = HairStrandProtection.ComputeOccluderDependencySignature(root);
+                boneA.localRotation = Quaternion.Euler(0f, 45f, 0f);
+                var sigAfterRot = HairStrandProtection.ComputeOccluderDependencySignature(root);
+                Assert.AreNotEqual(sigBeforeRot, sigAfterRot,
+                    "Hair occluder dependency signature must detect stationary-pivot bone rotation.");
+
+                // 3. Inactive hair target blendshape change must invalidate signature when passed in targetHairRenderers.
+                meshGo.SetActive(false);
+                var hairTargets = new HashSet<Renderer> { smr };
+                var sigBeforeBs = HairStrandProtection.ComputeOccluderDependencySignature(root, null, hairTargets);
+                smr.SetBlendShapeWeight(0, 75f);
+                var sigAfterBs = HairStrandProtection.ComputeOccluderDependencySignature(root, null, hairTargets);
+                Assert.AreNotEqual(sigBeforeBs, sigAfterBs,
+                    "Hair dependency signature must detect blendshape edits on inactive hair targets.");
+            }
+            finally
+            {
+                if (mesh != null) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
     }
 }
 #endif

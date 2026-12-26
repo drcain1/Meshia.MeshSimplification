@@ -55,6 +55,105 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             MeshSimplificationTarget target, MeshSimplifierOptions options, ComputeContext? context = null)
             => new(input, Supports(target, options) ? prepare?.Invoke(renderer, input, context) : null);
 
+        internal static int GetScopeDepth(Transform? scopeOrigin)
+        {
+            var depth = 0;
+            for (var t = scopeOrigin; t != null; t = t.parent) depth++;
+            return depth;
+        }
+
+        /// <summary>
+        /// Resolves a sibling renderer's effective simplifier (target, options) using the same precedence
+        /// as <see cref="NdmfPlugin"/> (enabled standalone <c>MeshiaMeshSimplifier</c> first, then enabled
+        /// <c>MeshiaCascadingAvatarMeshSimplifier</c> entries ordered deepest-scope-first; untargeted
+        /// siblings fall back to default FA-QEM). When <paramref name="context"/> is supplied, observes
+        /// relevant simplifier components so mixed standalone/cascading previews stay in parity with builds.
+        /// </summary>
+        internal static (MeshSimplificationTarget Target, MeshSimplifierOptions Options) ResolveEffectiveSiblingConfig(
+            GameObject? avatarRoot,
+            Renderer sibling,
+            Mesh rawSiblingMesh,
+            ComputeContext? context = null)
+        {
+            if (sibling != null)
+            {
+                var standalone = context != null
+                    ? context.GetComponent<MeshiaMeshSimplifier>(sibling.gameObject)
+                    : sibling.GetComponent<MeshiaMeshSimplifier>();
+                if (standalone != null)
+                {
+                    var standaloneEnabled = context != null
+                        ? context.ActiveAndEnabled(standalone)
+                        : standalone.enabled;
+                    var isEditorOnly = context != null
+                        ? Preview.MeshiaMeshSimplifierPreviewBase<Preview.MeshiaMeshSimplifierPreview>.IsEditorOnlyObserved(context, standalone.gameObject)
+                        : RendererUtility.IsEditorOnlyInHierarchy(standalone.gameObject);
+                    if (standaloneEnabled && !isEditorOnly)
+                    {
+                        if (context != null)
+                        {
+                            var t = context.Observe(standalone, s => s != null ? s.target : default, (x, y) => x == y);
+                            var o = context.Observe(standalone, s => s != null ? s.options : MeshSimplifierOptions.Default, (x, y) => x == y);
+                            return (t, o);
+                        }
+                        return (standalone.target, standalone.options);
+                    }
+                }
+            }
+
+#if ENABLE_MODULAR_AVATAR
+            if (avatarRoot != null && sibling != null)
+            {
+                var cascadings = context != null
+                    ? context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(avatarRoot, true)
+                    : avatarRoot.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true);
+                if (cascadings.Length > 0)
+                {
+                    MeshiaCascadingAvatarMeshSimplifier? bestComp = null;
+                    MeshiaCascadingAvatarMeshSimplifierRendererEntry? bestEntry = null;
+                    var bestDepth = -1;
+                    for (var i = 0; i < cascadings.Length; i++)
+                    {
+                        var cascading = cascadings[i];
+                        if (cascading == null) continue;
+                        var enabled = context != null
+                            ? context.ActiveAndEnabled(cascading)
+                            : cascading.enabled;
+                        var isEditorOnly = context != null
+                            ? Preview.MeshiaMeshSimplifierPreviewBase<Preview.MeshiaMeshSimplifierPreview>.IsEditorOnlyObserved(context, cascading.gameObject)
+                            : RendererUtility.IsEditorOnlyInHierarchy(cascading.gameObject);
+                        if (!enabled || isEditorOnly) continue;
+                        if (context != null) context.Observe(cascading);
+                        var depth = GetScopeDepth(cascading.transform.parent);
+                        if (depth <= bestDepth) continue;
+                        for (var e = 0; e < cascading.Entries.Count; e++)
+                        {
+                            var entry = cascading.Entries[e];
+                            if (!entry.Enabled || !entry.IsValid(cascading)) continue;
+                            if (entry.GetTargetRenderer(cascading) != sibling) continue;
+                            bestComp = cascading;
+                            bestEntry = entry;
+                            bestDepth = depth;
+                            break;
+                        }
+                    }
+                    if (bestComp != null && bestEntry != null)
+                    {
+                        return (bestEntry.CreateTarget(rawSiblingMesh.GetTriangleCount()), bestEntry.Options);
+                    }
+                }
+            }
+#endif
+
+            return (
+                new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = rawSiblingMesh.GetTriangleCount(),
+                },
+                MeshSimplifierOptions.Default);
+        }
+
         internal static int PreparedTriangleCount(Renderer renderer, Mesh input,
             MeshSimplificationTarget target, MeshSimplifierOptions options,
             (ulong H1, ulong H2)? contentFingerprint = null)

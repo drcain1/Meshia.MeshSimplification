@@ -344,7 +344,7 @@ namespace MeshiaKai.MeshSimplification
                 Options = options;
                 this.protection = protection;
                 this.faQemInputs = FaQemInputs.Normalize(faQemInputs);
-                this.activeBlendShapeDeltaHash = this.faQemInputs?.ActiveBlendShapes != null ? activeBlendShapeDeltaHash : 0UL;
+                this.activeBlendShapeDeltaHash = activeBlendShapeDeltaHash;
 
                 // PreserveBorderEdgesBoneIndices is never read when PreserveBorderEdges or
                 // AllowUnsafeGeometry is true, and otherwise only IsSet(bone) is tested

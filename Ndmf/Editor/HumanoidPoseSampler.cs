@@ -25,6 +25,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal FieldInfo? Roots;
             internal FieldInfo? Ignored;
             internal FieldInfo? EndpointPosition;
+            internal bool DefaultRootToComponentTransform;
         }
 
         private static readonly Dictionary<Type, SwingingFields?> SwingingFieldsByType = new();
@@ -44,6 +45,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         Root = t.GetField("rootTransform"),
                         Ignored = t.GetField("ignoreTransforms"),
                         EndpointPosition = t.GetField("endpointPosition"),
+                        DefaultRootToComponentTransform = true,
                     };
                 }
                 else if (string.Equals(t.Name, "DynamicBone", StringComparison.Ordinal))
@@ -53,6 +55,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         Root = t.GetField("m_Root"),
                         Roots = t.GetField("m_Roots"),
                         Ignored = t.GetField("m_Exclusions"),
+                        DefaultRootToComponentTransform = false,
                     };
                 }
             }
@@ -256,9 +259,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (avatarRoot == null || (!includeHumanoid && !includeSwinging)) return null;
 
             var rootTransform = avatarRoot.transform;
+            var rootScale = rootTransform.lossyScale;
+            var rootScaleVol = Mathf.Abs(rootScale.x * rootScale.y * rootScale.z);
+            if (!float.IsFinite(rootScaleVol) || rootScaleVol <= 1e-12f) return null;
+
             var neededTransforms = new HashSet<Transform> { rootTransform };
             var trackedBones = new List<Transform>(64);
             var trackedSet = new HashSet<Transform>();
+            var humanoidBoneSet = new HashSet<Transform>();
 
             void AddNeededAncestors(Transform bone)
             {
@@ -294,6 +302,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         {
                             var bone = animator.GetBoneTransform((HumanBodyBones)i);
                             if (bone == null || !bone.IsChildOf(rootTransform)) continue;
+                            humanoidBoneSet.Add(bone);
                             TrackWithAncestors(bone);
                             humanCount++;
                         }
@@ -320,14 +329,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             // Ensure Modular Avatar MergeArmature target bones (and their ancestors) are present
             // in the mirror so unmerged prefab PhysBones follow their mapped humanoid parents during Preview.
+            // Use a worklist so transitive MergeArmature chains are fully resolved.
             var maReparentPairs = new List<(Transform Orig, Transform Mapped)>();
             if (clothingBoneMap.Count > 0)
             {
-                var snapshotNeeded = new List<Transform>(neededTransforms);
-                for (var i = 0; i < snapshotNeeded.Count; i++)
+                var pending = new Queue<Transform>(neededTransforms);
+                var processed = new HashSet<Transform>();
+                while (pending.Count > 0)
                 {
-                    var orig = snapshotNeeded[i];
-                    if (orig == rootTransform) continue;
+                    var orig = pending.Dequeue();
+                    if (orig == rootTransform || !processed.Add(orig)) continue;
 #if ENABLE_MODULAR_AVATAR
                     var mapped = AutomaticJointProtection.ResolveMappedBone(orig, clothingBoneMap);
 #else
@@ -335,7 +346,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 #endif
                     if (mapped != null && mapped != orig && mapped.IsChildOf(rootTransform))
                     {
-                        AddNeededAncestors(mapped);
+                        for (var t = mapped; t != null && neededTransforms.Add(t); t = t.parent)
+                        {
+                            pending.Enqueue(t);
+                            if (t == rootTransform) break;
+                        }
                         maReparentPairs.Add((orig, mapped));
                     }
                 }
@@ -347,11 +362,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             var avatarWorldToLocal = rootTransform.worldToLocalMatrix;
+            if (!IsFiniteMatrix(avatarWorldToLocal)) return null;
             var restLocalByBone = new Dictionary<Transform, Matrix4x4>(trackedBones.Count);
             foreach (var bone in trackedBones)
                 restLocalByBone[bone] = avatarWorldToLocal * bone.localToWorldMatrix;
 
             GameObject? mirrorRoot = null;
+            HumanPoseHandler? handler = null;
             var mirrorCreated = false;
 #if ENABLE_MODULAR_AVATAR
             MeshiaCascadingAvatarMeshSimplifierEditor.SuppressHierarchyChangeDepth++;
@@ -372,7 +389,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     };
                     MirrorNeededChildren(rootTransform, mirrorRoot.transform, neededTransforms, mirrorByOrig);
 
-                    HumanPoseHandler? handler = null;
                     HumanPose[]? poseConfigs = null;
                     if (hasHumanoid && avatar != null)
                     {
@@ -398,9 +414,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     // Virtually reparent MA MergeArmature mirror nodes under their mapped avatar target
                     // AFTER HumanPoseHandler binds the humanoid skeleton, preserving exact rest-pose
                     // transforms so unmerged prefab hair/clothing PhysBones ride with Head/Hips in Preview.
+                    // Keep consecutive swinging-chain descendants attached to their swinging mirror parent
+                    // so cumulative swinging curls are never severed by reparenting child bones onto
+                    // stationary target bones.
                     for (var i = 0; i < maReparentPairs.Count; i++)
                     {
                         var (orig, mapped) = maReparentPairs[i];
+                        if (swingingBoneSet.Contains(orig) &&
+                            orig.parent != null &&
+                            swingingBoneSet.Contains(orig.parent))
+                            continue;
                         if (!mirrorByOrig.TryGetValue(orig, out var mirrorOrig) ||
                             !mirrorByOrig.TryGetValue(mapped, out var mirrorMapped) ||
                             mirrorOrig == mirrorMapped ||
@@ -424,6 +447,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     Dictionary<Transform, Matrix4x4>[]? swingingOnlyDeltas = null;
                     var mirrorWorldToLocal = mirrorRoot.transform.worldToLocalMatrix;
                     var actualSwinging = new HashSet<Transform>();
+                    var combinedSwingingGraph = swingingChains.Count > 0
+                        ? BuildCombinedSwingingGraph(swingingChains, mirrorByOrig)
+                        : null;
 
                     void ResetMirrorToRest()
                     {
@@ -435,12 +461,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         }
                     }
 
-                    Dictionary<Transform, Matrix4x4> SampleCurrentDeltas()
+                    Dictionary<Transform, Matrix4x4> SampleCurrentDeltas(bool includeHumanoidBones)
                     {
                         var poseDeltaMap = new Dictionary<Transform, Matrix4x4>(trackedBones.Count);
                         foreach (var origBone in trackedBones)
                         {
                             if (!mirrorByOrig.TryGetValue(origBone, out var mirrorBone)) continue;
+                            var isActiveHumanoid = includeHumanoidBones && handler != null && humanoidBoneSet.Contains(origBone);
+                            var isActiveSwinging = actualSwinging.Contains(origBone);
+                            if (!isActiveHumanoid && !isActiveSwinging) continue;
                             var mPose = mirrorWorldToLocal * mirrorBone.localToWorldMatrix;
                             var mRest = restLocalByBone[origBone];
                             poseDeltaMap[origBone] = Mathf.Abs(mRest.determinant) > 1e-12f
@@ -450,52 +479,46 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         return poseDeltaMap;
                     }
 
-                    try
+                    for (var p = 0; p < poseCount; p++)
                     {
-                        for (var p = 0; p < poseCount; p++)
+                        ResetMirrorToRest();
+
+                        if (handler != null && poseConfigs != null && p < poseConfigs.Length)
                         {
-                            ResetMirrorToRest();
-
-                            if (handler != null && poseConfigs != null && p < poseConfigs.Length)
-                            {
-                                var pose = poseConfigs[p];
-                                handler.SetHumanPose(ref pose);
-                            }
-
-                            if (swingingChains.Count > 0)
-                            {
-                                BendSwingingChains(mirrorRoot.transform, swingingChains, mirrorByOrig, sideways: p == 1, actualSwinging);
-                            }
-
-                            deltas[p] = SampleCurrentDeltas();
+                            var pose = poseConfigs[p];
+                            handler.SetHumanPose(ref pose);
                         }
 
-                        if (swingingChains.Count > 0)
+                        if (combinedSwingingGraph != null)
                         {
-                            if (handler == null)
+                            BendSwingingGraph(mirrorRoot.transform, combinedSwingingGraph, mirrorByOrig, sideways: p == 1, actualSwinging);
+                        }
+
+                        deltas[p] = SampleCurrentDeltas(includeHumanoidBones: true);
+                    }
+
+                    if (combinedSwingingGraph != null)
+                    {
+                        if (handler == null)
+                        {
+                            swingingOnlyDeltas = deltas;
+                        }
+                        else
+                        {
+                            // Capture pure swinging-only deltas from rest (without humanoid joint bends)
+                            // so hair renderers with PoseAwareJointSimplification=false stay continuous
+                            // across stationary scalp roots even when sharing a RigSnapshot with humanoid poses.
+                            swingingOnlyDeltas = new Dictionary<Transform, Matrix4x4>[poseCount];
+                            for (var p = 0; p < poseCount; p++)
                             {
-                                swingingOnlyDeltas = deltas;
-                            }
-                            else
-                            {
-                                // Capture pure swinging-only deltas from rest (without humanoid joint bends)
-                                // so hair renderers with PoseAwareJointSimplification=false stay continuous
-                                // across stationary scalp roots even when sharing a RigSnapshot with humanoid poses.
-                                swingingOnlyDeltas = new Dictionary<Transform, Matrix4x4>[poseCount];
-                                for (var p = 0; p < poseCount; p++)
-                                {
-                                    ResetMirrorToRest();
-                                    BendSwingingChains(mirrorRoot.transform, swingingChains, mirrorByOrig, sideways: p == 1, actualSwinging);
-                                    swingingOnlyDeltas[p] = SampleCurrentDeltas();
-                                }
+                                ResetMirrorToRest();
+                                BendSwingingGraph(mirrorRoot.transform, combinedSwingingGraph, mirrorByOrig, sideways: p == 1, actualSwinging);
+                                swingingOnlyDeltas[p] = SampleCurrentDeltas(includeHumanoidBones: false);
                             }
                         }
                     }
-                    finally
-                    {
-                        handler?.Dispose();
-                    }
 
+                    if (!hasHumanoid && actualSwinging.Count == 0) return null;
                     return new RigSnapshot(rootTransform, avatarWorldToLocal, deltas, swingingOnlyDeltas, actualSwinging, clothingBoneMap);
                 }
                 catch (Exception)
@@ -504,6 +527,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 finally
                 {
+                    // Always dispose the native HumanPoseHandler BEFORE destroying the mirrored hierarchy.
+                    handler?.Dispose();
                     if (mirrorRoot != null) UnityEngine.Object.DestroyImmediate(mirrorRoot);
                 }
             }
@@ -520,16 +545,191 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
+        /// <summary>
+        /// Computes a dependency signature over the humanoid rig, swinging PhysBone/DynamicBone
+        /// components and bone hierarchies, and Modular Avatar MergeArmature mappings so analysis
+        /// build and on-demand caches invalidate when any pose input changes.
+        /// </summary>
+        internal static string ComputePoseDependencySignature(
+            GameObject? avatarRoot,
+            bool includeHumanoid,
+            bool includeSwinging)
+        {
+            if (avatarRoot == null || (!includeHumanoid && !includeSwinging)) return "off";
+            ulong h1 = 14695981039346656037UL;
+            ulong h2 = 1099511628211UL;
+            void AddInt(int value)
+            {
+                unchecked
+                {
+                    h1 = (h1 ^ (uint)value) * 1099511628211UL;
+                    h2 = (h2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
+                }
+            }
+            void AddString(string? text)
+            {
+                if (string.IsNullOrEmpty(text)) { AddInt(0); return; }
+                AddInt(text!.Length);
+                for (var i = 0; i < text.Length; i++) AddInt(text[i]);
+            }
+            var hashedTransforms = new HashSet<Transform>();
+            void AddTransformChain(Transform? t)
+            {
+                for (var cur = t; cur != null && cur != avatarRoot.transform && hashedTransforms.Add(cur); cur = cur.parent)
+                {
+                    AddInt(cur.GetInstanceID());
+                    var lp = cur.localPosition;
+                    AddInt(Mathf.RoundToInt(lp.x * 10000f));
+                    AddInt(Mathf.RoundToInt(lp.y * 10000f));
+                    AddInt(Mathf.RoundToInt(lp.z * 10000f));
+                    var lr = cur.localRotation;
+                    if (lr.w < 0f) { lr.x = -lr.x; lr.y = -lr.y; lr.z = -lr.z; lr.w = -lr.w; }
+                    AddInt(Mathf.RoundToInt(lr.x * 10000f));
+                    AddInt(Mathf.RoundToInt(lr.y * 10000f));
+                    AddInt(Mathf.RoundToInt(lr.z * 10000f));
+                    AddInt(Mathf.RoundToInt(lr.w * 10000f));
+                    var ls = cur.localScale;
+                    AddInt(Mathf.RoundToInt(ls.x * 10000f));
+                    AddInt(Mathf.RoundToInt(ls.y * 10000f));
+                    AddInt(Mathf.RoundToInt(ls.z * 10000f));
+                }
+            }
+
+            AddInt(includeHumanoid ? 1 : 0);
+            AddInt(includeSwinging ? 1 : 0);
+            var rootTransform = avatarRoot.transform;
+            var rootScale = rootTransform.lossyScale;
+            AddInt(Mathf.RoundToInt(rootScale.x * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.y * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.z * 10000f));
+
+            if (includeHumanoid)
+            {
+                var animator = avatarRoot.GetComponent<Animator>();
+                AddInt(animator != null ? animator.GetInstanceID() : 0);
+                var avatar = animator != null ? animator.avatar : null;
+                AddInt(avatar != null && avatar.isValid && avatar.isHuman ? avatar.GetInstanceID() : 0);
+                if (animator != null && avatar != null && avatar.isValid && avatar.isHuman)
+                {
+                    for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                    {
+                        var bone = animator.GetBoneTransform((HumanBodyBones)i);
+                        AddInt(bone != null && bone.IsChildOf(rootTransform) ? bone.GetInstanceID() : 0);
+                        if (bone != null && bone.IsChildOf(rootTransform)) AddTransformChain(bone);
+                    }
+                }
+            }
+
+            if (includeSwinging)
+            {
+                var behaviours = avatarRoot.GetComponentsInChildren<MonoBehaviour>(true);
+                var rootsBuffer = new List<Transform>(4);
+                var rootSeen = new HashSet<Transform>();
+                var stack = new Stack<Transform>();
+                var visited = new HashSet<Transform>();
+                for (var bi = 0; bi < behaviours.Length; bi++)
+                {
+                    var comp = behaviours[bi];
+                    if (comp == null) continue;
+                    var fields = GetSwingingFields(comp.GetType());
+                    if (fields == null) continue;
+                    var compActive = comp.enabled &&
+                        RendererUtility.IsActiveRelativeToRoot(comp.gameObject, avatarRoot) &&
+                        !RendererUtility.IsEditorOnlyInHierarchy(comp.gameObject);
+                    AddInt(comp.GetInstanceID());
+                    AddInt(compActive ? 1 : 0);
+                    if (!compActive) continue;
+
+                    rootsBuffer.Clear();
+                    rootSeen.Clear();
+                    if (fields.Root?.GetValue(comp) is Transform primaryRoot && primaryRoot != null && rootSeen.Add(primaryRoot))
+                        rootsBuffer.Add(primaryRoot);
+                    if (fields.Roots?.GetValue(comp) is IList multiRoots && multiRoots.Count > 0)
+                    {
+                        for (var i = 0; i < multiRoots.Count; i++)
+                        {
+                            if (multiRoots[i] is Transform extraRoot && extraRoot != null && rootSeen.Add(extraRoot))
+                                rootsBuffer.Add(extraRoot);
+                        }
+                    }
+                    if (rootsBuffer.Count == 0 && fields.DefaultRootToComponentTransform && comp.transform != null)
+                        rootsBuffer.Add(comp.transform);
+
+                    HashSet<Transform>? ignoredSet = null;
+                    if (fields.Ignored?.GetValue(comp) is IList ignores && ignores.Count > 0)
+                    {
+                        AddInt(ignores.Count);
+                        for (var i = 0; i < ignores.Count; i++)
+                        {
+                            if (ignores[i] is Transform ignored && ignored != null)
+                            {
+                                ignoredSet ??= new HashSet<Transform>();
+                                ignoredSet.Add(ignored);
+                                AddInt(ignored.GetInstanceID());
+                            }
+                        }
+                    }
+                    else AddInt(0);
+
+                    var ep = fields.EndpointPosition?.GetValue(comp) is Vector3 endpoint ? endpoint : Vector3.zero;
+                    if (IsFiniteVector(ep))
+                    {
+                        AddInt(Mathf.RoundToInt(ep.x * 10000f));
+                        AddInt(Mathf.RoundToInt(ep.y * 10000f));
+                        AddInt(Mathf.RoundToInt(ep.z * 10000f));
+                    }
+                    else AddInt(-999999);
+
+                    AddInt(rootsBuffer.Count);
+                    for (var ri = 0; ri < rootsBuffer.Count; ri++)
+                    {
+                        var chainRoot = rootsBuffer[ri];
+                        var validRoot = chainRoot != null &&
+                            chainRoot.IsChildOf(rootTransform) &&
+                            RendererUtility.IsActiveRelativeToRoot(chainRoot.gameObject, avatarRoot) &&
+                            !RendererUtility.IsEditorOnlyInHierarchy(chainRoot.gameObject);
+                        AddInt(chainRoot != null ? chainRoot.GetInstanceID() : 0);
+                        AddInt(validRoot ? 1 : 0);
+                        if (!validRoot) continue;
+                        stack.Clear();
+                        visited.Clear();
+                        stack.Push(chainRoot!);
+                        while (stack.Count > 0)
+                        {
+                            var cur = stack.Pop();
+                            if (cur == null || !visited.Add(cur)) continue;
+                            if (ignoredSet != null && ignoredSet.Contains(cur)) continue;
+                            if (cur != chainRoot && (!cur.gameObject.activeSelf || cur.gameObject.CompareTag("EditorOnly")))
+                                continue;
+                            AddInt(cur.GetInstanceID());
+                            AddInt(cur.childCount);
+                            AddTransformChain(cur);
+                            for (var c = 0; c < cur.childCount; c++) stack.Push(cur.GetChild(c));
+                        }
+                    }
+                }
+            }
+
+#if ENABLE_MODULAR_AVATAR
+            AddString(AutomaticJointProtection.ComputeMergeArmatureSignature(avatarRoot));
+#endif
+            return $"{h1:x16}{h2:x16}";
+        }
+
         private static void ObserveActiveAndTagRelativeToRoot(GameObject obj, GameObject root, ComputeContext context)
         {
             var current = obj.transform;
             var rootTransform = root.transform;
+            var reachedRoot = false;
             while (current != null)
             {
                 var go = current.gameObject;
-                context.Observe(go, g => g.activeSelf);
+                if (!reachedRoot)
+                {
+                    context.Observe(go, g => g.activeSelf);
+                    if (current == rootTransform) reachedRoot = true;
+                }
                 context.Observe(go, g => g.CompareTag("EditorOnly"));
-                if (current == rootTransform) break;
                 current = current.parent;
             }
         }
@@ -575,7 +775,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             rootsBuffer.Add(extraRoot);
                     }
                 }
-                if (rootsBuffer.Count == 0 && comp.transform != null)
+                if (rootsBuffer.Count == 0 && fields.DefaultRootToComponentTransform && comp.transform != null)
                     rootsBuffer.Add(comp.transform);
 
                 HashSet<Transform>? ignoredSet = null;
@@ -622,6 +822,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         }
                         swingingBoneSet.Add(current);
                         trackWithAncestors(current);
+                        if (context != null)
+                            context.Observe(current, t => t != null ? t.childCount : -1);
                         for (var i = 0; i < current.childCount; i++)
                             stack.Push(current.GetChild(i));
                     }
@@ -629,50 +831,157 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
-        private static void BendSwingingChains(
-            Transform mirrorAvatarRoot,
+        private sealed class CombinedSwingingGraph
+        {
+            internal readonly HashSet<Transform> Nodes = new();
+            internal readonly Dictionary<Transform, List<Transform>> Children = new();
+            internal readonly Dictionary<Transform, Vector3> Endpoints = new();
+            internal readonly HashSet<Transform> HasParent = new();
+            internal readonly List<Transform> OrderedRoots = new();
+        }
+
+        private static CombinedSwingingGraph BuildCombinedSwingingGraph(
             List<SwingingChain> chains,
+            Dictionary<Transform, Transform> mirrorByOrig)
+        {
+            var graph = new CombinedSwingingGraph();
+            var childSets = new Dictionary<Transform, HashSet<Transform>>();
+            var rootSet = new HashSet<Transform>();
+            var visited = new HashSet<Transform>();
+            var stack = new Stack<Transform>();
+
+            for (var ci = 0; ci < chains.Count; ci++)
+            {
+                var chain = chains[ci];
+                if (chain.Root == null || !mirrorByOrig.ContainsKey(chain.Root)) continue;
+                if (chain.Ignored != null && chain.Ignored.Contains(chain.Root)) continue;
+
+                if (rootSet.Add(chain.Root))
+                    graph.OrderedRoots.Add(chain.Root);
+
+                var validEndpoint = IsFiniteVector(chain.EndpointPosition) && chain.EndpointPosition.sqrMagnitude > 1e-8f
+                    ? chain.EndpointPosition
+                    : Vector3.zero;
+
+                visited.Clear();
+                stack.Clear();
+                stack.Push(chain.Root);
+                while (stack.Count > 0)
+                {
+                    var bone = stack.Pop();
+                    if (bone == null || !visited.Add(bone)) continue;
+                    if (chain.Ignored != null && chain.Ignored.Contains(bone)) continue;
+                    if (!mirrorByOrig.ContainsKey(bone)) continue;
+                    graph.Nodes.Add(bone);
+
+                    if (validEndpoint != Vector3.zero)
+                    {
+                        if (!graph.Endpoints.TryGetValue(bone, out var existing) ||
+                            existing == Vector3.zero ||
+                            PreferEndpoint(validEndpoint, existing))
+                        {
+                            graph.Endpoints[bone] = validEndpoint;
+                        }
+                    }
+
+                    for (var c = 0; c < bone.childCount; c++)
+                    {
+                        var child = bone.GetChild(c);
+                        if (child == null || !child.gameObject.activeSelf || child.gameObject.CompareTag("EditorOnly"))
+                            continue;
+                        if (chain.Ignored != null && chain.Ignored.Contains(child)) continue;
+                        if (!mirrorByOrig.ContainsKey(child)) continue;
+
+                        if (!childSets.TryGetValue(bone, out var set))
+                        {
+                            set = new HashSet<Transform>();
+                            childSets[bone] = set;
+                        }
+                        if (set.Add(child))
+                        {
+                            graph.HasParent.Add(child);
+                        }
+                        stack.Push(child);
+                    }
+                }
+            }
+
+            // Materialize children in deterministic original hierarchy order so component enumeration order
+            // never changes branch count, primary child direction, or curl outcome.
+            foreach (var kv in childSets)
+            {
+                var parent = kv.Key;
+                var allowed = kv.Value;
+                var ordered = new List<Transform>(allowed.Count);
+                for (var c = 0; c < parent.childCount; c++)
+                {
+                    var child = parent.GetChild(c);
+                    if (allowed.Contains(child)) ordered.Add(child);
+                }
+                graph.Children[parent] = ordered;
+            }
+
+            return graph;
+        }
+
+        private static bool PreferEndpoint(Vector3 candidate, Vector3 existing)
+        {
+            var candLen = candidate.sqrMagnitude;
+            var existLen = existing.sqrMagnitude;
+            if (candLen != existLen) return candLen > existLen;
+            if (candidate.x != existing.x) return candidate.x > existing.x;
+            if (candidate.y != existing.y) return candidate.y > existing.y;
+            return candidate.z > existing.z;
+        }
+
+        private static void BendSwingingGraph(
+            Transform mirrorAvatarRoot,
+            CombinedSwingingGraph graph,
             Dictionary<Transform, Transform> mirrorByOrig,
             bool sideways,
             HashSet<Transform> actualSwinging)
         {
-            var done = new HashSet<Transform>();
-            for (var i = 0; i < chains.Count; i++)
+            // Order roots in deterministic parent-before-descendant DFS order of the actual mirror
+            // hierarchy (post-MA reparenting) so independent nested roots separated by an ignore list
+            // always bend parent-before-child regardless of PhysBone component enumeration order.
+            var rootOrigByMirror = new Dictionary<Transform, Transform>(graph.OrderedRoots.Count);
+            for (var i = 0; i < graph.OrderedRoots.Count; i++)
             {
-                BendRecursive(chains[i].Root, Vector3.zero, chains[i].Ignored, chains[i].EndpointPosition);
+                var origRoot = graph.OrderedRoots[i];
+                if (mirrorByOrig.TryGetValue(origRoot, out var mirrorNode) && !rootOrigByMirror.ContainsKey(mirrorNode))
+                    rootOrigByMirror[mirrorNode] = origRoot;
+            }
+            var hierarchyOrderedRoots = new List<Transform>(graph.OrderedRoots.Count);
+            void CollectRootsDfs(Transform mirrorNode)
+            {
+                if (rootOrigByMirror.TryGetValue(mirrorNode, out var origRoot))
+                    hierarchyOrderedRoots.Add(origRoot);
+                for (var c = 0; c < mirrorNode.childCount; c++)
+                    CollectRootsDfs(mirrorNode.GetChild(c));
+            }
+            CollectRootsDfs(mirrorAvatarRoot);
+
+            var bent = new HashSet<Transform>();
+            // Start from top-level roots (not driven as children of another swinging bone) first so nested
+            // chains inherit their parent's curl; then sweep any remaining roots (e.g. defensive cycle guard).
+            for (var pass = 0; pass < 2; pass++)
+            {
+                for (var i = 0; i < hierarchyOrderedRoots.Count; i++)
+                {
+                    var root = hierarchyOrderedRoots[i];
+                    if (pass == 0 && graph.HasParent.Contains(root)) continue;
+                    if (bent.Contains(root)) continue;
+                    BendRecursive(root, Vector3.zero);
+                }
             }
 
-            void BendRecursive(Transform bone, Vector3 axis, HashSet<Transform>? ignored, Vector3 endpointPosition)
+            void BendRecursive(Transform bone, Vector3 axis)
             {
-                if ((ignored != null && ignored.Contains(bone)) ||
-                    !mirrorByOrig.TryGetValue(bone, out var copy) ||
-                    !done.Add(bone))
+                if (!mirrorByOrig.TryGetValue(bone, out var copy) || !bent.Add(bone))
                     return;
 
-                // Inspect only valid active, non-ignored, non-EditorOnly chain children in the original
-                // hierarchy so ignored pins, inactive GameObjects, or MA-reparented mirror nodes never
-                // corrupt branch counts or bend directions.
-                List<Transform>? validChildren = null;
-                Transform? firstValidChild = null;
-                var validChildCount = 0;
-                for (var c = 0; c < bone.childCount; c++)
-                {
-                    var child = bone.GetChild(c);
-                    if (child == null || !child.gameObject.activeSelf || child.gameObject.CompareTag("EditorOnly"))
-                        continue;
-                    if (ignored != null && ignored.Contains(child)) continue;
-                    if (!mirrorByOrig.ContainsKey(child)) continue;
-                    if (validChildCount == 0)
-                    {
-                        firstValidChild = child;
-                    }
-                    else
-                    {
-                        validChildren ??= new List<Transform>(bone.childCount) { firstValidChild! };
-                        validChildren.Add(child);
-                    }
-                    validChildCount++;
-                }
+                graph.Children.TryGetValue(bone, out var validChildren);
+                var validChildCount = validChildren != null ? validChildren.Count : 0;
 
                 // Keep multi-branch container roots stationary (e.g. a hair/skirt root owning many chains);
                 // curl every bone along individual strand chains (including single-bone endpointPosition chains).
@@ -680,60 +989,89 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var shouldCurl = false;
                 if (validChildCount == 1 || (validChildCount > 1 && axis != Vector3.zero))
                 {
-                    direction = (mirrorByOrig[firstValidChild!].position - copy.position).normalized;
-                    shouldCurl = true;
+                    var delta = mirrorByOrig[validChildren![0]].position - copy.position;
+                    if (IsFiniteVector(delta) && delta.sqrMagnitude > 1e-12f)
+                    {
+                        direction = delta.normalized;
+                        shouldCurl = true;
+                    }
                 }
-                else if (validChildCount == 0 && endpointPosition.sqrMagnitude > 1e-8f)
+                else if (validChildCount == 0 &&
+                    graph.Endpoints.TryGetValue(bone, out var endpointPosition) &&
+                    IsFiniteVector(endpointPosition) &&
+                    endpointPosition.sqrMagnitude > 1e-8f)
                 {
-                    direction = copy.TransformDirection(endpointPosition).normalized;
-                    shouldCurl = true;
+                    var worldDir = copy.TransformDirection(endpointPosition);
+                    if (IsFiniteVector(worldDir) && worldDir.sqrMagnitude > 1e-12f)
+                    {
+                        direction = worldDir.normalized;
+                        shouldCurl = true;
+                    }
                 }
 
                 if (shouldCurl)
                 {
-                    if (direction != Vector3.zero && (axis == Vector3.zero || Mathf.Abs(Vector3.Dot(axis, direction)) > 0.7f))
+                    if (IsFiniteVector(direction) && direction != Vector3.zero &&
+                        (axis == Vector3.zero || Mathf.Abs(Vector3.Dot(axis, direction)) > 0.7f))
                     {
                         var reference = Mathf.Abs(Vector3.Dot(direction, mirrorAvatarRoot.forward)) < 0.9f
                             ? mirrorAvatarRoot.forward
                             : mirrorAvatarRoot.up;
-                        axis = Vector3.Cross(direction, reference).normalized;
-                        if (sideways) axis = Vector3.Cross(direction, axis).normalized;
+                        var candidateAxis = Vector3.Cross(direction, reference);
+                        if (IsFiniteVector(candidateAxis) && candidateAxis.sqrMagnitude > 1e-12f)
+                        {
+                            axis = candidateAxis.normalized;
+                            if (sideways)
+                            {
+                                var sideAxis = Vector3.Cross(direction, axis);
+                                axis = IsFiniteVector(sideAxis) && sideAxis.sqrMagnitude > 1e-12f
+                                    ? sideAxis.normalized
+                                    : Vector3.zero;
+                            }
+                        }
+                        else
+                        {
+                            axis = Vector3.zero;
+                        }
                     }
-                    if (axis != Vector3.zero)
+                    if (IsFiniteVector(axis) && axis.sqrMagnitude > 1e-12f)
                     {
-                        copy.rotation = Quaternion.AngleAxis(SwingingBoneBendAngle, axis) * copy.rotation;
-                        actualSwinging.Add(bone);
+                        var q = Quaternion.AngleAxis(SwingingBoneBendAngle, axis) * copy.rotation;
+                        if (IsFiniteQuaternion(q))
+                        {
+                            copy.rotation = q;
+                            actualSwinging.Add(bone);
+                        }
                     }
                 }
-                else if (axis != Vector3.zero)
+                else if (IsFiniteVector(axis) && axis.sqrMagnitude > 1e-12f)
                 {
                     // Leaf tip of a bending chain still inherits its parent's curl; mark it swinging too.
                     actualSwinging.Add(bone);
                 }
 
-                if (validChildCount == 1)
-                {
-                    BendRecursive(firstValidChild!, axis, ignored, endpointPosition);
-                }
-                else if (validChildren != null)
+                if (validChildren != null)
                 {
                     for (var c = 0; c < validChildren.Count; c++)
-                        BendRecursive(validChildren[c], axis, ignored, endpointPosition);
+                        BendRecursive(validChildren[c], axis);
                 }
             }
         }
 
+        private static bool IsFiniteVector(Vector3 v)
+            => float.IsFinite(v.x) && float.IsFinite(v.y) && float.IsFinite(v.z);
+
+        private static bool IsFiniteQuaternion(Quaternion q)
+            => float.IsFinite(q.x) && float.IsFinite(q.y) && float.IsFinite(q.z) && float.IsFinite(q.w);
+
+        private static bool IsFiniteMatrix(in Matrix4x4 m)
+            => float.IsFinite(m.m00) && float.IsFinite(m.m01) && float.IsFinite(m.m02) && float.IsFinite(m.m03) &&
+               float.IsFinite(m.m10) && float.IsFinite(m.m11) && float.IsFinite(m.m12) && float.IsFinite(m.m13) &&
+               float.IsFinite(m.m20) && float.IsFinite(m.m21) && float.IsFinite(m.m22) && float.IsFinite(m.m23) &&
+               float.IsFinite(m.m30) && float.IsFinite(m.m31) && float.IsFinite(m.m32) && float.IsFinite(m.m33);
+
         private static bool IsActiveRelativeToRoot(GameObject obj, GameObject root)
-        {
-            var current = obj.transform;
-            var rootTransform = root.transform;
-            while (current != null && current != rootTransform)
-            {
-                if (!current.gameObject.activeSelf) return false;
-                current = current.parent;
-            }
-            return true;
-        }
+            => RendererUtility.IsActiveRelativeToRoot(obj, root);
 
         private static void MirrorNeededChildren(
             Transform origParent,

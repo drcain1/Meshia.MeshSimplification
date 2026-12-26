@@ -122,14 +122,10 @@ namespace MeshiaKai.MeshSimplification
                 {
                     original = MeshDataHelpers.AcquireReadOnlyMeshData(source, useMeshUtility);
                     hasOriginal = true;
-                    var faQem = options.FaQem.Effective;
                     // Load blendshapes whenever welded seam grouping can run (Stage 1 hair/seam
                     // modes or Stage 2a/2b fallback) so FaQemSeamGroups locks blendshape-diverging
                     // seams identically to full Simplify output.
-                    var needBlendShapesForSeams = source.blendShapeCount > 0 &&
-                        !options.AllowUnsafeGeometry &&
-                        faQem.PreserveAttributeSeams &&
-                        (faQem.AllowWeldedSeamCollapse || faQem.PreserveHairStrands || faQem.AllowRelaxedFallback);
+                    var needBlendShapesForSeams = ActiveBlendShapeWeights.NeedsBlendShapesForSeams(source, in options);
                     blendShapes = needBlendShapesForSeams
                         ? BlendShapeData.GetMeshBlendShapes(source, Unity.Collections.Allocator.Persistent)
                         : new NativeList<BlendShapeData>(0, Unity.Collections.Allocator.Persistent);

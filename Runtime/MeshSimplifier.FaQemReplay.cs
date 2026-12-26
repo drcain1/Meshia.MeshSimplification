@@ -9,15 +9,50 @@ namespace MeshiaKai.MeshSimplification
 {
     // Only validated decisions are recorded. Replaying uses the same merge and
     // mesh-writing paths, including skin weights, blend shapes and UV tangents.
+    // Flags are packed into a single 4-byte uint so Burst/managed struct layout stays
+    // 32 bytes with zero trailing-bool padding hazards.
     internal struct FaQemReplayStep
     {
+        private const uint FlagSolvedUv = 1u << 0;
+        private const uint FlagPairedWithNext = 1u << 1;
+        private const uint FlagPreserveSurvivorAttributes = 1u << 2;
+        private const uint FlagRelaxedFallback = 1u << 3;
+        private const uint FlagRebuildTangents = 1u << 4;
+
         internal int A, B;
         internal float3 Position;
         internal float2 Uv;
-        internal bool SolvedUv;
-        internal bool PairedWithNext;
-        internal bool PreserveSurvivorAttributes;
-        internal bool RelaxedFallback;
+        internal uint Flags;
+
+        internal bool SolvedUv
+        {
+            readonly get => (Flags & FlagSolvedUv) != 0u;
+            set => Flags = value ? (Flags | FlagSolvedUv) : (Flags & ~FlagSolvedUv);
+        }
+
+        internal bool PairedWithNext
+        {
+            readonly get => (Flags & FlagPairedWithNext) != 0u;
+            set => Flags = value ? (Flags | FlagPairedWithNext) : (Flags & ~FlagPairedWithNext);
+        }
+
+        internal bool PreserveSurvivorAttributes
+        {
+            readonly get => (Flags & FlagPreserveSurvivorAttributes) != 0u;
+            set => Flags = value ? (Flags | FlagPreserveSurvivorAttributes) : (Flags & ~FlagPreserveSurvivorAttributes);
+        }
+
+        internal bool RelaxedFallback
+        {
+            readonly get => (Flags & FlagRelaxedFallback) != 0u;
+            set => Flags = value ? (Flags | FlagRelaxedFallback) : (Flags & ~FlagRelaxedFallback);
+        }
+
+        internal bool RebuildTangents
+        {
+            readonly get => (Flags & FlagRebuildTangents) != 0u;
+            set => Flags = value ? (Flags | FlagRebuildTangents) : (Flags & ~FlagRebuildTangents);
+        }
     }
 
     public partial struct MeshSimplifier
@@ -65,7 +100,7 @@ namespace MeshiaKai.MeshSimplification
             protection?.Validate(target, source.vertexCount);
             var normalizedInputs = FaQemInputs.Normalize(faQemInputs);
             normalizedInputs?.Validate(target, source);
-            var deltaHash = ActiveBlendShapeWeights.ComputeDeltaContentHash(source, normalizedInputs?.ActiveBlendShapes);
+            var deltaHash = ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(source, in options, normalizedInputs?.ActiveBlendShapes);
             var key = new FaQemReplayCache.Key(MeshContentFingerprint.Compute(source, useMeshUtility), in options, preserved, protection, normalizedInputs, deltaHash);
             if (FaQemReplayCache.TryGet(key, out var cached))
             {

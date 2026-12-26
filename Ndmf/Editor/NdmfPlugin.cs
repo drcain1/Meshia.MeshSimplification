@@ -40,11 +40,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     in MeshSimplifierOptions options,
                     BitArray? preserveBones,
                     ProtectedVertexSelection? protection,
-                    FaQemInputs? faQemInputs = null)
+                    FaQemInputs? faQemInputs = null,
+                    ulong blendShapeDeltaHash = 0UL)
                 {
                     this.fullHash = fullHash;
                     this.target = target;
-                    replayKey = new FaQemReplayCache.Key(fullHash, in options, preserveBones, protection, faQemInputs);
+                    replayKey = new FaQemReplayCache.Key(fullHash, in options, preserveBones, protection, faQemInputs, blendShapeDeltaHash);
                     hash = HashCode.Combine(fullHash, target.Kind, target.Value, replayKey);
                 }
 
@@ -120,7 +121,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 clonedOutput = null!;
                 profile = null;
                 if (disposed || !CacheOutputs || outputs.Count == 0) return false;
-                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs);
+                var deltaHash = target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                    ? ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(source, in options, faQemInputs?.ActiveBlendShapes)
+                    : 0UL;
+                var key = new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs, deltaHash);
                 computedKey = key;
                 if (!outputs.TryGetValue(key, out var cached) || cached.Mesh == null) return false;
                 clonedOutput = UnityEngine.Object.Instantiate(cached.Mesh);
@@ -169,7 +173,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 FaQemInputs? faQemInputs = null)
             {
                 if (disposed || !CacheOutputs || simplified == null) return;
-                var key = precomputedKey ?? new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs);
+                var deltaHash = precomputedKey == null && target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                    ? ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(source, in options, faQemInputs?.ActiveBlendShapes)
+                    : 0UL;
+                var key = precomputedKey ?? new OutputKey(ResolveFullHash(source, geometryHash), target, in options, preserveBones, protection, faQemInputs, deltaHash);
                 if (outputs.TryGetValue(key, out var existing) && existing.Mesh != null)
                     UnityEngine.Object.DestroyImmediate(existing.Mesh);
                 var template = UnityEngine.Object.Instantiate(simplified);
@@ -201,6 +208,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal readonly Mesh OriginalSource;
             internal readonly CutMeshPreparation Prepared;
             internal readonly MeshSimplificationTarget Target;
+            internal readonly bool IsUnsupportedMaskedNoOp;
             internal MeshSimplifierOptions Options;
             internal readonly BitArray? PreserveBones;
             internal Mesh Simplified;
@@ -218,8 +226,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 try
                 {
                     Protection = DecimationMasks.Resolve(renderer, Source, protectedAreas);
+                    IsUnsupportedMaskedNoOp = Protection != null && Protection.Count > 0 &&
+                        target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount;
                     Target = DecimationMasks.SupportedTarget(target, Source, Protection);
-                    FaQemInputs = Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
+                    FaQemInputs = !IsUnsupportedMaskedNoOp && Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                         ? MeshSimplification.FaQemInputs.FromActiveBlendShapes(ActiveBlendShapeWeights.FromRenderer(renderer, Source))
                         : null;
                     Simplified = new Mesh();
@@ -296,7 +306,26 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         works.Add(work);
                     }
 #if ENABLE_MODULAR_AVATAR
-                    foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
+                    // Process deepest-scope cascading components first so re-enabling a nested
+                    // simplifier cleanly takes precedence over an outer component that temporarily
+                    // acquired its renderers while it was disabled.
+                    var cascadingComponents = context.AvatarRootObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true);
+                    if (cascadingComponents.Length > 1)
+                    {
+                        var indexed = new (MeshiaCascadingAvatarMeshSimplifier Comp, int Depth, int Order)[cascadingComponents.Length];
+                        for (var ci = 0; ci < cascadingComponents.Length; ci++)
+                        {
+                            var c = cascadingComponents[ci];
+                            indexed[ci] = (c, CutMeshPreparation.GetScopeDepth(c != null ? c.transform.parent : null), ci);
+                        }
+                        Array.Sort(indexed, (a, b) =>
+                        {
+                            var cmp = b.Depth.CompareTo(a.Depth);
+                            return cmp != 0 ? cmp : a.Order.CompareTo(b.Order);
+                        });
+                        for (var ci = 0; ci < indexed.Length; ci++) cascadingComponents[ci] = indexed[ci].Comp;
+                    }
+                    foreach (var component in cascadingComponents)
                     {
                         if (!component.enabled) continue;
                         foreach (var entry in component.Entries)
@@ -358,14 +387,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var masks = CutOverlapProtection.CalculateResolved(renderers, inputs, sources);
                             foreach (var work in works)
                             {
-                                if (work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                                if (!work.IsUnsupportedMaskedNoOp &&
+                                    work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                     indexByRenderer.TryGetValue(work.Renderer, out var index))
                                     work.Options = CutOverlapProtection.ApplyResolved(work.Options, masks[index]);
                             }
                             var anyLayerProximityRequested = false;
                             foreach (var work in works)
                             {
-                                if (work.AvoidLayerClipping &&
+                                if (!work.IsUnsupportedMaskedNoOp &&
+                                    work.AvoidLayerClipping &&
                                     !work.Options.AllowUnsafeGeometry &&
                                     work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
                                 {
@@ -382,7 +413,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 object? layerRoleContext = null;
                                 foreach (var work in works)
                                 {
-                                    if (work.AvoidLayerClipping &&
+                                    if (!work.IsUnsupportedMaskedNoOp &&
+                                        work.AvoidLayerClipping &&
                                         !work.Options.AllowUnsafeGeometry &&
                                         work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                         indexByRenderer.TryGetValue(work.Renderer, out var index))
@@ -410,7 +442,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     for (var ri = 0; ri < renderers.Count; ri++)
                                     {
                                         var r = renderers[ri];
-                                        if (!r.gameObject.activeInHierarchy || !r.enabled ||
+                                        if (!RendererUtility.IsActiveRelativeToRoot(r.gameObject, context.AvatarRootObject) || !r.enabled ||
                                             RendererUtility.IsEditorOnlyInHierarchy(r.gameObject) ||
                                             unsafeObstacles.Contains(r))
                                         {
@@ -427,7 +459,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     var proximityLimits = LayerProximityProtection.Calculate(renderers, inputs, layerComputeMask, layerObstacleMask);
                                     foreach (var work in works)
                                     {
-                                        if (work.AvoidLayerClipping &&
+                                        if (!work.IsUnsupportedMaskedNoOp &&
+                                            work.AvoidLayerClipping &&
                                             !work.Options.AllowUnsafeGeometry &&
                                             work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                             indexByRenderer.TryGetValue(work.Renderer, out var index) &&
@@ -444,7 +477,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             }
                             foreach (var work in works)
                             {
-                                if (!work.Options.AllowUnsafeGeometry &&
+                                if (!work.IsUnsupportedMaskedNoOp &&
+                                    !work.Options.AllowUnsafeGeometry &&
                                     work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
                                 {
                                     var fingerLimits = FingerDeviationProtection.Calculate(
@@ -462,7 +496,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var hairComputeMask = new bool[renderers.Count];
                             foreach (var work in works)
                             {
-                                if (!work.Options.AllowUnsafeGeometry &&
+                                if (!work.IsUnsupportedMaskedNoOp &&
+                                    !work.Options.AllowUnsafeGeometry &&
                                     work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                     work.Options.FaQem.Effective.PreserveHairStrands &&
                                     indexByRenderer.TryGetValue(work.Renderer, out var index))
@@ -477,13 +512,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 for (var ri = 0; ri < renderers.Count; ri++)
                                 {
                                     var r = renderers[ri];
-                                    hairOccluderMask[ri] = r != null && r.gameObject.activeInHierarchy && r.enabled &&
+                                    hairOccluderMask[ri] = r != null &&
+                                        RendererUtility.IsActiveRelativeToRoot(r.gameObject, context.AvatarRootObject) &&
+                                        r.enabled &&
                                         !RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
                                 }
                                 var hairWeights = HairStrandProtection.Calculate(renderers, inputs, hairComputeMask, hairOccluderMask);
                                 foreach (var work in works)
                                 {
-                                    if (!work.Options.AllowUnsafeGeometry &&
+                                    if (!work.IsUnsupportedMaskedNoOp &&
+                                        !work.Options.AllowUnsafeGeometry &&
                                         work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
                                         work.Options.FaQem.Effective.PreserveHairStrands &&
                                         indexByRenderer.TryGetValue(work.Renderer, out var index) &&
@@ -497,7 +535,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             var anyPoseAware = false;
                             foreach (var work in works)
                             {
-                                if (work.PoseAwareJointSimplification &&
+                                if (!work.IsUnsupportedMaskedNoOp &&
+                                    work.PoseAwareJointSimplification &&
                                     !work.Options.AllowUnsafeGeometry &&
                                     work.Target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount)
                                 {
@@ -515,7 +554,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 {
                                     foreach (var work in works)
                                     {
-                                        if (work.Options.AllowUnsafeGeometry ||
+                                        if (work.IsUnsupportedMaskedNoOp ||
+                                            work.Options.AllowUnsafeGeometry ||
                                             work.Target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount)
                                             continue;
                                         var isHair = work.Options.FaQem.Effective.PreserveHairStrands;
@@ -535,33 +575,44 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         }
                         finally { foreach (var prepared in extra) prepared.Dispose(); }
                     }
+                    var batchWorks = new List<Work>(works.Count);
                     foreach (var work in works)
                     {
+                        if (work.IsUnsupportedMaskedNoOp)
+                        {
+                            // Keep masked non-FA-QEM meshes untouched without running FA-QEM profiling.
+                            var untouched = UnityEngine.Object.Instantiate(work.Source);
+                            untouched.name = work.Source.name;
+                            untouched.hideFlags = HideFlags.None;
+                            work.ReplaceSimplified(untouched);
+                            continue;
+                        }
                         WarnIfSkinningProtectionCannotInspect(work);
+                        batchWorks.Add(work);
                         batch.Add((work.Source, work.Target, work.Options, work.PreserveBones, work.Simplified));
                     }
                     if (batch.Count != 0)
                     {
-                        var protections = works.ConvertAll(w => w.Protection);
-                        var faQemInputs = works.ConvertAll(w => w.FaQemInputs);
+                        var protections = batchWorks.ConvertAll(w => w.Protection);
+                        var faQemInputs = batchWorks.ConvertAll(w => w.FaQemInputs);
                         if (MeshMeasured == null)
                         {
                             // Normal builds retain their existing direct simplification path.
-                            var protectedFloors = new List<int>(works.Count);
+                            var protectedFloors = new List<int>(batchWorks.Count);
                             MeshSimplifier.SimplifyBatchInternal(batch, null, protections, useMeshUtility: true, faQemInputs: faQemInputs, protectedFloorCounts: protectedFloors);
-                            for (var i = 0; i < works.Count && i < protectedFloors.Count; i++)
-                                works[i].ProtectedFloorTriangleCount = protectedFloors[i];
+                            for (var i = 0; i < batchWorks.Count && i < protectedFloors.Count; i++)
+                                batchWorks[i].ProtectedFloorTriangleCount = protectedFloors[i];
                         }
                         else
                         {
-                            var profiles = new List<FaQemCountProfile?>(works.Count);
+                            var profiles = new List<FaQemCountProfile?>(batchWorks.Count);
                             var session = ActiveAnalysisSession;
                             var recordFull = session == null || session.RecordFullProfilesForFullDetail;
                             var cacheOutputs = session != null && session.CacheOutputs;
                             AnalysisBuildSession.OutputKey?[]? lookupKeys = null;
                             if (cacheOutputs)
                             {
-                                lookupKeys = new AnalysisBuildSession.OutputKey?[works.Count];
+                                lookupKeys = new AnalysisBuildSession.OutputKey?[batchWorks.Count];
                                 session!.RecordOutputKeyArrayAllocation();
                             }
                             MeshSimplifier.SimplifyBatchForAnalysis(
@@ -573,7 +624,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     ? null
                                     : (idx, geoHash) =>
                                     {
-                                        var w = works[idx];
+                                        var w = batchWorks[idx];
                                         if (session!.TryReuseOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
                                             out var computedKey, out var cloned, out var cachedProfile, w.FaQemInputs))
                                         {
@@ -587,16 +638,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     ? null
                                     : (idx, geoHash, profile) =>
                                     {
-                                        var w = works[idx];
+                                        var w = batchWorks[idx];
                                         session!.StoreOutput(w.Source, geoHash, w.Target, w.Options, w.PreserveBones, w.Protection,
                                             w.Simplified, profile, lookupKeys![idx], w.FaQemInputs);
                                     },
                                 useMeshUtility: true,
                                 faQemInputs: faQemInputs);
-                            for (var i = 0; i < works.Count; i++)
+                            for (var i = 0; i < batchWorks.Count; i++)
                             {
-                                works[i].CountProfile = profiles[i];
-                                works[i].ProtectedFloorTriangleCount = profiles[i]?.ProtectedFloorCount ?? -1;
+                                batchWorks[i].CountProfile = profiles[i];
+                                batchWorks[i].ProtectedFloorTriangleCount = profiles[i]?.ProtectedFloorCount ?? -1;
                             }
                         }
                     }

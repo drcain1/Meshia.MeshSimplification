@@ -24,6 +24,9 @@ namespace MeshiaKai.MeshSimplification
         public const float DefaultGuardThreshold = 0.25f;
 
         private const ushort MaxWeightBucket = 65000;
+        // Distinct sentinel bucket strictly above MaxWeightBucket so finite thresholds > MaxWeight
+        // neither clamp down to 65f (which would falsely guard 65f vertices) nor collide in cache keys.
+        private const ushort AboveMaxGuardBucket = 65001;
         private const ushort UnitWeightBucket = 1000;
 
         private readonly ushort[] quantizedWeights;
@@ -90,9 +93,19 @@ namespace MeshiaKai.MeshSimplification
                 quantized[i] = (ushort)math.clamp(bucket, 1, MaxWeightBucket);
             }
 
-            var guardBucket = guardThreshold <= 0f
-                ? (ushort)0
-                : (ushort)math.clamp((int)math.round((double)math.min(guardThreshold, MaxWeight) / (double)QuantizationStep), 1, MaxWeightBucket);
+            ushort guardBucket;
+            if (guardThreshold <= 0f)
+            {
+                guardBucket = 0;
+            }
+            else if (guardThreshold > MaxWeight)
+            {
+                guardBucket = AboveMaxGuardBucket;
+            }
+            else
+            {
+                guardBucket = (ushort)math.clamp((int)math.round((double)guardThreshold / (double)QuantizationStep), 1, MaxWeightBucket);
+            }
 
             return new PerVertexImportanceWeights(quantized, guardBucket);
         }

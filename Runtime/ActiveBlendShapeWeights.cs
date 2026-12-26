@@ -393,6 +393,67 @@ namespace MeshiaKai.MeshSimplification
         }
 
         /// <summary>
+        /// Returns true when FA-QEM seam grouping loads all blendshape frames to verify that split
+        /// seam vertices deform identically across every shape (active or inactive).
+        /// </summary>
+        internal static bool NeedsBlendShapesForSeams(Mesh? source, in MeshSimplifierOptions options)
+        {
+            if (source == null || source.blendShapeCount <= 0 || options.AllowUnsafeGeometry) return false;
+            var faQem = options.FaQem.Effective;
+            return faQem.PreserveAttributeSeams &&
+                (faQem.AllowWeldedSeamCollapse || faQem.PreserveHairStrands || faQem.AllowRelaxedFallback);
+        }
+
+        /// <summary>
+        /// Computes a replay-cache blendshape delta fingerprint covering active blendshapes and,
+        /// whenever seam compatibility inspects all shapes (<see cref="NeedsBlendShapesForSeams"/>),
+        /// all blendshape frame vertex deltas so inactive shape mutations never reuse stale seam collapses.
+        /// </summary>
+        internal static ulong ComputeReplayBlendShapeDeltaHash(
+            Mesh? source,
+            in MeshSimplifierOptions options,
+            ActiveBlendShapeWeights? active)
+        {
+            var activeHash = ComputeDeltaContentHash(source!, active);
+            if (!NeedsBlendShapesForSeams(source, in options)) return activeHash;
+
+            var vertexCount = source!.vertexCount;
+            var shapeCount = source.blendShapeCount;
+            if (vertexCount == 0 || shapeCount == 0) return activeHash;
+
+            var buffer = GetScratchBuffer(vertexCount);
+            var h = 14695981039346656037UL;
+            static void Mix(ref ulong state, ulong value)
+            {
+                unchecked
+                {
+                    state = (state ^ value) * 1099511628211UL;
+                }
+            }
+
+            Mix(ref h, activeHash);
+            Mix(ref h, (ulong)(uint)shapeCount);
+            for (var s = 0; s < shapeCount; s++)
+            {
+                var frameCount = source.GetBlendShapeFrameCount(s);
+                Mix(ref h, (ulong)(uint)frameCount);
+                for (var f = 0; f < frameCount; f++)
+                {
+                    source.GetBlendShapeFrameVertices(s, f, buffer, null, null);
+                    HashVectors(ref h, buffer);
+                }
+            }
+
+            unchecked
+            {
+                h ^= h >> 33;
+                h *= 0xFF51AFD7ED558CCDUL;
+                h ^= h >> 33;
+                return h;
+            }
+        }
+
+        /// <summary>
         /// Computes a fast 64-bit fingerprint over ONLY the active blendshapes' weights and vertex deltas
         /// so in-memory blendshape mutations invalidate <see cref="FaQemReplayCache"/> without hashing inactive shapes.
         /// </summary>

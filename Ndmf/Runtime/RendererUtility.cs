@@ -67,5 +67,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf
             }
             return false;
         }
+
+        /// <summary>
+        /// Returns true when <paramref name="obj"/> and every ancestor strictly below <paramref name="root"/>
+        /// are locally active (<c>activeSelf</c>), ignoring whether <paramref name="root"/> itself is active.
+        /// Mirrors VRChat / NDMF build clones where the avatar root is activated before build.
+        /// </summary>
+        public static bool IsActiveRelativeToRoot(GameObject? obj, GameObject? root)
+        {
+            if (obj == null) return false;
+            if (root == null) return obj.activeInHierarchy;
+            var current = obj.transform;
+            var rootTransform = root.transform;
+            while (current != null && current != rootTransform)
+            {
+                if (!current.gameObject.activeSelf) return false;
+                current = current.parent;
+            }
+            return current == rootTransform || obj.activeInHierarchy;
+        }
     }
 }

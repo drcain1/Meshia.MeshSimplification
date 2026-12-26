@@ -839,5 +839,355 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(outMixedSeamGuard);
             }
         }
+
+        [Test]
+        public void Stage2bOpenBorderFallbackNeverCreatesNonManifoldBowTieVertex()
+        {
+            // Open 2-column strip with AllowRelaxedFallback + PreserveHairStrands pushed all the way
+            // down to target=1 so Stage 2b drains deferred candidates and Stage 2c runs.
+            var strip = BuildOpenStripMesh(segmentsX: 2, segmentsY: 8, width: 0.04f, height: 0.24f);
+            var output = new Mesh();
+            try
+            {
+                var weights = new float[strip.vertexCount];
+                for (var i = 0; i < weights.Length; i++) weights[i] = 5.0f;
+                var inputs = FaQemInputs.FromPerVertexImportanceWeights(
+                    PerVertexImportanceWeights.FromWeights(weights)!)!;
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.PreserveBorderEdges = true;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.AllowRelaxedFallback = true;
+                opts.FaQem.MaxSurfaceDeviation = 0.0005f;
+
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                MeshSimplifier.Simplify(strip, target, opts, null, output, null, inputs);
+
+                AssertEverySurvivingVertexIsManifoldSingleFan(output);
+            }
+            finally
+            {
+                Object.DestroyImmediate(strip);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        [Test]
+        public void Stage2cHardFallbackStillEnforcesBoundaryLinkOnProtectedTwoQuadStrip()
+        {
+            // Two-quad strip (1x2 quads, 6 verts, 4 tris) with all 4 outer corners explicitly protected
+            // and target=2: the ONLY unprotected edge is the shared interior rung connecting the two
+            // open borders. Stage 2c sets AllowUnsafeGeometry=true internally, yet must still reject
+            // this bow-tie chord collapse for a safe caller.
+            var strip = BuildOpenStripMesh(segmentsX: 1, segmentsY: 2, width: 0.04f, height: 0.08f);
+            var output = new Mesh();
+            try
+            {
+                // Row 0: verts 0, 1 (outer corners); Row 1: verts 2, 3 (middle rung); Row 2: verts 4, 5 (outer corners).
+                var protectedVerts = new bool[strip.vertexCount];
+                protectedVerts[0] = true;
+                protectedVerts[1] = true;
+                protectedVerts[4] = true;
+                protectedVerts[5] = true;
+                var protection = new ProtectedVertexSelection(protectedVerts);
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.AllowUnsafeGeometry = false;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.PreserveBorderEdges = true;
+                opts.FaQem.PreserveHairStrands = false;
+                opts.FaQem.AllowRelaxedFallback = true;
+
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 2 };
+                MeshSimplifier.Simplify(strip, target, opts, null, output, protection);
+
+                Assert.AreEqual(4, output.GetTriangleCount(),
+                    "Stage 2c must not collapse the shared interior open-border rung into a non-manifold bow-tie vertex.");
+                AssertEverySurvivingVertexIsManifoldSingleFan(output);
+            }
+            finally
+            {
+                Object.DestroyImmediate(strip);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        [Test]
+        public void ReplayCacheInvalidatesWhenInactiveBlendShapeDeltaChangesForSeams()
+        {
+            var meshCompatible = BuildSeamMeshWithInactiveBlendShape(divergingSeam: false);
+            var meshDiverging = BuildSeamMeshWithInactiveBlendShape(divergingSeam: true);
+            var outA = new Mesh();
+            var outB = new Mesh();
+            try
+            {
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveAttributeSeams = true;
+                opts.FaQem.AllowWeldedSeamCollapse = true;
+                opts.FaQem.PreserveHairStrands = true;
+
+                // Both meshes have identical rest geometry/UVs/normals and no active blendshape weights,
+                // differing only in an inactive blendshape's vertex delta across the UV seam.
+                var hashA = ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(meshCompatible, in opts, null);
+                var hashB = ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(meshDiverging, in opts, null);
+                Assert.AreNotEqual(hashA, hashB,
+                    "Replay blendshape delta hash must distinguish meshes whose inactive blendshape deltas differ when seam grouping reads all blendshapes.");
+
+                var fpA = MeshContentFingerprint.Compute(meshCompatible, useMeshUtility: false);
+                var fpB = MeshContentFingerprint.Compute(meshDiverging, useMeshUtility: false);
+                Assert.AreEqual(fpA, fpB, "Rest geometry fingerprints are intentionally identical.");
+                var keyA = new FaQemReplayCache.Key(fpA, in opts, null, null, null, hashA);
+                var keyB = new FaQemReplayCache.Key(fpB, in opts, null, null, null, hashB);
+                Assert.AreNotEqual(keyA, keyB,
+                    "FaQemReplayCache.Key must retain the seam blendshape delta hash even when ActiveBlendShapes is null.");
+
+                // Verify batch replay produces distinct counts rather than reusing meshCompatible's seam collapses for meshDiverging.
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 4 };
+                var profiles = new List<FaQemCountProfile?>();
+                MeshSimplifier.SimplifyBatchForAnalysis(
+                    new List<(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray?, Mesh)>
+                    {
+                        (meshCompatible, target, opts, null, outA),
+                        (meshDiverging, target, opts, null, outB),
+                    },
+                    profiles,
+                    protections: null,
+                    recordFullProfilesForFullDetail: true);
+                Assert.Less(outA.GetTriangleCount(), outB.GetTriangleCount(),
+                    "Mesh with diverging inactive blendshape across seam must not reuse cached seam collapses from compatible mesh.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(meshCompatible);
+                Object.DestroyImmediate(meshDiverging);
+                Object.DestroyImmediate(outA);
+                Object.DestroyImmediate(outB);
+            }
+        }
+
+        [Test]
+        public void SeamMoveOptimalDirectAndReplayRebuildIdenticalTangents()
+        {
+            var mesh = BuildDoubleSidedCurvedCard(segments: 10, length: 0.25f, width: 0.02f);
+            mesh.RecalculateTangents();
+            var directOut = new Mesh();
+            var replayOut = new Mesh();
+            try
+            {
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.AllowWeldedSeamCollapse = true;
+                opts.FaQem.MaxSurfaceDeviation = 0.01f;
+
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 20 };
+                MeshSimplifier.Simplify(mesh, target, opts, null, directOut);
+
+                var profiles = new List<FaQemCountProfile?>();
+                MeshSimplifier.SimplifyBatchForAnalysis(
+                    new List<(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, System.Collections.BitArray?, Mesh)>
+                    {
+                        (mesh, target, opts, null, replayOut),
+                    },
+                    profiles,
+                    protections: null,
+                    recordFullProfilesForFullDetail: true);
+
+                Assert.AreEqual(directOut.vertexCount, replayOut.vertexCount);
+                Assert.AreEqual(directOut.GetTriangleCount(), replayOut.GetTriangleCount());
+                var directTangents = directOut.tangents;
+                var replayTangents = replayOut.tangents;
+                Assert.AreEqual(directTangents.Length, replayTangents.Length);
+                Assert.Greater(directTangents.Length, 0);
+                for (var i = 0; i < directTangents.Length; i++)
+                {
+                    Assert.Less(Vector4.Distance(directTangents[i], replayTangents[i]), 1e-4f,
+                        $"Direct and Replay tangents diverged at vertex {i} after moving welded seams.");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(directOut);
+                Object.DestroyImmediate(replayOut);
+            }
+        }
+
+        [Test]
+        public void PerVertexImportanceWeightsGuardThresholdAboveMaxDoesNotClampToMaxWeight()
+        {
+            var weights = new[] { PerVertexImportanceWeights.MaxWeight, 10f, 1f };
+            var atMax = PerVertexImportanceWeights.FromWeights(weights, guardThreshold: PerVertexImportanceWeights.MaxWeight);
+            var aboveMax = PerVertexImportanceWeights.FromWeights(weights, guardThreshold: 100f);
+            Assert.IsNotNull(atMax);
+            Assert.IsNotNull(aboveMax);
+            Assert.AreNotEqual(atMax, aboveMax,
+                "guardThreshold > MaxWeight must not collide in equality/cache keys with guardThreshold == MaxWeight.");
+            Assert.Greater(aboveMax!.GuardThreshold, PerVertexImportanceWeights.MaxWeight,
+                "guardThreshold > MaxWeight must stay strictly above MaxWeight so MaxWeight vertices are not guarded.");
+        }
+
+        private static Mesh BuildOpenStripMesh(int segmentsX, int segmentsY, float width, float height)
+        {
+            var cols = segmentsX + 1;
+            var rows = segmentsY + 1;
+            var verts = new Vector3[cols * rows];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[segmentsX * segmentsY * 6];
+            for (var r = 0; r < rows; r++)
+            {
+                var v = (float)r / segmentsY;
+                for (var c = 0; c < cols; c++)
+                {
+                    var u = (float)c / segmentsX;
+                    var idx = r * cols + c;
+                    verts[idx] = new Vector3((u - 0.5f) * width, (0.5f - v) * height, 0f);
+                    uvs[idx] = new Vector2(u, v);
+                }
+            }
+            var ti = 0;
+            for (var r = 0; r < segmentsY; r++)
+            {
+                for (var c = 0; c < segmentsX; c++)
+                {
+                    var a = r * cols + c;
+                    var b = a + 1;
+                    var d = a + cols;
+                    var e = d + 1;
+                    tris[ti++] = a; tris[ti++] = d; tris[ti++] = b;
+                    tris[ti++] = b; tris[ti++] = d; tris[ti++] = e;
+                }
+            }
+            var mesh = new Mesh { name = "OpenStripBowTieTest" };
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static Mesh BuildSeamMeshWithInactiveBlendShape(bool divergingSeam)
+        {
+            // 2-panel planar sheet split by a vertical UV seam down x=0 (left side verts 0..rows-1 at x=0, right side verts shifted).
+            const int rows = 6;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            // Left panel: x in [-0.1, 0], 2 columns x rows
+            for (var r = 0; r < rows; r++)
+            {
+                var y = r * 0.05f;
+                verts.Add(new Vector3(-0.1f, y, 0f)); uvs.Add(new Vector2(0f, r / (float)(rows - 1)));
+                verts.Add(new Vector3(0f, y, 0f)); uvs.Add(new Vector2(0.4f, r / (float)(rows - 1)));
+            }
+            var rightBase = verts.Count;
+            // Right panel: x in [0, 0.1], 2 columns x rows (split UV seam at x=0: u=0.6 vs u=0.4)
+            for (var r = 0; r < rows; r++)
+            {
+                var y = r * 0.05f;
+                verts.Add(new Vector3(0f, y, 0f)); uvs.Add(new Vector2(0.6f, r / (float)(rows - 1)));
+                verts.Add(new Vector3(0.1f, y, 0f)); uvs.Add(new Vector2(1f, r / (float)(rows - 1)));
+            }
+            for (var r = 0; r < rows - 1; r++)
+            {
+                int l0 = r * 2, l1 = l0 + 1, l2 = l0 + 2, l3 = l0 + 3;
+                tris.Add(l0); tris.Add(l2); tris.Add(l1);
+                tris.Add(l1); tris.Add(l2); tris.Add(l3);
+
+                int r0 = rightBase + r * 2, r1 = r0 + 1, r2 = r0 + 2, r3 = r0 + 3;
+                tris.Add(r0); tris.Add(r2); tris.Add(r1);
+                tris.Add(r1); tris.Add(r2); tris.Add(r3);
+            }
+            var mesh = new Mesh { name = divergingSeam ? "SeamDivergingBS" : "SeamCompatibleBS" };
+            mesh.vertices = verts.ToArray();
+            mesh.uv = uvs.ToArray();
+            mesh.triangles = tris.ToArray();
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            var delta = new Vector3[verts.Count];
+            for (var r = 0; r < rows; r++)
+            {
+                var leftSeamIdx = r * 2 + 1;
+                var rightSeamIdx = rightBase + r * 2;
+                delta[leftSeamIdx] = new Vector3(0f, 0f, 0.05f);
+                delta[rightSeamIdx] = divergingSeam ? new Vector3(0f, 0f, -0.05f) : new Vector3(0f, 0f, 0.05f);
+            }
+            mesh.AddBlendShapeFrame("InactiveSeamShape", 100f, delta, null, null);
+            return mesh;
+        }
+
+        private static void AssertEverySurvivingVertexIsManifoldSingleFan(Mesh mesh)
+        {
+            var tris = mesh.triangles;
+            var edgeCounts = new Dictionary<(int, int), int>();
+            var incidentTris = new Dictionary<int, List<int>>();
+            for (var t = 0; t < tris.Length; t += 3)
+            {
+                int a = tris[t], b = tris[t + 1], c = tris[t + 2];
+                var triIdx = t / 3;
+                foreach (var v in new[] { a, b, c })
+                {
+                    if (!incidentTris.TryGetValue(v, out var list))
+                    {
+                        list = new List<int>();
+                        incidentTris[v] = list;
+                    }
+                    list.Add(triIdx);
+                }
+                foreach (var e in new[] { (a, b), (b, c), (c, a) })
+                {
+                    var key = e.Item1 < e.Item2 ? (e.Item1, e.Item2) : (e.Item2, e.Item1);
+                    edgeCounts[key] = edgeCounts.TryGetValue(key, out var cnt) ? cnt + 1 : 1;
+                }
+            }
+            foreach (var kv in edgeCounts)
+            {
+                Assert.LessOrEqual(kv.Value, 2, $"Non-manifold edge ({kv.Key.Item1}, {kv.Key.Item2}) shared by {kv.Value} triangles.");
+            }
+            foreach (var kv in incidentTris)
+            {
+                var v = kv.Key;
+                var list = kv.Value;
+                if (list.Count <= 1) continue;
+                // Check connectivity of the triangle fan around vertex v (two incident triangles are adjacent if they share another vertex).
+                var visited = new HashSet<int> { list[0] };
+                var queue = new Queue<int>();
+                queue.Enqueue(list[0]);
+                while (queue.Count > 0)
+                {
+                    var cur = queue.Dequeue();
+                    int ca = tris[cur * 3], cb = tris[cur * 3 + 1], cc = tris[cur * 3 + 2];
+                    for (var i = 0; i < list.Count; i++)
+                    {
+                        var other = list[i];
+                        if (visited.Contains(other)) continue;
+                        int oa = tris[other * 3], ob = tris[other * 3 + 1], oc = tris[other * 3 + 2];
+                        var sharedOther =
+                            (ca != v && (ca == oa || ca == ob || ca == oc)) ||
+                            (cb != v && (cb == oa || cb == ob || cb == oc)) ||
+                            (cc != v && (cc == oa || cc == ob || cc == oc));
+                        if (sharedOther)
+                        {
+                            visited.Add(other);
+                            queue.Enqueue(other);
+                        }
+                    }
+                }
+                Assert.AreEqual(list.Count, visited.Count,
+                    $"Non-manifold bow-tie vertex {v}: incident fan split into multiple disconnected components ({visited.Count}/{list.Count}).");
+            }
+        }
     }
 }

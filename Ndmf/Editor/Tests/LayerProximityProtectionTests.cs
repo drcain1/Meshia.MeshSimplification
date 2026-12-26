@@ -876,7 +876,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 }
                 Assert.IsNotNull(pmField);
                 var pm = pmField!.GetValue(owInst)!;
-                pmType.GetMethod("CheckAllObjects", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(pm, null);
+                var isEnabledProp = pmType.GetProperty("IsEnabled", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                var prevPmEnabled = isEnabledProp != null && (bool)isEnabledProp.GetValue(pm)!;
+                try
+                {
+                    if (isEnabledProp != null && !prevPmEnabled) isEnabledProp.SetValue(pm, true);
+                    var checkResult = pmType.GetMethod("CheckAllObjects", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(pm, null);
+                    if (checkResult is Task checkTask) await checkTask;
+                }
+                finally
+                {
+                    if (isEnabledProp != null && !prevPmEnabled) isEnabledProp.SetValue(pm, false);
+                }
                 nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
                 Assert.IsTrue(ctx1.IsInvalidated,
                     "Renaming the renderer's shared material to a Hair name must invalidate the preview ComputeContext.");

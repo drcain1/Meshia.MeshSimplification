@@ -672,22 +672,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     {
                                         var rawSiblingMesh = RendererUtility.GetMesh(sibling);
                                         if (rawSiblingMesh == null || rawSiblingMesh.GetTriangleCount() == 0) continue;
+                                        var (siblingTarget, siblingOptions) = ResolveEffectiveSiblingCutConfig(avatarRoot, sibling, rawSiblingMesh);
                                         var siblingPrepared = CutMeshPreparation.Prepare(
                                             sibling,
                                             rawSiblingMesh,
-                                            new MeshSimplificationTarget
-                                            {
-                                                Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
-                                                Value = rawSiblingMesh.GetTriangleCount(),
-                                            },
-                                            MeshSimplifierOptions.Default);
+                                            siblingTarget,
+                                            siblingOptions);
                                         extraPreparations.Add(siblingPrepared);
                                         siblingMesh = siblingPrepared.Mesh;
                                     }
                                     if (siblingMesh == null || siblingMesh.GetTriangleCount() == 0) continue;
                                     var isSelf = sibling == renderer;
                                     if (isSelf) selfIdx = siblingRenderers.Count;
-                                    var isActive = sibling.gameObject.activeInHierarchy && sibling.enabled;
+                                    var isActive = RendererUtility.IsActiveRelativeToRoot(sibling.gameObject, avatarRoot) && sibling.enabled;
                                     siblingRenderers.Add(sibling);
                                     siblingMeshes.Add(siblingMesh);
                                     layerComputeMask.Add(needLayerProximity && isSelf);
@@ -1024,6 +1021,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             stale = false;
             return false;
+        }
+
+        private static (MeshSimplificationTarget Target, MeshSimplifierOptions Options) ResolveEffectiveSiblingCutConfig(
+            GameObject avatarRoot,
+            Renderer sibling,
+            Mesh rawSiblingMesh)
+            => CutMeshPreparation.ResolveEffectiveSiblingConfig(avatarRoot, sibling, rawSiblingMesh);
+
+        private static bool IsSiblingCutSupported(GameObject avatarRoot, Renderer sibling)
+        {
+            var rawMesh = RendererUtility.GetMesh(sibling);
+            if (rawMesh == null || rawMesh.GetTriangleCount() == 0) return false;
+            var (target, options) = ResolveEffectiveSiblingCutConfig(avatarRoot, sibling, rawMesh);
+            return CutMeshPreparation.Supports(target, options);
         }
     }
 }

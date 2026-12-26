@@ -86,12 +86,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf
                 myScopeOrigin.gameObject.GetComponentsInChildren(childSimplifiers);
                 foreach (var childSimplifier in childSimplifiers)
                 {
-                    if (childSimplifier != this)
+                    if (childSimplifier != this && childSimplifier.enabled)
                     {
                         var otherScopeOrigin = childSimplifier.transform.parent;
                         if(otherScopeOrigin == myScopeOrigin)
                         {
-                            throw new InvalidOperationException($"Multiple {nameof(MeshiaCascadingAvatarMeshSimplifier)} is attached to direct children of GameObject. This is not allowed.");
+                            if (enabled)
+                            {
+                                throw new InvalidOperationException($"Multiple {nameof(MeshiaCascadingAvatarMeshSimplifier)} is attached to direct children of GameObject. This is not allowed.");
+                            }
+                            return;
                         }
                         otherScopeOrigins.Add(otherScopeOrigin);
 

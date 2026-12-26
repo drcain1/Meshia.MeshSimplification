@@ -123,10 +123,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             var originalRefPath = entry.RendererObjectReference.referencePath ?? string.Empty;
             var snapshot = entry with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectedAreas = null!, ProtectionCycleBackup = default };
             var snapshotMasks = DecimationMasks.ContentSignature(entry.ProtectedAreas);
+            var snapshotAvoidLayerClipping = component.AvoidLayerClipping;
+            var snapshotPoseAwareJoints = component.PoseAwareJointSimplification;
             bool Current()
             {
                 if (component == null || original == null || originalMesh == null || context.IsInvalidated ||
-                    !component.isActiveAndEnabled || index >= component.Entries.Count)
+                    !component.isActiveAndEnabled || index >= component.Entries.Count ||
+                    component.AvoidLayerClipping != snapshotAvoidLayerClipping ||
+                    component.PoseAwareJointSimplification != snapshotPoseAwareJoints)
                     return false;
                 var current = component.Entries[index];
                 if (current.GetTargetRenderer(component) != original) return false;
@@ -187,7 +191,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             {
                 if (root == null || context.ActiveInHierarchy(root) is false) continue;
                 var components = context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true)
-                    .Where(c => context.ActiveAndEnabled(c)).ToArray();
+                    .Where(c => context.ActiveAndEnabled(c))
+                    .OrderByDescending(c => CutMeshPreparation.GetScopeDepth(c.transform.parent))
+                    .ToArray();
                 if (components.Length == 0) continue;
 
                 var candidateRenderers = context.GetComponentsInChildren<Renderer>(root, true);
@@ -195,7 +201,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                 foreach (var r in candidateRenderers)
                 {
                     if (r == null || r is not (MeshRenderer or SkinnedMeshRenderer)) continue;
-                    if (context.Observe(r.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g))) continue;
+                    if (IsEditorOnlyObserved(context, r.gameObject)) continue;
                     // Observe mesh assignment before filtering so an empty renderer that later receives a mesh invalidates group discovery.
                     context.Observe(r);
                     if (r is MeshRenderer)
@@ -236,6 +242,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 #endif
                     continue;
                 }
+                var claimedRenderers = new HashSet<Renderer>();
                 foreach (var component in components)
                 {
                     var targetCount = context.Observe(component, c => c != null ? c.Entries.Count : 0);
@@ -246,6 +253,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         if (!targetEnabled) continue;
 
                         var renderer = component.Entries[index].GetTargetRenderer(component)!;
+                        if (!claimedRenderers.Add(renderer)) continue;
                         groups.Add(CreateRenderGroup(renderer, component, index));
                     }
                 }
@@ -258,14 +266,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             if (renderer == null) return (null, -1);
             var root = context.GetAvatarRoot(renderer.gameObject);
             if (root == null) return (null, -1);
+            MeshiaCascadingAvatarMeshSimplifier? bestComp = null;
+            var bestIndex = -1;
+            var bestDepth = -1;
             foreach (var component in context.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(root, true))
             {
                 if (!context.ActiveAndEnabled(component)) continue;
                 context.Observe(component);
+                var depth = CutMeshPreparation.GetScopeDepth(component.transform.parent);
+                if (depth <= bestDepth) continue;
                 var index = component.Entries.FindIndex(e => e.Enabled && e.IsValid(component) && e.GetTargetRenderer(component) == renderer);
-                if (index >= 0) return (component, index);
+                if (index >= 0)
+                {
+                    bestComp = component;
+                    bestIndex = index;
+                    bestDepth = depth;
+                }
             }
-            return (null, -1);
+            return (bestComp, bestIndex);
         }
 
         protected override bool IncludesRenderer(ComputeContext context, RenderGroup group, Renderer original)

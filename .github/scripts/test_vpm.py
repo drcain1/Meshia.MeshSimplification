@@ -95,6 +95,23 @@ class DistributionTests(unittest.TestCase):
         vpm.add_release(self.listing, stable_release, self.settings, lambda _: self.archive(stable_manifest))
         self.assertIn("1.4.0", self.listing["packages"][self.manifest["name"]]["versions"])
 
+        # Modern versions (>= 1.4.0-beta.3 / stable 1.4.0+) of io.github.drcain1.meshia-kai
+        # must reject the historical fork-v prefix so an accidental fork-v tag cannot enter the feed.
+        for bad_version, is_pre in (("1.4.0-beta.3", True), ("1.4.0", False), ("1.4.1", False)):
+            bad_manifest = dict(self.manifest, version=bad_version)
+            bad_name = f'{bad_manifest["name"]}-{bad_version}.zip'
+            bad_release = {
+                "draft": False,
+                "prerelease": is_pre,
+                "tag_name": f"fork-v{bad_version}",
+                "assets": [
+                    {"name": bad_name, "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v{bad_version}/{bad_name}'},
+                    {"name": f'{bad_manifest["name"]}-{bad_version}-source.zip', "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v{bad_version}/{bad_manifest["name"]}-{bad_version}-source.zip'},
+                ],
+            }
+            with self.assertRaisesRegex(ValueError, "Release tag"):
+                vpm.add_release(self.listing, bad_release, self.settings, lambda _: self.archive(bad_manifest))
+
         # Legacy 1.3.x package ID must keep its legacy fork-v tag prefix.
         legacy_id = self.settings["legacyPackageId"]
         legacy_manifest = dict(self.manifest, name=legacy_id, version="1.3.9", legacyPackages=[vpm.UPSTREAM])

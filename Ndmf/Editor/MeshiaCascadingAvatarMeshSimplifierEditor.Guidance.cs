@@ -254,6 +254,49 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 ?? (Target.transform.parent != null ? Target.transform.parent.gameObject : Target.gameObject);
             EnsureCachedAvatarHierarchy(avatarRoot);
             AddInt(avatarRoot.activeInHierarchy ? 1 : 0);
+            var rootScale = avatarRoot.transform.lossyScale;
+            AddInt(Mathf.RoundToInt(rootScale.x * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.y * 10000f));
+            AddInt(Mathf.RoundToInt(rootScale.z * 10000f));
+            var quickAnimator = avatarRoot.GetComponent<Animator>();
+            AddInt(quickAnimator != null && quickAnimator.isHuman ? 1 : 0);
+            AddInt(quickAnimator != null && quickAnimator.avatar != null ? quickAnimator.avatar.GetInstanceID() : 0);
+            AddString(FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot));
+
+            var anyHairConfigured = false;
+            HashSet<Renderer>? quickHairTargets = null;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry.DisableProtections || entry.Options.AllowUnsafeGeometry ||
+                    entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem)
+                    continue;
+                var entryRenderer = entry.GetTargetRenderer(Target);
+                if (entry.Options.FaQem.Effective.PreserveHairStrands)
+                {
+                    anyHairConfigured = true;
+                    if (entryRenderer != null)
+                    {
+                        quickHairTargets ??= new HashSet<Renderer>();
+                        quickHairTargets.Add(entryRenderer);
+                    }
+                }
+                if (FingerDeviationProtection.MayApply(entry.Options) && entryRenderer != null)
+                {
+                    AddString(FingerDeviationProtection.ComputeRendererDependencySignature(entryRenderer));
+                }
+            }
+            if (Target.PoseAwareJointSimplification || anyHairConfigured)
+            {
+                AddString(HumanoidPoseSampler.ComputePoseDependencySignature(
+                    avatarRoot, Target.PoseAwareJointSimplification, includeSwinging: true));
+            }
+            if (anyHairConfigured)
+            {
+                AddString(HairStrandProtection.ComputeOccluderDependencySignature(
+                    avatarRoot, sibling => IsSiblingCutSupported(avatarRoot, sibling), quickHairTargets));
+            }
+
             AddInt(cachedAvatarTransforms.Count);
             for (var i = 0; i < cachedAvatarTransforms.Count; i++)
             {
@@ -672,7 +715,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var otherScopeOrigins = new HashSet<Transform>();
             foreach (var childSimplifier in scopeOrigin.gameObject.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
             {
-                if (childSimplifier != component && childSimplifier.transform.parent != null && childSimplifier.transform.parent != scopeOrigin)
+                if (childSimplifier != component && childSimplifier.enabled && childSimplifier.transform.parent != null && childSimplifier.transform.parent != scopeOrigin)
                     otherScopeOrigins.Add(childSimplifier.transform.parent);
             }
 
@@ -1045,6 +1088,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var animator = avatarRoot.GetComponent<Animator>();
             AddInt(animator != null && animator.isHuman ? 1 : 0);
             AddInt(animator != null && animator.avatar != null ? animator.avatar.GetInstanceID() : 0);
+            AddString(FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot));
+            AddString(HumanoidPoseSampler.ComputePoseDependencySignature(
+                avatarRoot, Target.PoseAwareJointSimplification, includeSwinging: true));
 
             using (ListPool<Transform>.Get(out var transforms))
             {
@@ -1125,44 +1171,88 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 ? LayerProximityProtection.ComputeObstacleDependencySignature(avatarRoot, avatarState + "|ext:" + externalInputRevision)
                 : null;
             var anyHairEntry = false;
+            var anyFingerEntry = false;
+            HashSet<Renderer>? targetHairRenderers = null;
             for (var i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
-                if (!entry.DisableProtections && !entry.Options.AllowUnsafeGeometry &&
-                    entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
-                    entry.Options.FaQem.Effective.PreserveHairStrands)
+                if (entry.DisableProtections || entry.Options.AllowUnsafeGeometry ||
+                    entry.Algorithm != MeshiaCascadingSimplificationAlgorithm.FaQem)
+                    continue;
+                if (entry.Options.FaQem.Effective.PreserveHairStrands)
                 {
                     anyHairEntry = true;
-                    break;
+                    var r = entry.GetTargetRenderer(Target);
+                    if (r != null)
+                    {
+                        targetHairRenderers ??= new HashSet<Renderer>();
+                        targetHairRenderers.Add(r);
+                    }
                 }
+                if (FingerDeviationProtection.MayApply(entry.Options)) anyFingerEntry = true;
             }
             var hairOccluderSignature = anyHairEntry
-                ? HairStrandProtection.ComputeOccluderDependencySignature(avatarRoot)
+                ? HairStrandProtection.ComputeOccluderDependencySignature(
+                    avatarRoot, sibling => IsSiblingCutSupported(avatarRoot, sibling), targetHairRenderers)
+                : null;
+            var fullPoseSignature = Target.PoseAwareJointSimplification
+                ? HumanoidPoseSampler.ComputePoseDependencySignature(avatarRoot, includeHumanoid: true, includeSwinging: true)
+                : null;
+            var swingOnlyPoseSignature = !Target.PoseAwareJointSimplification && anyHairEntry
+                ? HumanoidPoseSampler.ComputePoseDependencySignature(avatarRoot, includeHumanoid: false, includeSwinging: true)
+                : null;
+            var avatarFingerSignature = anyFingerEntry
+                ? FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot)
                 : null;
             var maskSignatures = new System.Text.StringBuilder();
+            var rendererFingerSignatures = anyFingerEntry ? new System.Text.StringBuilder() : null;
             for (var i = 0; i < entries.Count; i++)
             {
                 if (i > 0) maskSignatures.Append(';');
                 var maskSig = DecimationMasks.ContentSignature(entries[i].ProtectedAreas);
                 maskSignatures.Append(maskSig);
                 counts[i] = TryGetSimplifiedTriangleCount(entries[i], false, out var count) ? count : -1;
+                var entryProtectedFaQem = !entries[i].DisableProtections &&
+                    !entries[i].Options.AllowUnsafeGeometry &&
+                    entries[i].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem;
+                var entryIsHair = entryProtectedFaQem && entries[i].Options.FaQem.Effective.PreserveHairStrands;
                 var entryProx = proximitySignature != null && !entries[i].DisableProtections && !entries[i].Options.AllowUnsafeGeometry
                     ? "|prox:" + proximitySignature
                     : "|prox:off";
-                var entryHair = hairOccluderSignature != null && !entries[i].DisableProtections &&
-                    !entries[i].Options.AllowUnsafeGeometry &&
-                    entries[i].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
-                    entries[i].Options.FaQem.Effective.PreserveHairStrands
+                var entryHair = hairOccluderSignature != null && entryIsHair
                     ? "|hair:" + hairOccluderSignature
                     : "|hair:off";
-                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx + entryHair;
+                var entryPose = !entryProtectedFaQem
+                    ? "|pose:off"
+                    : Target.PoseAwareJointSimplification
+                        ? "|pose:full:" + fullPoseSignature
+                        : entryIsHair
+                            ? "|pose:swing:" + swingOnlyPoseSignature
+                            : "|pose:off";
+                string entryFinger;
+                if (entryProtectedFaQem && avatarFingerSignature != null &&
+                    FingerDeviationProtection.MayApply(entries[i].Options))
+                {
+                    var rFingerSig = FingerDeviationProtection.ComputeRendererDependencySignature(entries[i].GetTargetRenderer(Target));
+                    entryFinger = "|finger:" + avatarFingerSignature + ":" + rFingerSig;
+                    rendererFingerSignatures?.Append(';').Append(i).Append('=').Append(rFingerSig);
+                }
+                else
+                {
+                    entryFinger = "|finger:off";
+                }
+                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx + entryHair + entryPose + entryFinger;
             }
             var settings = EditorJsonUtility.ToJson(Target) + maskSignatures.ToString();
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
             settings = ProtectionCycleBackupRegex.Replace(settings, "\"ProtectionCycleBackup\":{}");
             settings = AllocationNumberRegex.Replace(settings, "\"allocation\":0");
             settings = AutoAdjustRegex.Replace(settings, "\"AutoAdjustEnabled\":false");
-            settings += "|state:" + avatarState + "|prox:" + (proximitySignature ?? "off") + "|hair:" + (hairOccluderSignature ?? "off");
+            settings += "|state:" + avatarState +
+                "|prox:" + (proximitySignature ?? "off") +
+                "|hair:" + (hairOccluderSignature ?? "off") +
+                "|pose:" + (fullPoseSignature != null ? "full:" + fullPoseSignature : swingOnlyPoseSignature != null ? "swing:" + swingOnlyPoseSignature : "off") +
+                "|finger:" + (avatarFingerSignature != null ? avatarFingerSignature + rendererFingerSignatures : "off");
             return new AllocationSnapshot
             {
                 Counts = counts,

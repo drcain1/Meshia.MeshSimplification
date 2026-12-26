@@ -27,6 +27,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal const float MaxThinWeight = 30f;
         internal const float WidthRadius = 0.006f;
         internal const float GuardThreshold = PerVertexImportanceWeights.DefaultGuardThreshold;
+        /// <summary>
+        /// Spatial padding (5 cm) applied to target AABBs when selecting nearby external occluders so
+        /// parallel adjacent hair shells, hats, heads, and torsos that cover the target in projection
+        /// without overlapping its strict 3D AABB are still rasterized.
+        /// </summary>
+        internal const float OccluderBoundsPaddingMeters = 0.05f;
         private const float MaxOccluderTriangleExtentMeters = 2.0f;
 
         private sealed class SurfaceData
@@ -38,6 +44,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal readonly Vector3 Min;
             internal readonly Vector3 Max;
             internal readonly bool HasValidBounds;
+            internal readonly Vector3 ExternalMin;
+            internal readonly Vector3 ExternalMax;
+            internal readonly bool HasExternalBounds;
 
             internal SurfaceData(
                 Vector3[] positions,
@@ -49,31 +58,57 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Triangles = triangles;
                 SelfOccluderTriangles = selfOccluderTriangles;
                 ExternalOccluderTriangles = externalOccluderTriangles;
-                var min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
-                var max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
-                var any = false;
-                for (var i = 0; i < positions.Length; i++)
+                HasValidBounds = ComputeTriangleBounds(positions, triangles, out Min, out Max);
+                HasExternalBounds = ReferenceEquals(externalOccluderTriangles, triangles)
+                    ? HasValidBounds
+                    : ComputeTriangleBounds(positions, externalOccluderTriangles, out ExternalMin, out ExternalMax);
+                if (ReferenceEquals(externalOccluderTriangles, triangles))
                 {
-                    var p = positions[i];
-                    if (!float.IsFinite(p.x) || !float.IsFinite(p.y) || !float.IsFinite(p.z)) continue;
-                    any = true;
-                    if (p.x < min.x) min.x = p.x;
-                    if (p.y < min.y) min.y = p.y;
-                    if (p.z < min.z) min.z = p.z;
-                    if (p.x > max.x) max.x = p.x;
-                    if (p.y > max.y) max.y = p.y;
-                    if (p.z > max.z) max.z = p.z;
+                    ExternalMin = Min;
+                    ExternalMax = Max;
                 }
-                HasValidBounds = any;
-                Min = min;
-                Max = max;
             }
 
-            internal bool BoundsIntersect(SurfaceData other)
-                => HasValidBounds && other.HasValidBounds &&
-                   Min.x <= other.Max.x && Max.x >= other.Min.x &&
-                   Min.y <= other.Max.y && Max.y >= other.Min.y &&
-                   Min.z <= other.Max.z && Max.z >= other.Min.z;
+            private static bool ComputeTriangleBounds(Vector3[] positions, int[] tris, out Vector3 min, out Vector3 max)
+            {
+                min = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+                max = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+                var any = false;
+                for (var i = 0; i + 2 < tris.Length; i += 3)
+                {
+                    int i0 = tris[i], i1 = tris[i + 1], i2 = tris[i + 2];
+                    if ((uint)i0 >= (uint)positions.Length || (uint)i1 >= (uint)positions.Length || (uint)i2 >= (uint)positions.Length)
+                        continue;
+                    var p0 = positions[i0];
+                    var p1 = positions[i1];
+                    var p2 = positions[i2];
+                    if (!IsFinite(p0) || !IsFinite(p1) || !IsFinite(p2)) continue;
+                    any = true;
+                    ExpandBounds(p0, ref min, ref max);
+                    ExpandBounds(p1, ref min, ref max);
+                    ExpandBounds(p2, ref min, ref max);
+                }
+                return any;
+            }
+
+            private static bool IsFinite(Vector3 p)
+                => float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z);
+
+            private static void ExpandBounds(Vector3 p, ref Vector3 min, ref Vector3 max)
+            {
+                if (p.x < min.x) min.x = p.x;
+                if (p.y < min.y) min.y = p.y;
+                if (p.z < min.z) min.z = p.z;
+                if (p.x > max.x) max.x = p.x;
+                if (p.y > max.y) max.y = p.y;
+                if (p.z > max.z) max.z = p.z;
+            }
+
+            internal bool BoundsOverlapOccluder(SurfaceData other, float paddingMeters = OccluderBoundsPaddingMeters)
+                => HasValidBounds && other.HasExternalBounds &&
+                   Min.x - paddingMeters <= other.ExternalMax.x && Max.x + paddingMeters >= other.ExternalMin.x &&
+                   Min.y - paddingMeters <= other.ExternalMax.y && Max.y + paddingMeters >= other.ExternalMin.y &&
+                   Min.z - paddingMeters <= other.ExternalMax.z && Max.z + paddingMeters >= other.ExternalMin.z;
         }
 
         internal static bool IsFrontFaceCulledMaterial(Material? material)
@@ -116,7 +151,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             return false;
         }
 
-        internal static string ComputeOccluderDependencySignature(GameObject? avatarRoot)
+        internal static string ComputeOccluderDependencySignature(
+            GameObject? avatarRoot,
+            Func<Renderer, bool>? siblingCutSupported = null,
+            ISet<Renderer>? targetHairRenderers = null)
         {
             if (avatarRoot == null) return "none";
             ulong hash1 = 14695981039346656037UL;
@@ -129,6 +167,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     hash2 = (hash2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
                 }
             }
+            void AddQuantizedMatrix(in Matrix4x4 m)
+            {
+                AddInt(Mathf.RoundToInt(m.m00 * 1000f)); AddInt(Mathf.RoundToInt(m.m01 * 1000f)); AddInt(Mathf.RoundToInt(m.m02 * 1000f)); AddInt(Mathf.RoundToInt(m.m03 * 1000f));
+                AddInt(Mathf.RoundToInt(m.m10 * 1000f)); AddInt(Mathf.RoundToInt(m.m11 * 1000f)); AddInt(Mathf.RoundToInt(m.m12 * 1000f)); AddInt(Mathf.RoundToInt(m.m13 * 1000f));
+                AddInt(Mathf.RoundToInt(m.m20 * 1000f)); AddInt(Mathf.RoundToInt(m.m21 * 1000f)); AddInt(Mathf.RoundToInt(m.m22 * 1000f)); AddInt(Mathf.RoundToInt(m.m23 * 1000f));
+            }
+            var avatarWorldToLocal = avatarRoot.transform.worldToLocalMatrix;
             var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
             AddInt(renderers.Length);
             for (var i = 0; i < renderers.Length; i++)
@@ -136,19 +181,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var r = renderers[i];
                 if (r == null || r is not (MeshRenderer or SkinnedMeshRenderer)) continue;
                 var isEditorOnly = RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
-                var isActive = !isEditorOnly && r.gameObject.activeInHierarchy && r.enabled;
+                var isActive = !isEditorOnly && RendererUtility.IsActiveRelativeToRoot(r.gameObject, avatarRoot) && r.enabled;
+                var isHairTarget = !isEditorOnly && targetHairRenderers != null && targetHairRenderers.Contains(r);
                 AddInt(r.GetInstanceID());
-                AddInt(isActive ? 1 : 0);
-                if (!isActive) continue;
+                AddInt((isEditorOnly ? 2 : 0) | (isActive ? 1 : 0) | (isHairTarget ? 4 : 0));
+                if (isEditorOnly) continue;
 
-                var mesh = RendererUtility.GetMesh(r);
-                var rev = SourceMeshRevision.Capture(mesh);
-                AddInt(rev.InstanceId);
-                AddInt(rev.DirtyCount);
-                AddInt(rev.VertexCount);
-                AddInt(rev.TriangleCount);
-                AddInt(rev.BoundsHash);
-
+                // Always hash material flags for non-EditorOnly renderers (including inactive hair
+                // targets whose self-occlusion depends on IsFrontFaceCulledMaterial).
                 var mats = r.sharedMaterials;
                 var matCount = mats != null ? mats.Length : 0;
                 AddInt(matCount);
@@ -157,6 +197,46 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     var mat = mats![m];
                     var flags = (IsOpaqueOccluderMaterial(mat) ? 1 : 0) | (IsFrontFaceCulledMaterial(mat) ? 2 : 0);
                     AddInt(flags);
+                }
+
+                if (!isActive && !isHairTarget) continue;
+
+                var mesh = RendererUtility.GetMesh(r);
+                var rev = SourceMeshRevision.Capture(mesh);
+                AddInt(rev.InstanceId);
+                AddInt(rev.DirtyCount);
+                AddInt(rev.VertexCount);
+                AddInt(rev.TriangleCount);
+                AddInt(rev.BoundsHash);
+                if (isActive && siblingCutSupported != null) AddInt(siblingCutSupported(r) ? 1 : 0);
+
+                // Include avatar-relative transforms, full skinning bone matrices (rotation + scale +
+                // translation), and active blendshape weights for active occluders and inactive hair targets.
+                AddQuantizedMatrix(avatarWorldToLocal * r.transform.localToWorldMatrix);
+                if (r is SkinnedMeshRenderer skin && mesh != null)
+                {
+                    AddInt((int)skin.quality);
+                    var shapeCount = mesh.blendShapeCount;
+                    for (var s = 0; s < shapeCount; s++)
+                    {
+                        var w = skin.GetBlendShapeWeight(s);
+                        if (Mathf.Abs(w) > 1e-4f)
+                        {
+                            AddInt(s);
+                            AddInt(Mathf.RoundToInt(w * 100f));
+                        }
+                    }
+                    var bones = skin.bones;
+                    if (bones != null)
+                    {
+                        AddInt(bones.Length);
+                        for (var b = 0; b < bones.Length; b++)
+                        {
+                            var bone = bones[b];
+                            if (bone == null) { AddInt(0); continue; }
+                            AddQuantizedMatrix(avatarWorldToLocal * bone.localToWorldMatrix);
+                        }
+                    }
                 }
             }
             return $"{hash1:x16}{hash2:x16}";
@@ -243,9 +323,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                !RendererUtility.IsEditorOnlyInHierarchy(renderers[j].gameObject));
                         if (!active) continue;
                         var other = surfaces[j];
-                        if (other != null && other.ExternalOccluderTriangles.Length >= 3 && target.BoundsIntersect(other))
+                        if (other != null && other.ExternalOccluderTriangles.Length >= 3 && target.BoundsOverlapOccluder(other))
                             AppendOccluderTriangles(other.Positions, other.ExternalOccluderTriangles, ref occluderList);
                     }
+
+                    var center = (target.Min + target.Max) * 0.5f;
+                    var extent = target.Max - target.Min;
+                    var radius = math.max(1e-4f, extent.magnitude * 0.5f * 1.01f);
+                    if (!float.IsFinite(center.x) || !float.IsFinite(center.y) || !float.IsFinite(center.z) ||
+                        !float.IsFinite(radius) || !(radius > 0f))
+                        continue;
 
                     var vertexCount = target.Positions.Length;
                     using var nativeVerts = new NativeArray<Vector3>(target.Positions, Allocator.TempJob);
@@ -255,9 +342,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     using var points = new NativeArray<int>(vertexCount, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
                     using var firsts = new NativeArray<int>(vertexCount + 1, Allocator.TempJob);
                     using var incident = new NativeArray<int>(nativeTris.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
-
-                    var center = (target.Min + target.Max) * 0.5f;
-                    var radius = math.max(1e-4f, (target.Max - target.Min).magnitude * 0.5f * 1.01f);
 
                     JobHandle visHandle = default;
                     JobHandle widthHandle = default;
@@ -276,7 +360,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             Seen = seen,
                         }.Schedule(directions.Length, 1);
 
-                        var connectHandle = new StrandWidthConnectJob
+                        // Chain into widthHandle immediately so if StrandWidthJob.Schedule throws,
+                        // finally still completes StrandWidthConnectJob before disposing NativeArrays.
+                        widthHandle = new StrandWidthConnectJob
                         {
                             Vertices = nativeVerts.Reinterpret<float3>(),
                             Triangles = nativeTris,
@@ -293,7 +379,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             Incident = incident,
                             Radius = WidthRadius,
                             Widths = widths,
-                        }.Schedule(vertexCount, 64, connectHandle);
+                        }.Schedule(vertexCount, 64, widthHandle);
 
                         JobHandle.ScheduleBatchedJobs();
                     }
@@ -599,7 +685,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private struct StrandWidthJob : IJobParallelFor
         {
             private const int MaxTriangles = 256;
-            private const int Subdivisions = 5;
 
             [ReadOnly] public NativeArray<float3> Vertices;
             [ReadOnly] public NativeArray<int> Triangles;
@@ -653,44 +738,94 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var c = Vertices[Triangles[baseIdx + 2]];
                 if (!math.all(math.isfinite(a)) || !math.all(math.isfinite(b)) || !math.all(math.isfinite(c)))
                     return 0f;
-                var ab = b - a;
-                var ac = c - a;
-                var triArea = math.length(math.cross(ab, ac)) * 0.5f;
-                if (!math.isfinite(triArea) || !(triArea > 0f)) return 0f;
-                var count = 0;
-                const float invSub = 1f / Subdivisions;
-                for (var i = 0; i < Subdivisions; i++)
-                {
-                    for (var j = 0; j < Subdivisions - i; j++)
-                    {
-                        var p1 = a + ab * ((i + 1f / 3f) * invSub) + ac * ((j + 1f / 3f) * invSub);
-                        if (math.distancesq(p1, center) <= radiusSq) count++;
-                        if (j < Subdivisions - i - 1)
-                        {
-                            var p2 = a + ab * ((i + 2f / 3f) * invSub) + ac * ((j + 2f / 3f) * invSub);
-                            if (math.distancesq(p2, center) <= radiusSq) count++;
-                        }
-                    }
-                }
-                if (count > 0)
-                    return count * triArea / (Subdivisions * Subdivisions);
+                var da = (double3)a;
+                var db = (double3)b;
+                var dc = (double3)c;
+                var dCenter = (double3)center;
+                var ab = db - da;
+                var ac = dc - da;
+                var cross = math.cross(ab, ac);
+                var crossLenSq = math.lengthsq(cross);
+                if (!math.isfinite(crossLenSq) || !(crossLenSq > 1e-24d)) return 0f;
+                var crossLen = math.sqrt(crossLenSq);
+                var triArea = crossLen * 0.5d;
+                var normal = cross / crossLen;
 
-                // Coarse wide quads (edges >> Radius) can place all 5x5 sub-centroids outside
-                // Radius even when a triangle corner sits at center. Estimate the circular sector
-                // around any corner coinciding with center so wide sheets are never misclassified as thin.
-                const float cornerEpsSq = 1e-10f;
-                float3 e1, e2;
-                if (math.distancesq(a, center) <= cornerEpsSq) { e1 = ab; e2 = ac; }
-                else if (math.distancesq(b, center) <= cornerEpsSq) { e1 = a - b; e2 = c - b; }
-                else if (math.distancesq(c, center) <= cornerEpsSq) { e1 = a - c; e2 = b - c; }
-                else return 0f;
+                // Intersect the 3D sphere (center, Radius) with the triangle plane -> 2D disk of radius r.
+                var planeDist = math.dot(dCenter - da, normal);
+                var diskRadiusSq = (double)radiusSq - planeDist * planeDist;
+                if (!math.isfinite(diskRadiusSq) || !(diskRadiusSq > 1e-18d)) return 0f;
+                var projCenter = dCenter - normal * planeDist;
 
-                var l1 = math.length(e1);
-                var l2 = math.length(e2);
-                if (!math.isfinite(l1) || !math.isfinite(l2) || !(l1 > 1e-8f) || !(l2 > 1e-8f)) return 0f;
-                var cosAngle = math.clamp(math.dot(e1, e2) / (l1 * l2), -1f, 1f);
-                var sectorArea = 0.5f * math.acos(cosAngle) * radiusSq;
-                return math.isfinite(sectorArea) ? math.min(triArea, sectorArea) : 0f;
+                var abLenSq = math.lengthsq(ab);
+                if (!math.isfinite(abLenSq) || !(abLenSq > 1e-24d)) return 0f;
+                var uAxis = ab * math.rsqrt(abLenSq);
+                var vAxis = math.cross(normal, uAxis);
+
+                var relA = da - projCenter;
+                var relB = db - projCenter;
+                var relC = dc - projCenter;
+                var p0 = new double2(math.dot(relA, uAxis), math.dot(relA, vAxis));
+                var p1 = new double2(math.dot(relB, uAxis), math.dot(relB, vAxis));
+                var p2 = new double2(math.dot(relC, uAxis), math.dot(relC, vAxis));
+
+                // Fast geometric rejection for triangles completely outside the 2D disk so floating-point
+                // cancellation noise across disjoint circular sectors can never trigger BFS traversal.
+                var diskRadius = math.sqrt(diskRadiusSq);
+                var triMin = math.min(p0, math.min(p1, p2));
+                var triMax = math.max(p0, math.max(p1, p2));
+                if (triMax.x < -diskRadius || triMin.x > diskRadius ||
+                    triMax.y < -diskRadius || triMin.y > diskRadius)
+                    return 0f;
+
+                var signedArea =
+                    SignedEdgeDiskArea(p0, p1, diskRadiusSq) +
+                    SignedEdgeDiskArea(p1, p2, diskRadiusSq) +
+                    SignedEdgeDiskArea(p2, p0, diskRadiusSq);
+                var area = math.abs(signedArea);
+                if (!math.isfinite(area) || area <= diskRadiusSq * 1e-12d) return 0f;
+                return (float)math.min(area, triArea);
+            }
+
+            static double SignedEdgeDiskArea(double2 u, double2 v, double rSq)
+            {
+                var d = v - u;
+                var a = math.dot(d, d);
+                if (!(a > 1e-24d)) return 0d;
+                var b = 2d * math.dot(u, d);
+                var c = math.dot(u, u) - rSq;
+                var disc = b * b - 4d * a * c;
+                if (disc <= 0d)
+                    return SignedSectorArea(u, v, rSq);
+
+                var sqrtDisc = math.sqrt(disc);
+                var inv2a = 0.5d / a;
+                var t1 = math.clamp((-b - sqrtDisc) * inv2a, 0d, 1d);
+                var t2 = math.clamp((-b + sqrtDisc) * inv2a, 0d, 1d);
+                var area = 0d;
+                if (t1 > 0d)
+                    area += SignedSubSegmentArea(u, u + d * t1, rSq);
+                if (t2 > t1)
+                    area += SignedSubSegmentArea(u + d * t1, u + d * t2, rSq);
+                if (t2 < 1d)
+                    area += SignedSubSegmentArea(u + d * t2, v, rSq);
+                return area;
+            }
+
+            static double SignedSubSegmentArea(double2 p, double2 q, double rSq)
+            {
+                var mid = (p + q) * 0.5d;
+                if (math.dot(mid, mid) <= rSq)
+                    return 0.5d * (p.x * q.y - p.y * q.x);
+                return SignedSectorArea(p, q, rSq);
+            }
+
+            static double SignedSectorArea(double2 p, double2 q, double rSq)
+            {
+                var cross = p.x * q.y - p.y * q.x;
+                var dot = p.x * q.x + p.y * q.y;
+                if (cross == 0d && dot == 0d) return 0d;
+                return 0.5d * rSq * math.atan2(cross, dot);
             }
         }
     }

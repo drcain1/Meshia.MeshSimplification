@@ -185,7 +185,7 @@ namespace MeshiaKai.MeshSimplification
                         VertexTexCoord0Buffer[step.A] = uv;
                         changed = true;
                     }
-                    else if (step.PreserveSurvivorAttributes)
+                    else if (step.PreserveSurvivorAttributes || step.RebuildTangents)
                     {
                         changed = true;
                     }
@@ -733,6 +733,9 @@ namespace MeshiaKai.MeshSimplification
             var checkPoseFlip = relaxStage == FaQemRelaxNone;
             var checkUnpairedThinShell = relaxStage == FaQemRelaxNone;
             var isRelaxedFallback = relaxStage != FaQemRelaxNone;
+            // Stage 2c sets AllowUnsafeGeometry = true internally to release seam/normal/skinning guards,
+            // but callers who requested safe geometry must still enforce the manifold boundary-link guard.
+            var enforceBoundaryLink = !Options.AllowUnsafeGeometry || relaxStage == FaQemRelaxHard;
             var useStrandGuard = strandGuarded.Length != 0 &&
                 (relaxStage < FaQemRelaxHard && (mode.HairMode || relaxStage >= FaQemRelaxSoft));
             // Preserve guarded strands across Stage 1 and Stage 2a so the Stage 1 protection floor
@@ -783,6 +786,10 @@ namespace MeshiaKai.MeshSimplification
                             continue;
                     }
 
+                    if (enforceBoundaryLink &&
+                        WouldPinchOpenBorder(candidate.A, candidate.B, in seamGroups, useSeamGroups))
+                        continue;
+
                     if (useStrandGuard && WouldBreakStrand(candidate.A, candidate.B, in seamGroups, strandGuarded, useSeamGroups, in strandWorkspace))
                     {
                         if (allowDeferredStrandDrain) deferredCandidates.Add(candidate);
@@ -830,6 +837,7 @@ namespace MeshiaKai.MeshSimplification
                                 PairedWithNext = pi < groupPairs.Length - 1,
                                 PreserveSurvivorAttributes = preserveAttrs,
                                 RelaxedFallback = isRelaxedFallback,
+                                RebuildTangents = true,
                             });
                         }
                         seamFlags.ElementAt(pairStay) |= (byte)(seamFlags[pairMove] & FaQemCutOverlapVertex);
@@ -874,7 +882,7 @@ namespace MeshiaKai.MeshSimplification
                         seamGroups.RemoveVertex(pairMove);
                         CollectFaQemStarVertices(pairStay, affectedVertices);
                     }
-                    if (preserveAttrs) changedUv = true;
+                    changedUv = true;
                     if (RecordFaQemCounts) FaQemTriangleCounts.Add(TriangleCount);
                     if (useThinShell || useSeamGroups)
                         SyncAffectedPartners(affectedVertices, affectedTwinSync, in thinShell, in seamGroups, useThinShell, useSeamGroups);
@@ -894,6 +902,7 @@ namespace MeshiaKai.MeshSimplification
                 if (IsDiscardedVertex(candidate.A) || IsDiscardedVertex(candidate.B) ||
                     candidate.RevisionA != revisions[candidate.A] || candidate.RevisionB != revisions[candidate.B] ||
                     !FaQemTopology.LinkConditionLocal(new int2(candidate.A, candidate.B), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
+                    (enforceBoundaryLink && WouldPinchOpenBorder(candidate.A, candidate.B, in seamGroups, useSeamGroups)) ||
                     IsFaQemProtected(candidate.A, candidate.B, seamFlags, settings, in seamGroups, useSeamGroups, mode.IgnoreBorderPreservation) ||
                     (mode.MaxValence > 0 && WillExceedMaxValence(candidate.A, candidate.B, mode.MaxValence)) ||
                     (candidate.SolvedUv && !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)) ||
@@ -909,6 +918,7 @@ namespace MeshiaKai.MeshSimplification
                         candidate.FollowerRevisionA != revisions[candidate.FollowerA] ||
                         candidate.FollowerRevisionB != revisions[candidate.FollowerB] ||
                         !FaQemTopology.LinkConditionLocal(new int2(candidate.FollowerA, candidate.FollowerB), Triangles, DiscardedTriangle, VertexContainingTriangles, topologyWorkspace) ||
+                        (enforceBoundaryLink && WouldPinchOpenBorder(candidate.FollowerA, candidate.FollowerB, in seamGroups, useSeamGroups)) ||
                         IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings, in seamGroups, useSeamGroups, mode.IgnoreBorderPreservation) ||
                         (mode.MaxValence > 0 && WillExceedMaxValence(candidate.FollowerA, candidate.FollowerB, mode.MaxValence)) ||
                         (ProtectedVertices.Length != 0 && WouldPairDiscardExplicitlyProtectedVertex(candidate.A, candidate.B, candidate.FollowerA, candidate.FollowerB)) ||
@@ -1980,7 +1990,7 @@ namespace MeshiaKai.MeshSimplification
                 var uv = PredictFaQemMergedUv(followerA, followerB, followerWorld, mode.IgnoreBorderPreservation);
                 var uvCost = (uvQuadrics[followerA] + uvQuadrics[followerB]).ComputeError(followerNorm, (double2)uv);
                 var pairWeight = GetPairImportanceWeight(followerA, followerB, in mode);
-                if (!math.isfinite(uvCost) || uvCost < -1e-6d * math.max(1d, pairWeight)) return false;
+                if (!math.isfinite(uvCost) || uvCost < GetMinAllowedUvError(in mode, pairWeight)) return false;
                 cost += mode.EffectiveUvWeight * math.max(0d, uvCost);
             }
             var relaxSkinningLimits = mode.RelaxStage == FaQemRelaxSoft || mode.RelaxStage == FaQemRelaxOpenBorders;
@@ -2069,7 +2079,7 @@ namespace MeshiaKai.MeshSimplification
                 {
                     var uv = VertexTexCoord0Buffer[q].xy;
                     var uvCost = (uvQuadrics[q] + uvQuadrics[p]).ComputeError(stayNorm, (double2)uv);
-                    if (!math.isfinite(uvCost) || uvCost < -1e-6d * math.max(1d, pairWeight)) return false;
+                    if (!math.isfinite(uvCost) || uvCost < GetMinAllowedUvError(in mode, pairWeight)) return false;
                     cost += mode.EffectiveUvWeight * math.max(0d, uvCost);
                 }
                 if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale, preserveVertexAAttributes: true, relaxSkinningLimits: relaxSkinningLimits)) return false;
@@ -2191,7 +2201,7 @@ namespace MeshiaKai.MeshSimplification
                 if (uvQuadrics.Length != 0)
                 {
                     var uvCost = (uvQuadrics[a] + uvQuadrics[b]).ComputeError(optNorm, (double2)mergedUv);
-                    if (!math.isfinite(uvCost) || uvCost < -1e-6d * math.max(1d, pairWeight)) return false;
+                    if (!math.isfinite(uvCost) || uvCost < GetMinAllowedUvError(in mode, pairWeight)) return false;
                     cost += mode.EffectiveUvWeight * math.max(0d, uvCost);
                 }
                 if (!IsSkinningCollapseValid(a, b, world, out var skinPenalty, (float)scale, preserveVertexAAttributes: false, relaxSkinningLimits: relaxSkinningLimits)) return false;
@@ -2461,7 +2471,7 @@ namespace MeshiaKai.MeshSimplification
                 {
                     var uv = PredictFaQemMergedUv(edge.x, edge.y, world, mode.IgnoreBorderPreservation);
                     var uvCost = (uvQuadrics[edge.x] + uvQuadrics[edge.y]).ComputeError(position, (double2)uv);
-                    if (!math.isfinite(uvCost) || uvCost < -1e-6d * math.max(1d, pairWeight)) continue;
+                    if (!math.isfinite(uvCost) || uvCost < GetMinAllowedUvError(in mode, pairWeight)) continue;
                     cost += mode.EffectiveUvWeight * math.max(0d, uvCost);
                 }
                 if (!IsSkinningCollapseValid(edge.x, edge.y, world, out var skinningPenalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
@@ -2513,7 +2523,7 @@ namespace MeshiaKai.MeshSimplification
                         mode.EffectiveUvWeight * math.max(0d, uvCost);
                     if (!mode.UsePerpendicularBorders && settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                         cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, jointPosition, center, scale);
-                    if (math.isfinite(uvCost) && uvCost >= -1e-6d * math.max(1d, pairWeight) &&
+                    if (math.isfinite(uvCost) && uvCost >= GetMinAllowedUvError(in mode, pairWeight) &&
                         IsSkinningCollapseValid(edge.x, edge.y, world, out var penalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits))
                     {
                         if (Options.SkinningProtection.Enabled) cost += Options.SkinningProtection.Strength * penalty * penalty * pairWeight;
@@ -2967,6 +2977,28 @@ namespace MeshiaKai.MeshSimplification
             return (uint)repVertex < (uint)strandGuarded.Length && (strandGuarded[repVertex] & FaQemStrandBreakGuarded) != 0;
         }
 
+        static double GetMinAllowedUvError(in FaQemMode mode, double pairWeight)
+            => mode.HairMode || mode.RelaxStage != FaQemRelaxNone
+                ? -1e-6d * math.max(1d, pairWeight)
+                : -1e-8d;
+
+        readonly bool WouldPinchOpenBorder(
+            int vertexA,
+            int vertexB,
+            in FaQemSeamGroups seamGroups,
+            bool useSeamGroups)
+        {
+            var gA = GetStrandGroupKey(vertexA, in seamGroups, useSeamGroups);
+            var gB = GetStrandGroupKey(vertexB, in seamGroups, useSeamGroups);
+            if (gA == gB) return false;
+            if (!IsGroupOnOpenBorder(vertexA, in seamGroups, useSeamGroups) ||
+                !IsGroupOnOpenBorder(vertexB, in seamGroups, useSeamGroups))
+                return false;
+            // Both endpoints lie on an open boundary; collapsing an interior chord (not itself an open-border edge)
+            // violates the manifold-with-boundary link condition and creates a non-manifold bow-tie vertex.
+            return !IsEdgeOpenNonSeamBorder(vertexA, gA, gB, in seamGroups, useSeamGroups);
+        }
+
         readonly bool WouldBreakStrand(
             int vertexA,
             int vertexB,
@@ -3010,14 +3042,7 @@ namespace MeshiaKai.MeshSimplification
 
             CollectStrandGroupNeighbors(vertexB, gB, gA, in seamGroups, useSeamGroups, neighborsB, opposite, sharedTris, recordOpposite: false);
 
-            // 1. An interior edge spanning across an open strip joins its two open borders.
-            if (sharedTris.Count > 1 &&
-                !IsEdgeOpenNonSeamBorder(vertexA, gA, gB, in seamGroups, useSeamGroups) &&
-                IsGroupOnOpenBorder(vertexA, in seamGroups, useSeamGroups) &&
-                IsGroupOnOpenBorder(vertexB, in seamGroups, useSeamGroups))
-                return true;
-
-            // 2. A shared neighbor group not across a shared triangle: collapsing closes a ring around a thin tube.
+            // 1. A shared neighbor group not across a shared triangle: collapsing closes a ring around a thin tube.
             foreach (var nb in neighborsA)
             {
                 if (neighborsB.Contains(nb) && !opposite.Contains(nb))

@@ -501,6 +501,146 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 if (avatar != null && !UnityEditor.AssetDatabase.Contains(avatar)) Object.DestroyImmediate(avatar);
             }
         }
+
+        [Test]
+        public void ResolveFingerMaxDeviationMetersIsTranslationInvariantAt20mmBoundary()
+        {
+            var (root, avatar, bones) = CreateSyntheticHumanoidWithFingers();
+            Mesh? mesh = null;
+            try
+            {
+                // Set exact 20 mm finger segments (where float32 world subtraction previously fell from 0.25mm to 0.24mm at x=1m/100m).
+                var idxProx = bones["Left Index Proximal"];
+                var idxInter = bones["Left Index Intermediate"];
+                var idxDist = bones["Left Index Distal"];
+                idxInter.localPosition = new Vector3(0.020f, 0f, 0f);
+                idxDist.localPosition = new Vector3(0.020f, 0f, 0f);
+
+                var bodyGo = new GameObject("Body20mm");
+                bodyGo.transform.SetParent(root.transform, false);
+                var smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+                (mesh, _, _) = BuildBodyWithSlenderFingerMesh(bodyGo.transform, bones["Chest"], idxDist, makeNonReadable: false);
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { bones["Chest"], idxDist };
+                var opts = MakeResolvedBodyOptions(0.002f);
+
+                var animator = root.GetComponent<Animator>();
+                var baseCap = FingerDeviationProtection.ResolveFingerMaxDeviationMeters(animator);
+                var baseLimits = FingerDeviationProtection.Calculate(root, smr, mesh, opts);
+                Assert.AreEqual(0.00025f, baseCap, 1e-7f);
+                Assert.IsNotNull(baseLimits);
+
+                foreach (var tx in new[] { 1f, 100f, 1000f })
+                {
+                    root.transform.position = new Vector3(tx, -tx * 0.5f, tx * 0.25f);
+                    var movedCap = FingerDeviationProtection.ResolveFingerMaxDeviationMeters(animator);
+                    var movedLimits = FingerDeviationProtection.Calculate(root, smr, mesh, opts);
+                    Assert.AreEqual(baseCap, movedCap, 1e-7f, $"Finger world cap drifted at world X={tx}m.");
+                    Assert.AreEqual(baseLimits, movedLimits, $"PerVertexDeviationLimits drifted at world X={tx}m.");
+                }
+            }
+            finally
+            {
+                if (mesh != null) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(avatar);
+            }
+        }
+
+        [Test]
+        public void MixedHandAndFingerWeightsHonorCompensatingHandScaleAndInvalidateSignatures()
+        {
+            var (root, avatar, bones) = CreateSyntheticHumanoidWithFingers();
+            Mesh? mesh = null;
+            try
+            {
+                var hand = bones["LeftHand"];
+                var idxProx = bones["Left Index Proximal"];
+                var idxDist = bones["Left Index Distal"];
+
+                var bodyGo = new GameObject("KnuckleMixBody");
+                bodyGo.transform.SetParent(root.transform, false);
+                var smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+                (mesh, _, _) = BuildBodyWithSlenderFingerMesh(bodyGo.transform, bones["Chest"], idxDist, makeNonReadable: false);
+
+                // Retarget bindposes and assign vertex 0 (torso) to Chest, finger vertices to a mixed 75% Hand / 25% Finger blend.
+                var smrBones = new[] { bones["Chest"], hand, idxProx, idxDist };
+                var bindposes = new Matrix4x4[smrBones.Length];
+                for (var b = 0; b < smrBones.Length; b++)
+                    bindposes[b] = smrBones[b].worldToLocalMatrix * bodyGo.transform.localToWorldMatrix;
+                mesh.bindposes = bindposes;
+                var weights = mesh.boneWeights;
+                var knuckleVert = -1;
+                for (var i = 0; i < weights.Length; i++)
+                {
+                    if (weights[i].boneIndex0 == 1)
+                    {
+                        if (knuckleVert < 0)
+                        {
+                            knuckleVert = i;
+                            weights[i] = new BoneWeight { boneIndex0 = 1, weight0 = 0.75f, boneIndex1 = 2, weight1 = 0.25f };
+                        }
+                        else
+                        {
+                            weights[i] = new BoneWeight { boneIndex0 = 3, weight0 = 1f };
+                        }
+                    }
+                }
+                mesh.boneWeights = weights;
+                smr.bones = smrBones;
+                smr.sharedMesh = mesh;
+                Assert.GreaterOrEqual(knuckleVert, 0);
+
+                var opts = MakeResolvedBodyOptions(0.002f);
+                var unitLimits = FingerDeviationProtection.Calculate(root, smr, mesh, opts);
+                Assert.IsNotNull(unitLimits);
+                var unitKnuckleCap = unitLimits![knuckleVert];
+
+                // Scale Hand by 2x while compensating Index Proximal by 0.5x so finger bone has scale 1.0
+                // but the 75% Hand / 25% Finger vertex has effective blended scale 1.75x!
+                var sigAvatarBefore = FingerDeviationProtection.ComputeAvatarDependencySignature(root);
+                var sigRendererBefore = FingerDeviationProtection.ComputeRendererDependencySignature(smr);
+                hand.localScale = Vector3.one * 2f;
+                idxProx.localScale = Vector3.one * 0.5f;
+                var scaledLimits = FingerDeviationProtection.Calculate(root, smr, mesh, opts);
+                Assert.IsNotNull(scaledLimits);
+                var scaledKnuckleCap = scaledLimits![knuckleVert];
+                Assert.Less(scaledKnuckleCap, unitKnuckleCap * 0.75f,
+                    $"Mixed 75% Hand (2x) / 25% Finger (1x) knuckle vertex must tighten normalized cap (unit={unitKnuckleCap:F6}, scaled={scaledKnuckleCap:F6}).");
+
+                var sigRendererAfter = FingerDeviationProtection.ComputeRendererDependencySignature(smr);
+                Assert.AreNotEqual(sigRendererBefore, sigRendererAfter,
+                    "Renderer finger dependency signature must detect bone hierarchy scale changes.");
+
+                // Changing finger segment length without changing root scale must invalidate avatar finger signature.
+                bones["Left Index Intermediate"].localPosition *= 1.5f;
+                var sigAvatarAfter = FingerDeviationProtection.ComputeAvatarDependencySignature(root);
+                Assert.AreNotEqual(sigAvatarBefore, sigAvatarAfter,
+                    "Avatar finger dependency signature must detect finger segment length changes.");
+
+                // Unresolved ConservativeAvatar preset has Enabled=false + Policy=AutoDeforming -> MayApply must still return true.
+                var conservative = MeshSimplifierOptions.ConservativeAvatar;
+                Assert.IsFalse(conservative.SkinningProtection.Enabled);
+                Assert.IsTrue(FingerDeviationProtection.MayApply(conservative),
+                    "MayApply must treat unresolved AutoDeforming/Auto/On presets as finger-protection eligible.");
+
+                // Sub-0.0001 bone scale changes that straddle a deviation quantization boundary must change renderer signature.
+                hand.localScale = Vector3.one;
+                idxProx.localScale = Vector3.one;
+                idxDist.localScale = Vector3.one * 0.99996f;
+                var sigSubLo = FingerDeviationProtection.ComputeRendererDependencySignature(smr);
+                idxDist.localScale = Vector3.one * 1.00004f;
+                var sigSubHi = FingerDeviationProtection.ComputeRendererDependencySignature(smr);
+                Assert.AreNotEqual(sigSubLo, sigSubHi,
+                    "Renderer finger dependency signature must hash full spectral-norm bits without 4-decimal rounding loss.");
+            }
+            finally
+            {
+                if (mesh != null) Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(avatar);
+            }
+        }
     }
 }
 #endif

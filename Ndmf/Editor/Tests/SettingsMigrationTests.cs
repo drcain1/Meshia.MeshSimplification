@@ -659,6 +659,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             var holder = new GameObject("Meshia Kai Avatar Mesh Simplifier");
             holder.transform.SetParent(avatar.transform, false);
             UnityEditor.Editor? inspector = null;
+            var previousPreviewEnabled = MeshiaKai.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.Value;
             try
             {
                 var component = holder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
@@ -677,7 +678,100 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             }
             finally
             {
+                MeshiaKai.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled.SetWithoutNotify(previousPreviewEnabled);
                 if (inspector != null) Object.DestroyImmediate(inspector);
+                if (avatar != null) Object.DestroyImmediate(avatar);
+                if (mesh != null) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ShouldHandleDisabledSiblingAndNestedCascadingOwnershipLifecycle()
+        {
+            var avatar = new GameObject("CascadingOwnershipAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var outfit = new GameObject("Outfit");
+            outfit.transform.SetParent(avatar.transform, false);
+            var dressGo = new GameObject("Dress");
+            dressGo.transform.SetParent(outfit.transform, false);
+            var mesh = CreateQuadMesh("DressMesh");
+            dressGo.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var dressRenderer = dressGo.AddComponent<MeshRenderer>();
+
+            var parentHolder = new GameObject("ParentCascading");
+            parentHolder.transform.SetParent(avatar.transform, false);
+            parentHolder.transform.SetAsFirstSibling();
+            var disabledSiblingHolder = new GameObject("DisabledSiblingCascading");
+            disabledSiblingHolder.transform.SetParent(avatar.transform, false);
+            var nestedHolder = new GameObject("NestedCascading");
+            nestedHolder.transform.SetParent(outfit.transform, false);
+            var previewCtx = new nadena.dev.ndmf.preview.ComputeContext("CascadingOwnershipPreview");
+
+            try
+            {
+                Undo.RegisterCreatedObjectUndo(avatar, "Create cascading ownership test avatar");
+                var parent = parentHolder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                var disabledSibling = disabledSiblingHolder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+                disabledSibling.enabled = false;
+                var nested = nestedHolder.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+
+                // 1. Same-scope disabled sibling must not throw when refreshing either component.
+                Assert.DoesNotThrow(() => parent.RefreshEntries());
+                Assert.DoesNotThrow(() => disabledSibling.RefreshEntries());
+                Assert.That(disabledSibling.Entries.Count, Is.EqualTo(0),
+                    "Disabled sibling at the same scope as an enabled cascading component must not claim renderers.");
+                Assert.That(parent.Entries.Count, Is.EqualTo(0),
+                    "Parent cascading component must not claim Dress while enabled nested cascading owns Outfit.");
+
+                nested.RefreshEntries();
+                Assert.That(nested.Entries.Count, Is.EqualTo(1));
+                nested.Entries[0].Options = MeshSimplifierOptions.ExtremeAvatar;
+                nested.Entries[0].Options.PreserveBorderEdges = false;
+
+                // 2. Disabling nested allows parent to claim Dress on refresh.
+                nested.enabled = false;
+                parent.RefreshEntries();
+                Assert.That(parent.Entries.Count, Is.EqualTo(1));
+                parent.Entries[0].Options = MeshSimplifierOptions.ConservativeAvatar;
+                parent.Entries[0].Options.PreserveBorderEdges = true;
+                parent.Entries[0].DisableProtections = true;
+
+                var disabledCfg = CutMeshPreparation.ResolveEffectiveSiblingConfig(avatar, dressRenderer, mesh);
+                Assert.That(disabledCfg.Options.PreserveBorderEdges, Is.True,
+                    "While nested cascading is disabled, parent cascading config must take effect.");
+                Assert.That(LayerProximityProtection.CollectUnsafeObstacleRenderers(avatar).Contains(dressRenderer), Is.True,
+                    "While nested cascading is disabled, parent's DisableProtections entry must govern obstacle exclusion.");
+
+                // 3. Re-enabling nested gives deepest-scope precedence even though parent still holds a stale entry first in hierarchy order.
+                nested.enabled = true;
+                nested.Entries[0].DisableProtections = false;
+                var reenabledCfg = CutMeshPreparation.ResolveEffectiveSiblingConfig(avatar, dressRenderer, mesh);
+                Assert.That(reenabledCfg.Options.PreserveBorderEdges, Is.False,
+                    "Once nested cascading is re-enabled, deepest-scope nested config must take precedence over parent's stale entry.");
+                Assert.That(LayerProximityProtection.CollectUnsafeObstacleRenderers(avatar).Contains(dressRenderer), Is.False,
+                    "LayerProximityProtection must honor deepest-scope nested ownership over a stale parent entry.");
+
+                var preview = new MeshiaKai.MeshSimplification.Ndmf.Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview();
+                var deadline = EditorApplication.timeSinceStartup + 1.5;
+                nadena.dev.ndmf.preview.RenderGroup[] dressGroups = Array.Empty<nadena.dev.ndmf.preview.RenderGroup>();
+                while (EditorApplication.timeSinceStartup < deadline)
+                {
+                    yield return null;
+                    nadena.dev.ndmf.preview.ComputeContext.FlushInvalidates();
+                    previewCtx.Invalidate();
+                    previewCtx = new nadena.dev.ndmf.preview.ComputeContext("CascadingOwnershipPreview");
+                    dressGroups = preview.GetTargetGroups(previewCtx)
+                        .Where(g => g.Renderers.Contains(dressRenderer))
+                        .ToArray();
+                    if (dressGroups.Length > 0) break;
+                }
+                Assert.That(dressGroups.Length, Is.EqualTo(1),
+                    "Ungrouped cascading preview must emit exactly one RenderGroup for Dress when a stale parent entry overlaps a re-enabled nested entry.");
+                Assert.That(dressGroups[0].GetData<(MeshiaCascadingAvatarMeshSimplifier, int)>().Item1, Is.SameAs(nested),
+                    "The sole RenderGroup for Dress must belong to the deepest-scope nested cascading component.");
+            }
+            finally
+            {
+                previewCtx.Invalidate();
                 if (avatar != null) Object.DestroyImmediate(avatar);
                 if (mesh != null) Object.DestroyImmediate(mesh);
             }

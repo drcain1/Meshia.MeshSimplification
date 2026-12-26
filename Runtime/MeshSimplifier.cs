@@ -636,7 +636,7 @@ namespace MeshiaKai.MeshSimplification
                     var protection = protections?[i];
                     var inputs = FaQemInputs.Normalize(faQemInputs?[i]);
                     var isFaQem = target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
-                    var activeDeltaHash = isFaQem ? ActiveBlendShapeWeights.ComputeDeltaContentHash(mesh, inputs?.ActiveBlendShapes) : 0UL;
+                    var activeDeltaHash = isFaQem ? ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(mesh, in options, inputs?.ActiveBlendShapes) : 0UL;
 
                     if (tryReuseOutput != null)
                     {

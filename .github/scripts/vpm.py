@@ -163,11 +163,18 @@ def releases(settings):
         page += 1
 
 
-def allowed_tag_prefixes(settings, is_legacy_package=False):
+# Historical prereleases of the independent io.github.drcain1.meshia-kai package published
+# before switching to the meshia-kai-v tag prefix in 1.4.0-beta.3.
+HISTORICAL_LEGACY_PREFIX_VERSIONS = frozenset({"1.4.0-beta.1", "1.4.0-beta.2"})
+
+
+def allowed_tag_prefixes(settings, is_legacy_package=False, version=None):
     legacy_prefixes = tuple(settings.get("legacyTagPrefixes", ("fork-v",)))
     if is_legacy_package:
         return legacy_prefixes
     primary = settings.get("tagPrefix", "fork-v")
+    if version is not None and version not in HISTORICAL_LEGACY_PREFIX_VERSIONS:
+        return (primary,)
     prefixes = [primary]
     for prefix in legacy_prefixes:
         if prefix not in prefixes:
@@ -208,7 +215,10 @@ def add_release(listing, release, settings, fetch=download):
     if len(source_assets) != 1 or not source_assets[0].get("browser_download_url", "").startswith(allowed):
         raise ValueError("Release must provide the matching fork source archive")
     is_legacy_package = manifest["name"] == settings.get("legacyPackageId")
-    expected_tags = {prefix + version for prefix in allowed_tag_prefixes(settings, is_legacy_package=is_legacy_package)}
+    expected_tags = {
+        prefix + version
+        for prefix in allowed_tag_prefixes(settings, is_legacy_package=is_legacy_package, version=version)
+    }
     if release["tag_name"] not in expected_tags or asset["name"] != matched_prefix + version + ".zip":
         raise ValueError("Release tag, ZIP name, and package version must match")
     if bool(release["prerelease"]) != bool(SEMVER.fullmatch(version).group(4)):

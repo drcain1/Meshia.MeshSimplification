@@ -11,18 +11,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
 {
     internal class MeshiaMeshSimplifierPreview : MeshiaMeshSimplifierPreviewBase<MeshiaMeshSimplifierPreview>
     {
-        private static bool IsEditorOnlyObserved(ComputeContext context, GameObject? obj)
-        {
-            if (obj == null) return false;
-            var isEditorOnly = false;
-            for (var t = obj.transform; t != null; t = t.parent)
-            {
-                if (context.Observe(t.gameObject, g => g != null && g.CompareTag("EditorOnly")))
-                    isEditorOnly = true;
-            }
-            return isEditorOnly;
-        }
-
         private static bool ObserveAndHasTriangles(ComputeContext context, Renderer? renderer)
         {
             if (renderer == null || renderer is not (MeshRenderer or SkinnedMeshRenderer)) return false;

@@ -77,6 +77,7 @@ namespace MeshiaKai.MeshSimplification.Editor
             {
                 if (!float.IsNaN(value) && !float.IsInfinity(value))
                 {
+                    EnsureFaQemVersionOneInitialized(property);
                     deviation.floatValue = Mathf.Clamp(value, 0f, .1f);
                     property.serializedObject.ApplyModifiedProperties();
                 }
@@ -119,6 +120,7 @@ namespace MeshiaKai.MeshSimplification.Editor
             uvToggle.RegisterValueChangedCallback(evt =>
             {
                 if (evt.target != uvToggle) return;
+                EnsureFaQemVersionOneInitialized(property);
                 uvEnabled.boolValue = evt.newValue;
                 if (evt.newValue)
                 {
@@ -134,6 +136,7 @@ namespace MeshiaKai.MeshSimplification.Editor
             uvSlider.RegisterValueChangedCallback(evt =>
             {
                 if (evt.target != uvSlider) return;
+                EnsureFaQemVersionOneInitialized(property);
                 uvWeight.floatValue = uvWeights[Mathf.Clamp(evt.newValue, 0, 2)];
                 property.serializedObject.ApplyModifiedProperties();
                 RefreshUvControls();
@@ -143,6 +146,7 @@ namespace MeshiaKai.MeshSimplification.Editor
                 if (evt.target != uvPreset) return;
                 var preset = Array.IndexOf(uvNames, evt.newValue);
                 if (preset < 0) return;
+                EnsureFaQemVersionOneInitialized(property);
                 uvWeight.floatValue = uvWeights[preset];
                 property.serializedObject.ApplyModifiedProperties();
                 RefreshUvControls();
@@ -267,16 +271,32 @@ namespace MeshiaKai.MeshSimplification.Editor
                     return;
                 }
 
-                var faQemProperty = property.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
-                var versionProperty = faQemProperty.FindPropertyRelative("version");
-                if (versionProperty != null && !versionProperty.hasMultipleDifferentValues && versionProperty.intValue == 0)
+                if (EnsureFaQemVersionOneInitialized(property))
                 {
-                    WriteFaQemOptions(faQemProperty, FaQemOptions.Default);
-                    property.serializedObject.ApplyModifiedProperties();
                     RefreshDeviation();
                     RefreshUvControls();
                 }
             });
+
+            // Also ensure version == 0 targets in a mixed multi-object selection are initialized
+            // before any direct FA-QEM child toggle/field writes to them (e.g. PreserveHairStrands).
+            faQemOptionsGroup.RegisterCallback<ChangeEvent<bool>>(evt =>
+            {
+                if (evt.target == faQemOptionsGroup) return;
+                if (EnsureFaQemVersionOneInitialized(property))
+                {
+                    RefreshDeviation();
+                    RefreshUvControls();
+                }
+            }, TrickleDown.TrickleDown);
+            faQemOptionsGroup.RegisterCallback<ChangeEvent<float>>(evt =>
+            {
+                if (EnsureFaQemVersionOneInitialized(property))
+                {
+                    RefreshDeviation();
+                    RefreshUvControls();
+                }
+            }, TrickleDown.TrickleDown);
 
             enableSmartLinkToggle.RegisterValueChangedCallback(changeEvent =>
             {
@@ -311,6 +331,42 @@ namespace MeshiaKai.MeshSimplification.Editor
             protection.FindPropertyRelative(nameof(SkinningProtectionOptions.Strength)).floatValue = defaults.Strength;
             protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxWeightDistance)).floatValue = defaults.MaxWeightDistance;
             protection.FindPropertyRelative(nameof(SkinningProtectionOptions.MaxDiscardedWeight)).floatValue = defaults.MaxDiscardedWeight;
+        }
+
+        private static bool EnsureFaQemVersionOneInitialized(SerializedProperty optionsProperty)
+        {
+            var faQemProperty = optionsProperty.FindPropertyRelative(nameof(MeshSimplifierOptions.FaQem));
+            var versionProperty = faQemProperty?.FindPropertyRelative("version");
+            if (versionProperty == null) return false;
+            if (!versionProperty.hasMultipleDifferentValues)
+            {
+                if (versionProperty.intValue != 0) return false;
+                WriteFaQemOptions(faQemProperty!, FaQemOptions.Default);
+                optionsProperty.serializedObject.ApplyModifiedProperties();
+                return true;
+            }
+
+            // Mixed multi-object selection (some version == 0, some version == 1): initialize only
+            // the legacy version == 0 targets individually without overwriting version == 1 targets.
+            var anyInitialized = false;
+            var targets = optionsProperty.serializedObject.targetObjects;
+            var faQemPath = faQemProperty!.propertyPath;
+            for (var i = 0; i < targets.Length; i++)
+            {
+                var target = targets[i];
+                if (target == null) continue;
+                using var single = new SerializedObject(target);
+                var singleFaQem = single.FindProperty(faQemPath);
+                var singleVersion = singleFaQem?.FindPropertyRelative("version");
+                if (singleVersion != null && singleVersion.intValue == 0)
+                {
+                    WriteFaQemOptions(singleFaQem!, FaQemOptions.Default);
+                    single.ApplyModifiedProperties();
+                    anyInitialized = true;
+                }
+            }
+            if (anyInitialized) optionsProperty.serializedObject.Update();
+            return anyInitialized;
         }
 
         private static void WriteFaQemOptions(SerializedProperty faQemProperty, FaQemOptions options)

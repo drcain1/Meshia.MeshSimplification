@@ -19,6 +19,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
         private static readonly Dictionary<Renderer, SourceMeshRevision> TriangleCountRevisions = new();
         private static readonly Dictionary<Renderer, (ulong H1, ulong H2)?> TriangleCountFingerprints = new();
 
+        internal static bool IsEditorOnlyObserved(ComputeContext context, GameObject? obj)
+        {
+            if (obj == null) return false;
+            var isEditorOnly = false;
+            for (var t = obj.transform; t != null; t = t.parent)
+            {
+                if (context.Observe(t.gameObject, g => g != null && g.CompareTag("EditorOnly")))
+                    isEditorOnly = true;
+            }
+            return isEditorOnly;
+        }
+
         internal static bool TryGetCurrentTriangleCount(Renderer renderer, out (int proxy, int simplified) count)
         {
             count = default;
@@ -124,9 +136,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     if (original is SkinnedMeshRenderer skinnedOriginal)
                         context.Observe(skinnedOriginal, r => ActiveBlendShapeWeights.FromRenderer(r), (a, b) => Equals(a, b));
                     var selected = IncludesRenderer(context, group, original);
-                    var (target, options, bones) = selected ? QueryTarget(context, group, original, proxy)
-                        : (new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
-                            Value = originals[i].GetTriangleCount() }, MeshSimplifierOptions.Default, (BitArray?)null);
+                    MeshSimplificationTarget target;
+                    MeshSimplifierOptions options;
+                    BitArray? bones;
+                    if (selected)
+                    {
+                        (target, options, bones) = QueryTarget(context, group, original, proxy);
+                    }
+                    else
+                    {
+                        // Resolve unselected sibling cut eligibility from the winning standalone or
+                        // cascading configuration so mixed standalone/cascading previews match builds.
+                        (target, options) = CutMeshPreparation.ResolveEffectiveSiblingConfig(
+                            context.GetAvatarRoot(original.gameObject), original, originals[i], context);
+                        bones = null;
+                    }
                     options = NdmfPlugin.ResolvePreviewOptions(context, context.GetAvatarRoot(original.gameObject), original, options);
                     options = VisibilityCutProtection.Resolve(proxy, options, context);
                     settings[i] = new Settings(selected, target, options, bones);
@@ -430,6 +454,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             private readonly Dictionary<int, (Settings settings, Task<MeshSimplifier.FaQemReplay> task)> replays = new();
             private readonly CancellationTokenSource replayCancellation = new();
             private int references = 1;
+            private int activeReplays;
+            private bool disposed;
             internal Prepared((Renderer, Renderer)[] pairs, Mesh[] originals, SourceMeshRevision[] originalRevisions,
                 (ulong H1, ulong H2)?[] originalFingerprints,
                 SourceMeshRevision[] proxyRevisions, (ulong H1, ulong H2)?[] proxyFingerprints,
@@ -463,22 +489,45 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         {
                             Context.ActiveInHierarchy(original.gameObject);
                             Context.Observe(original, r => r != null && r.enabled);
-                            for (var t = original.transform; t != null; t = t.parent)
-                                Context.Observe(t.gameObject, g => g != null && g.CompareTag("EditorOnly"));
+                            IsEditorOnlyObserved(Context, original.gameObject);
                         }
                         if (anyHair)
                         {
+                            var observedMats = new HashSet<Material>();
+                            void ObserveMaterials(Material[]? materials)
+                            {
+                                if (materials == null) return;
+                                for (var m = 0; m < materials.Length; m++)
+                                {
+                                    var mat = materials[m];
+                                    if (mat != null && observedMats.Add(mat))
+                                    {
+                                        Context.Observe(mat, x => x != null && HairStrandProtection.IsOpaqueOccluderMaterial(x));
+                                        Context.Observe(mat, x => x != null && HairStrandProtection.IsFrontFaceCulledMaterial(x));
+                                    }
+                                }
+                            }
                             var mats = Context.Observe(
                                 original,
                                 r => r != null && r.sharedMaterials != null ? r.sharedMaterials : Array.Empty<Material>(),
                                 (a, b) => a.SequenceEqual(b));
-                            for (var m = 0; m < mats.Length; m++)
+                            ObserveMaterials(mats);
+                            // Also observe non-hidden proxy material assets swapped in by upstream preview filters.
+                            var proxy = pairs[i].Item2;
+                            if (proxy != null && proxy != original)
                             {
-                                var mat = mats[m];
-                                if (mat != null)
+                                var proxyMats = proxy.sharedMaterials;
+                                if (proxyMats != null)
                                 {
-                                    Context.Observe(mat, x => x != null && HairStrandProtection.IsOpaqueOccluderMaterial(x));
-                                    Context.Observe(mat, x => x != null && HairStrandProtection.IsFrontFaceCulledMaterial(x));
+                                    for (var m = 0; m < proxyMats.Length; m++)
+                                    {
+                                        var mat = proxyMats[m];
+                                        if (mat != null && mat.hideFlags == HideFlags.None && observedMats.Add(mat))
+                                        {
+                                            Context.Observe(mat, x => x != null && HairStrandProtection.IsOpaqueOccluderMaterial(x));
+                                            Context.Observe(mat, x => x != null && HairStrandProtection.IsFrontFaceCulledMaterial(x));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -609,22 +658,35 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     !entry.task.IsFaulted && !entry.task.IsCanceled)
                     return entry.task;
                 var inputMesh = Inputs[index].Mesh;
-                if (inputMesh == null || replayCancellation.IsCancellationRequested)
+                if (inputMesh == null || references <= 0 || replayCancellation.IsCancellationRequested)
                     return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
-                var task = MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs);
+                var task = TrackReplayAsync(MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, settings.Options, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs));
                 replays[index] = (settings, task);
                 return task;
             }
             internal Task<MeshSimplifier.FaQemReplay> GetRelaxedReplay(int index, Settings settings)
             {
                 var inputMesh = Inputs[index].Mesh;
-                if (inputMesh == null || replayCancellation.IsCancellationRequested)
+                if (inputMesh == null || references <= 0 || replayCancellation.IsCancellationRequested)
                     return Task.FromCanceled<MeshSimplifier.FaQemReplay>(new CancellationToken(true));
                 var relaxedOptions = settings.Options;
                 var faQem = relaxedOptions.FaQem.Effective;
                 faQem.AllowRelaxedFallback = true;
                 relaxedOptions.FaQem = faQem;
-                return MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, relaxedOptions, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs);
+                return TrackReplayAsync(MeshSimplifier.PrepareFaQemReplayAsync(inputMesh, relaxedOptions, settings.Bones, settings.Protection, replayCancellation.Token, useMeshUtility: true, settings.FaQemInputs));
+            }
+            private async Task<MeshSimplifier.FaQemReplay> TrackReplayAsync(Task<MeshSimplifier.FaQemReplay> replayTask)
+            {
+                activeReplays++;
+                try
+                {
+                    return await replayTask;
+                }
+                finally
+                {
+                    activeReplays--;
+                    TryFinalizeDispose();
+                }
             }
             internal Prepared Retain() { references++; return this; }
             internal FaQemCountProfile? CompletedProfile(int index, Settings settings) =>
@@ -634,8 +696,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
             {
                 if (--references != 0) return;
                 replayCancellation.Cancel();
-                replayCancellation.Dispose();
                 Context.Invalidate();
+                TryFinalizeDispose();
+            }
+            private void TryFinalizeDispose()
+            {
+                if (disposed || references > 0 || activeReplays > 0) return;
+                disposed = true;
+                replayCancellation.Dispose();
                 foreach (var input in Inputs) input.Dispose();
             }
         }

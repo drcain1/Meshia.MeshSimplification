@@ -87,6 +87,52 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static readonly List<nadena.dev.modular_avatar.core.ModularAvatarMergeArmature> LiveMergesBuffer = new();
         private static int MappingEpoch;
 
+        /// <summary>
+        /// Computes a lightweight dependency fingerprint over all Modular Avatar
+        /// <c>MergeArmature</c> components under <paramref name="root"/> (configuration,
+        /// target, active/enabled state) so analysis caches invalidate on scripted MA edits.
+        /// </summary>
+        internal static string ComputeMergeArmatureSignature(GameObject? root)
+        {
+            if (root == null) return "none";
+            ulong h1 = 14695981039346656037UL;
+            ulong h2 = 1099511628211UL;
+            void AddInt(int value)
+            {
+                unchecked
+                {
+                    h1 = (h1 ^ (uint)value) * 1099511628211UL;
+                    h2 = (h2 * 6364136223846793005UL) ^ (uint)(value + 0x9e3779b9);
+                }
+            }
+            void AddString(string? text)
+            {
+                if (string.IsNullOrEmpty(text)) { AddInt(0); return; }
+                AddInt(text!.Length);
+                for (var i = 0; i < text.Length; i++) AddInt(text[i]);
+            }
+            LiveMergesBuffer.Clear();
+            root.GetComponentsInChildren(true, LiveMergesBuffer);
+            AddInt(LiveMergesBuffer.Count);
+            for (var i = 0; i < LiveMergesBuffer.Count; i++)
+            {
+                var merge = LiveMergesBuffer[i];
+                if (merge == null) { AddInt(-1); continue; }
+                var sig = MergeSignature.Capture(merge);
+                AddInt(merge.GetInstanceID());
+                AddInt(sig.Enabled ? 1 : 0);
+                AddInt(RendererUtility.IsActiveRelativeToRoot(merge.gameObject, root) ? 1 : 0);
+                AddInt(RendererUtility.IsEditorOnlyInHierarchy(merge.gameObject) ? 1 : 0);
+                AddInt(sig.TargetOk ? 1 : 0);
+                AddInt(sig.Target != null ? sig.Target.GetInstanceID() : 0);
+                AddInt(sig.MangleNames ? 1 : 0);
+                AddString(sig.Prefix);
+                AddString(sig.Suffix);
+            }
+            LiveMergesBuffer.Clear();
+            return $"{h1:x16}{h2:x16}";
+        }
+
         private static bool MatchesCurrentMerges(GameObject root, List<MergeSignature> expected)
         {
             LiveMergesBuffer.Clear();

@@ -472,7 +472,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     : component.enabled;
                 if (!enabled) continue;
                 var isEditorOnly = observeContext != null
-                    ? observeContext.Observe(component.gameObject, g => g != null && RendererUtility.IsEditorOnlyInHierarchy(g))
+                    ? Preview.MeshiaMeshSimplifierPreviewBase<Preview.MeshiaMeshSimplifierPreview>.IsEditorOnlyObserved(observeContext, component.gameObject)
                     : RendererUtility.IsEditorOnlyInHierarchy(component.gameObject);
                 if (isEditorOnly) continue;
                 var renderer = observeContext != null
@@ -491,9 +491,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
 #if ENABLE_MODULAR_AVATAR
-            var cascadingComponents = observeContext != null
+            var cascadingComponents = (observeContext != null
                 ? observeContext.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(avatarRoot, true)
-                : avatarRoot.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true);
+                : avatarRoot.GetComponentsInChildren<MeshiaCascadingAvatarMeshSimplifier>(true))
+                .OrderByDescending(c => c != null ? CutMeshPreparation.GetScopeDepth(c.transform.parent) : -1)
+                .ToArray();
             for (var i = 0; i < cascadingComponents.Length; i++)
             {
                 var component = cascadingComponents[i];
@@ -668,7 +670,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (r == null || r is not (MeshRenderer or SkinnedMeshRenderer)) continue;
                 var rendererId = r.GetInstanceID();
                 var isEditorOnly = RendererUtility.IsEditorOnlyInHierarchy(r.gameObject);
-                var isActive = !isEditorOnly && r.gameObject.activeInHierarchy && r.enabled;
+                var isActive = !isEditorOnly && RendererUtility.IsActiveRelativeToRoot(r.gameObject, avatarRoot) && r.enabled;
                 var isUnsafe = !isEditorOnly && unsafeObstacles.Contains(r);
                 var isHair = false;
                 if (!isEditorOnly)
