@@ -131,8 +131,21 @@ Version `1.3.9` is the final legacy-GUID compatibility bridge release on
   working without forcing users to uninstall the bridge.
 - **Silent coexistence once `1.4.0+` is present**: hides legacy `Add Component`,
   `GameObject`, and `Window` menu items to prevent accidental adds of old `1.3.x`
-  components, labels the legacy NDMF plugin/preview nodes clearly, and auto-hides
-  its fallback EN/JA Inspector notice via reflection once `1.4.0+` is loaded.
+  components, labels the legacy NDMF plugin/preview nodes clearly, auto-hides
+  its fallback EN/JA Inspector notice via reflection once `1.4.0+` is loaded,
+  exposes the Inspector enable checkbox on `MeshiaCascadingAvatarMeshSimplifier`,
+  stops preview/spinner activity when disabled, and collapses migrated disabled
+  legacy components to a compact EN/JA notice when a migrated `Meshia Kai`
+  component sits on the same GameObject.
+
+Validation: Unity `2022.3.22f1` compiled with 0 errors and 0 Meshia warnings
+side-by-side with `io.github.drcain1.meshia-kai` (`1.4.0-beta.2`) in `Luchika`,
+and live local ALCOM upgrade verification (`1.3.8 → 1.3.9 → 1.4.0`) passed in
+`Meshia_New_Install` with 0 errors and 0 missing scripts. EN/JA localization
+verified **479 / 479** keys with 0 duplicates and 0 missing entries.
+`python .github/scripts/vpm.py release-check` and **14 / 14** distribution tests
+passed. Hosted Unity CI skips Unity test jobs when license credentials are absent;
+published archive and VPM feed verification remain separate release gates.
 
 Version `1.3.8` fixes an infinite NDMF preview rebuild / "Updating preview"
 flicker loop introduced in `1.3.7` on avatars using Modular Avatar

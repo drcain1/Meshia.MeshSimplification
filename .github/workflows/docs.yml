@@ -30,6 +30,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
       with:
+        ref: main
         submodules: recursive
     - name: Dotnet Setup
       uses: actions/setup-dotnet@v4
