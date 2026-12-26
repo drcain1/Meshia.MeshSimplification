@@ -47,6 +47,7 @@ namespace Meshia.MeshSimplification.Ndmf
         /// <summary>Signed allowance from complete builds: positive reserves budget, negative restores headroom. Never relaxes geometry protection.</summary>
         [HideInInspector] public int BuildTriangleReserve;
 
+        void Start() { } // To show enabled checkbox in inspector
 
         public void RefreshEntries()
         {

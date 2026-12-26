@@ -30,13 +30,17 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             VisualElement root = new();
-            visualTreeAsset.CloneTree(root);
-            LegacyUpgradeNotice.AddIfNeeded(root);
+            root.Add(LegacyUpgradeNotice.CreateMigratedDisabledNotice());
+            var activeBody = new VisualElement { name = "LegacyActiveBody" };
+            root.Add(activeBody);
+            visualTreeAsset.CloneTree(activeBody);
+            LegacyUpgradeNotice.AddIfNeeded(activeBody);
             var protectedAreasField = new PropertyField(serializedObject.FindProperty("ProtectedAreas"), "Protected areas")
             {
                 name = "ProtectedAreasField",
             };
-            root.Add(protectedAreasField);
+            activeBody.Add(protectedAreasField);
+            LegacyUpgradeNotice.SyncMigratedDisabledState(root, targets);
             LocalizationProvider.Bind(root, Repaint);
             LocalizationProvider.SetMinimum(root.Q<FloatField>("TargetValueField"), 0f);
             LocalizationProvider.BindEnum(root.Q<DropdownField>("TargetKindField"), serializedObject.FindProperty("target.Kind"));
@@ -75,7 +79,11 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
                 }
             }
             RefreshActionButtons();
-            root.TrackSerializedObjectValue(serializedObject, _ => RefreshActionButtons());
+            root.TrackSerializedObjectValue(serializedObject, _ =>
+            {
+                LegacyUpgradeNotice.SyncMigratedDisabledState(root, targets);
+                RefreshActionButtons();
+            });
 
             previewUvsButton.clicked += () =>
             {
@@ -197,7 +205,79 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             "Install 'Meshia Kai' in ALCOM/VCC (if not already installed), then click 'Migrate to Meshia Kai' " +
             "(or Tools > Meshia Kai > Migrate old settings). Keeping this 1.3.x compatibility bridge installed is safe for other scenes and prefabs.";
 
+        internal const string MigratedDisabledNoticeText =
+            "Disabled — migrated to Meshia Kai. This legacy 1.3.x component is inactive; open Prefab Mode to remove it permanently.";
+
         private static bool? cachedIsNewPackageInstalled;
+
+        internal static HelpBox CreateMigratedDisabledNotice()
+        {
+            var notice = new HelpBox(MigratedDisabledNoticeText, HelpBoxMessageType.Info)
+            {
+                name = "LegacyMigratedDisabledNotice",
+            };
+            notice.style.marginTop = 2;
+            notice.style.marginBottom = 4;
+            notice.style.display = DisplayStyle.None;
+            return notice;
+        }
+
+        internal static bool HasMatchingNewComponent(Component? component)
+        {
+            if (component == null)
+            {
+                return false;
+            }
+
+            var expectedTypeName = component is MeshiaMeshSimplifier
+                ? NewMeshiaKaiPerRendererType
+                : NewMeshiaKaiCascadingType;
+            var components = component.gameObject.GetComponents<Component>();
+            for (var i = 0; i < components.Length; i++)
+            {
+                var candidate = components[i];
+                if (candidate != null && string.Equals(candidate.GetType().FullName, expectedTypeName, System.StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool IsDisabledAndMigrated(MonoBehaviour? component)
+            => component != null && !component.enabled && HasMatchingNewComponent(component);
+
+        internal static void SyncMigratedDisabledState(VisualElement? root, UnityEngine.Object[]? targets)
+        {
+            if (root == null)
+            {
+                return;
+            }
+
+            var notice = root.Q<HelpBox>("LegacyMigratedDisabledNotice");
+            var body = root.Q<VisualElement>("LegacyActiveBody");
+            if (notice == null || body == null)
+            {
+                return;
+            }
+
+            var hideBody = targets != null && targets.Length > 0;
+            if (hideBody)
+            {
+                for (var i = 0; i < targets!.Length; i++)
+                {
+                    if (targets[i] is not MonoBehaviour mb || !IsDisabledAndMigrated(mb))
+                    {
+                        hideBody = false;
+                        break;
+                    }
+                }
+            }
+
+            notice.style.display = hideBody ? DisplayStyle.Flex : DisplayStyle.None;
+            body.style.display = hideBody ? DisplayStyle.None : DisplayStyle.Flex;
+        }
 
         internal static bool IsNewMeshiaKaiInstalled()
         {

@@ -124,7 +124,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor.Preview
             bool Current()
             {
                 if (component == null || original == null || originalMesh == null || context.IsInvalidated ||
-                    !component.gameObject.activeInHierarchy || index >= component.Entries.Count)
+                    !component.isActiveAndEnabled || index >= component.Entries.Count)
                     return false;
                 var current = component.Entries[index];
                 if (current.GetTargetRenderer(component) != original) return false;

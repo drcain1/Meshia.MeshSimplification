@@ -686,7 +686,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         }
 
         private bool CanRequestPreviewOutput(int index) => index >= 0 && index < Target.Entries.Count &&
-            Target.gameObject.activeInHierarchy && Target.Entries[index].Enabled &&
+            Target.isActiveAndEnabled && Target.Entries[index].Enabled &&
             Target.Entries[index].Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
             MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled() &&
             Target.Entries[index].GetTargetRenderer(Target) is { } renderer &&
@@ -859,8 +859,12 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
 
             VisualElement root = new();
             inspectorRoot = root;
-            editorVisualTreeAsset.CloneTree(root);
-            LegacyUpgradeNotice.AddIfNeeded(root);
+            root.Add(LegacyUpgradeNotice.CreateMigratedDisabledNotice());
+            var activeBody = new VisualElement { name = "LegacyActiveBody" };
+            root.Add(activeBody);
+            editorVisualTreeAsset.CloneTree(activeBody);
+            LegacyUpgradeNotice.AddIfNeeded(activeBody);
+            LegacyUpgradeNotice.SyncMigratedDisabledState(root, targets);
             root.RegisterCallback<DetachFromPanelEvent>(_ =>
             {
                 estimateScheduled = false;
@@ -1246,6 +1250,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             root.TrackSerializedObjectValue(serializedObject, _ =>
             {
                 if (this == null || target == null) return;
+                LegacyUpgradeNotice.SyncMigratedDisabledState(root, targets);
                 ReconcileEntryStructureIfChanged();
                 RefreshEntryRows(root);
                 RefreshBudgetGuidance(root);

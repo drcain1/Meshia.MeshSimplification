@@ -55,7 +55,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             var indicator = root.Q<VisualElement>("BackgroundCalculationIndicator");
             if (indicator == null) return;
             var previewBusy = false;
-            if (this != null && target != null && MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled())
+            if (this != null && target != null && Target.isActiveAndEnabled && MeshiaCascadingAvatarMeshSimplifierPreview.IsEnabled())
             {
                 var entries = Target.Entries;
                 for (var i = 0; i < entries.Count; i++)
@@ -91,6 +91,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
         private void RefreshPanelsWithSharedSnapshot(VisualElement root, AllocationSnapshot? sharedAllocations = null)
         {
             if (this == null || target == null) return;
+            LegacyUpgradeNotice.SyncMigratedDisabledState(root, targets);
             var snapshot = sharedAllocations ?? CaptureAllocations();
             RefreshPreviewShortfallsCore(root, snapshot);
             RefreshBudgetGuidanceCore(root, snapshot);
@@ -131,6 +132,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             AddInt(meshInputRevision);
             AddInt(externalInputRevision);
             AddInt(Target.enabled ? 1 : 0);
+            AddInt(LegacyUpgradeNotice.IsDisabledAndMigrated(Target) ? 1 : 0);
             AddInt(Target.gameObject.activeInHierarchy ? 1 : 0);
             AddInt(Target.TargetTriangleCount);
             AddInt(Target.BuildTriangleReserve);
@@ -824,6 +826,7 @@ namespace Meshia.MeshSimplification.Ndmf.Editor
             }
 
             AddInt(Target.enabled ? 1 : 0);
+            AddInt(LegacyUpgradeNotice.IsDisabledAndMigrated(Target) ? 1 : 0);
             AddInt(Target.gameObject.activeInHierarchy ? 1 : 0);
             AddInt(avatarRoot.activeInHierarchy ? 1 : 0);
 
