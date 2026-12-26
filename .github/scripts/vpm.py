@@ -473,6 +473,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
   <h2 class="section-title">About Meshia Kai / <span lang="ja">Meshia 改について</span></h2>
   <p>The main additions in Meshia Kai are <strong>FA-QEM</strong> (the default),
   <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
+  <strong>hair-strand, pose-aware joint, and layer-clipping protection</strong>,
   <strong>per-mesh shape, deformation, and protected-area masks</strong>
   (painted texture, BlendShape, material slots, and bone weights), and
   <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
@@ -480,6 +481,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
   and fit your triangle budget while respecting each mesh's chosen protections.</p>
   <p class="ja" lang="ja">Meshia 改の主な追加機能は、<strong>FA-QEM</strong>（標準）、
   <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
+  <strong>髪の毛束保護・ポーズ考慮の関節軽量化・重ね着貫通防止</strong>、
   <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）、
   <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
   既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、
@@ -514,7 +516,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <div class="steps-box">
       <h3>English</h3>
       <ol>
-        <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM while keeping your existing <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code> (1.3.x) package installed.</li>
+        <li><strong>Install Meshia Kai (<code>io.github.drcain1.meshia-kai</code>)</strong> in VCC or ALCOM — or, if you already use legacy Meshia Kai 1.0–1.3.8, simply update it to <strong>1.3.9 (Compatibility Bridge)</strong> to automatically install <code>io.github.drcain1.meshia-kai</code> side-by-side alongside <code>com.ramtype0.meshia.mesh-simplification</code> or legacy <code>io.github.drcain1.meshia.mesh-simplification</code>.</li>
         <li><strong>Open Unity</strong> and select your avatar or component. Click <strong>Migrate to Meshia Kai</strong> in the Inspector header (or run <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>).</li>
         <li><strong>Verify your migrated settings</strong> and NDMF preview/build, and save your scene. Keeping the old package / 1.3.x compatibility bridge installed is safe for other scenes and prefabs (removing it later is optional).</li>
         <li>To uninstall Meshia Kai at any time, close Unity and remove <code>io.github.drcain1.meshia-kai</code> in VCC or ALCOM. Because Meshia Kai is non-destructive (NDMF), your original avatar meshes remain untouched.</li>
@@ -523,7 +525,7 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
     <div class="steps-box ja" lang="ja">
       <h3>日本語</h3>
       <ol>
-        <li>既存の <code>com.ramtype0.meshia.mesh-simplification</code> または旧 <code>io.github.drcain1.meshia.mesh-simplification</code>（1.3.x）を入れたまま、VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します。</li>
+        <li>VCC・ALCOM から <strong>Meshia Kai（<code>io.github.drcain1.meshia-kai</code>）</strong> を導入します（旧 Meshia 改 1.0–1.3.8 をお使いの場合は、旧パッケージを <strong>1.3.9 互換ブリッジ</strong> へ更新するだけでも <code>io.github.drcain1.meshia-kai</code> が自動で共存導入されます。元の <code>com.ramtype0.meshia.mesh-simplification</code> や旧 <code>io.github.drcain1.meshia.mesh-simplification</code> は入れたままで問題ありません）。</li>
         <li><strong>Unity を開き</strong>、対象のアバターまたはコンポーネントを選択して、Inspector 上部の <strong>Migrate to Meshia Kai</strong> ボタン（または <code>Tools &gt; Meshia Kai &gt; Migrate old settings (selected hierarchy)</code>）を実行します。</li>
         <li><strong>移行後の設定</strong>や NDMF プレビュー・ビルドを確認してシーンを保存してください。未移行の他シーンや Prefab のため、旧パッケージ・1.3.x 互換ブリッジは入れたままにしても問題ありません（後からの削除は任意です）。</li>
         <li>Meshia Kai をアンインストールしたい場合は、Unity を閉じて VCC・ALCOM から <code>io.github.drcain1.meshia-kai</code> を削除してください。NDMF による非破壊ツールのため、元のアバターメッシュは変更されません。</li>

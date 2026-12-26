@@ -66,10 +66,19 @@ class DistributionTests(unittest.TestCase):
     def test_new_and_historical_tag_prefixes_are_handled_correctly(self):
         self.assertEqual(self.settings["tagPrefix"], "meshia-kai-v")
         # Historical fork-v prereleases of io.github.drcain1.meshia-kai (e.g. 1.4.0-beta.1/2) stay valid.
-        historical = copy.deepcopy(self.release)
-        historical["tag_name"] = "fork-v" + self.manifest["version"]
-        vpm.add_release(self.listing, historical, self.settings, lambda _: self.archive())
-        self.assertIn(self.manifest["version"], self.listing["packages"][self.manifest["name"]]["versions"])
+        historical_manifest = dict(self.manifest, version="1.4.0-beta.2")
+        historical_name = f'{historical_manifest["name"]}-1.4.0-beta.2.zip'
+        historical = {
+            "draft": False,
+            "prerelease": True,
+            "tag_name": "fork-v1.4.0-beta.2",
+            "assets": [
+                {"name": historical_name, "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v1.4.0-beta.2/{historical_name}'},
+                {"name": f'{historical_manifest["name"]}-1.4.0-beta.2-source.zip', "browser_download_url": f'https://github.com/{self.settings["repository"]}/releases/download/fork-v1.4.0-beta.2/{historical_manifest["name"]}-1.4.0-beta.2-source.zip'},
+            ],
+        }
+        vpm.add_release(self.listing, historical, self.settings, lambda _: self.archive(historical_manifest))
+        self.assertIn("1.4.0-beta.2", self.listing["packages"][self.manifest["name"]]["versions"])
 
         # New stable meshia-kai-v tag succeeds alongside the historical prerelease.
         stable_manifest = dict(self.manifest, version="1.4.0")

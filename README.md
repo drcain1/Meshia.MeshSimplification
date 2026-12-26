@@ -24,7 +24,7 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 
 ### What this fork adds
 
-- **FA-QEM simplification with texture-mapping, seam, blendshape, pose, and layer awareness** to preserve clothing patterns, shading details, split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
+- **FA-QEM simplification with texture-mapping, hair-strand, seam, blendshape, pose, and layer awareness** to preserve clothing patterns, shading details, thin visible outer hair strands (**Preserve hair strands**), split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
 - **A shared avatar triangle budget with role-weighted Auto Adjust**, giving faces, hands, bodies, hair, and PhysBone clothing higher priority than rigid accessories based on actual NDMF build measurements, plus manual control over each mesh and non-destructive hints for inactive toggleable meshes.
 - **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, material slots, and bone weights).
 - **Non-Read/Write mesh support in Unity Editor**, **AAO and Modular Avatar cut preparation**, fast repeated slider edits through reusable FA-QEM previews, and **side-by-side coexistence** with Ram.Type-0's Meshia and Meshia Kai 1.0–1.3.x via an independent package ID (`io.github.drcain1.meshia-kai`) and built-in settings migration tool.
@@ -39,7 +39,7 @@ Use **Unity 2022.3 or later**. For VRChat projects, use the editor version suppo
 2. Make these dependency repositories available:
    - [anatawa12](https://vpm.anatawa12.com/vpm.json) for **Custom Localization for Editor Extension** 1.x, version 1.2.1 or later.
    - [nadena](https://vpm.nadena.dev/vpm.json) for **NDMF** and **Modular Avatar**, used by the avatar workflow below.
-3. Install **Meshia Kai**.
+3. Install **Meshia Kai** (`io.github.drcain1.meshia-kai`). Existing Meshia Kai 1.0–1.3.8 users can also simply update their legacy package to **1.3.9 (Compatibility Bridge)** in VCC or ALCOM, which automatically installs **Meshia Kai 1.4.0+** side-by-side while keeping unmigrated scenes and prefabs working.
 
 Meshia Kai 1.4+ uses its own package ID (`io.github.drcain1.meshia-kai`), C# namespaces (`MeshiaKai.MeshSimplification.*`), and Unity asset GUIDs, so it **coexists cleanly alongside upstream Meshia and legacy Meshia Kai 1.0–1.3.x** while you migrate existing avatars in place via the Inspector header button or `Tools > Meshia Kai > Migrate old settings (selected hierarchy)`. Do not leave both old and new simplifier components enabled on the same avatar at build time. Back up an existing project before migrating, and see the [migration guide](docs/FORK_DISTRIBUTION.md#switching-an-existing-project) for details. AAO is optional.
 
@@ -136,6 +136,8 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 - **Maximum Surface Deviation** limits movement away from the original surface. Start at **0.0005** if a mesh develops holes or dents. Smaller positive values protect more; larger values allow more change. **0 disables this limit.** Values are relative to each mesh's size, so one value will not suit every mesh.
 - **Avoid clipping between layers** (under **Advanced options**; enabled by default for new components) measures world-space gaps to neighboring active avatar meshes and automatically tightens FA-QEM surface deviation per vertex wherever layers sit within 3 mm, reducing poke-through on tight layered outfits.
 - **Pose-aware joint simplification** (under **Advanced options**; enabled by default for new components) samples representative bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers, and FA-QEM also accounts for non-zero rest blendshapes active on the renderer.
+- **Preserve Hair Strands** (enabled automatically on detected hair meshes under all presets) combines multi-view visibility, local strand width, PhysBone/DynamicBone swing poses, and strand-break deferral so occluded inner locks simplify before thin visible bangs, ahoge, braids, and strand tips.
+- **Manual below-floor reduction** lets you push an individual protected FA-QEM slider below its protection floor using staged fallback relaxation (marked with an amber **!** and a one-click **Restore to protection floor** option in the marker popup), while Auto Adjust always stops at the protection floor.
 - **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
 - **Non-Read/Write meshes** are supported automatically in the Unity Editor and NDMF pipeline without requiring `Read/Write Enabled` on imported FBX assets.
 
@@ -181,7 +183,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 
 ### このフォークの追加機能
 
-- **テクスチャ・シーム・ブレンドシェイプ・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
+- **テクスチャ・髪の毛束・シーム・ブレンドシェイプ・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、外側から見える細い毛束を守る**髪の毛束を保持**、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
 - **ロール優先度付きのアバター全体予算配分**：NDMF ビルドの実測値を使い、顔・手・素体・髪・揺れもの衣装を剛体アクセサリより優先して自動調整し、メッシュごとの手動調整や非表示の切替対象メッシュの検出ヒントも備えています。
 - **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）で部分的な保護ができます。
 - **Read/Write 無効メッシュ対応・AAO/MA カット対応・旧版との共存**：Unity エディター上で `Read/Write` がオフのメッシュをそのまま処理でき、FA-QEM のプレビュー再利用で高速に操作できます。独立したパッケージ ID（`io.github.drcain1.meshia-kai`）と内蔵の設定移行ツールにより、元の Meshia や Meshia 改 1.0–1.3.x と共存しながら安全に移行できます。
@@ -196,7 +198,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 2. 依存パッケージ用のリポジトリを追加します。
    - [anatawa12](https://vpm.anatawa12.com/vpm.json)：**Custom Localization for Editor Extension** 1.x（1.2.1 以上）。
    - [nadena](https://vpm.nadena.dev/vpm.json)：以下のアバター向け手順で使う **NDMF** と **Modular Avatar**。
-3. **Meshia Kai**（Meshia 改）をインストールします。
+3. **Meshia Kai**（`io.github.drcain1.meshia-kai`）をインストールします。すでに旧 Meshia 改 1.0–1.3.8 を導入している場合は、VCC・ALCOM で旧パッケージを **1.3.9（互換ブリッジ）** へ更新するだけでも **Meshia Kai 1.4.0+** が自動で共存導入され、未移行のシーンや Prefab もそのまま動作します。
 
 Meshia 改 1.4 以降は独立したパッケージ ID（`io.github.drcain1.meshia-kai`）、名前空間（`MeshiaKai.MeshSimplification.*`）、アセット GUID を使用するため、**元の Meshia や旧 Meshia 改 1.0–1.3.x と同じプロジェクトに共存**できます。既存アバターの設定はインスペクター上部のボタンまたは `Tools > Meshia Kai > Migrate old settings (selected hierarchy)` から移行してください（ビルド時に新旧両方のコンポーネントを同じアバター上で有効のままにしないでください）。移行前にプロジェクトをバックアップし、詳しくは[移行ガイド（英語）](docs/FORK_DISTRIBUTION.md#switching-an-existing-project)を参照してください。AAO は任意です。
 
@@ -293,6 +295,8 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 - **元の表面からのずれの上限（Maximum Surface Deviation）** は、元の表面からの移動を制限します。穴やへこみができる場合は **0.0005** を目安にしてください。小さい正の値ほど厳しく、大きい値ほど変化を許容します。**0 は制限なし**です。メッシュの大きさに対する比率なので、同じ値がすべてのメッシュに適するわけではありません。
 - **重ね着の貫通を防止**（**詳細設定**内、新規コンポーネントでは既定オン）は、他の有効なアバターメッシュと 3 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を自動で引き締め、密着した重ね着の貫通を抑えます。
 - **ポーズ考慮の関節軽量化**（**詳細設定**内、新規コンポーネントでは既定オン）は、肘・膝・手首・股関節・指などを曲げた代表的なヒューマノイドポーズを参照して FA-QEM の辺の折りたたみを誘導します。また、レンダラー上で有効になっている 0 以外のブレンドシェイプ形状も自動で考慮します。
+- **髪の毛束を保持（Preserve Hair Strands）**（検出された髪メッシュでは全プリセットで自動有効）は、多視点の可視性・毛束幅・PhysBone/DynamicBone の揺れポーズ・細束の断絶回避を組み合わせ、内側に隠れた髪から優先して軽量化し、前髪やアホ毛・毛先のシルエットを保ちます。
+- **保護下限を下回る手動削減** では、保護付きの FA-QEM メッシュをスライダーで保護下限より下へ手動調整できます（段階的な緩和を適用し、黄橙色の **!** とポップアップ内の **保護下限へ戻す** で1クリック復帰できます。自動調整は保護下限で停止します）。
 - **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
 - **Read/Write 無効メッシュ** も、Unity エディターおよび NDMF ビルド上で FBX の `Read/Write` をオンにすることなく自動で処理できます。
 
