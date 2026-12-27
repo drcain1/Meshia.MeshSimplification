@@ -118,6 +118,15 @@ budget implications; exact appearance preservation is not guaranteed.
 
 ### Release history
 
+Version `1.4.3` is a license and attribution patch release restoring complete MIT copyright notices and pinned commit provenance for components adapted from [touma-tw/Meshia.MeshSimplification](https://github.com/touma-tw/Meshia.MeshSimplification). There are no runtime geometry, Inspector, or NDMF build behavior changes relative to `1.4.2`:
+
+- **Retained MIT license notice (`Licenses/TOUMA-MIT.txt`, `LICENSE.md`, `README.md`, `docs/FORK_DISTRIBUTION.md`, `.github/scripts/test_vpm.py`)**:
+  adds `Licenses/TOUMA-MIT.txt` (preserving `Copyright (c) 2025 Ram.Type-0` and `Copyright (c) 2026 touma-tw (fork modifications)` verbatim), expands `LICENSE.md` and English/Japanese `README.md` credits to cover all six areas adapted from `touma-tw/Meshia.MeshSimplification` (UV attribute quadric at `ed01f0b`, hair-strand preservation at `4e8e251`, PhysBone/DynamicBone swinging poses and bent-pose sampling at `29596ac`/`352e7b6`, cross-layer clipping prevention at `c39a5f2`, seam-group welding and open-border separation at `374c3bd`, and settings migration at `7bb60c2`), and enforces packaging of `Licenses/TOUMA-MIT.txt` in `test_vpm.py`.
+- **Source file MIT copyright & provenance headers (`HairStrandProtection.cs`, `PerVertexImportanceWeights.cs`, `SimplifyJob.FaQem.cs`, `HumanoidPoseSampler.cs`, `LayerProximityProtection.cs`, `SettingsMigrationTool.cs`, `FaQemSeamGroups.cs`, `FaQemUvQuadric.cs`, `FaQemUvQuadricTests.cs`)**:
+  adds explicit `Copyright (c) 2026 touma-tw`, pinned source commit hashes, and `Licenses/TOUMA-MIT.txt` references to every adapted source file, and fixes the repository-name typo in `FaQemUvQuadric.cs`.
+
+Validation: No runtime or Editor C# logic changed relative to `1.4.2` (comments, license files, docs, and the VPM notice assertion only; `1.4.2`'s Unity `2022.3.22f1` **674 / 674** EditMode pass is unchanged, and no fresh Unity Editor run was performed for this docs/license-only patch). `python .github/scripts/vpm.py release-check`, `python -m unittest discover -s .github/scripts`, and `git diff --check` passed (**17 / 17** VPM distribution tests, confirming `Licenses/TOUMA-MIT.txt` and its `.meta` enter every archive). Hosted Unity CI skips Unity test jobs when license credentials are absent; archive provenance and live VPM feed verification remain separate release gates.
+
 Version `1.4.2` is a hardening and parity release addressing cross-model code review findings across FA-QEM topology/replay, hair/pose/finger protections, NDMF preview/build ownership, and VPM release validation:
 
 - **FA-QEM Topology, Replay & Cache Parity (`Runtime/Jobs/SimplifyJob.FaQem.cs`, `Runtime/MeshSimplifier.FaQemReplay.cs`, `Runtime/ActiveBlendShapeWeights.cs`, `Runtime/FaQemReplayCache.cs`, `Runtime/PerVertexImportanceWeights.cs`)**:
