@@ -161,18 +161,75 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     targetTriangleCountSlider.visible = enabled;
                     targetTriangleCountField.visible = enabled;
                     triangleCountDivider.visible = enabled;
-                    var canPreviewUvs = enabled && itemRoot.userData is int itemIndex &&
-                        itemIndex >= 0 && itemIndex < Target.Entries.Count &&
-                        Target.Entries[itemIndex].GetTargetRenderer(Target) is { } renderer &&
+                    var hasValidIndex = itemRoot.userData is int itemIndex &&
+                        itemIndex >= 0 && itemIndex < Target.Entries.Count;
+                    var canPreviewUvs = enabled && hasValidIndex &&
+                        Target.Entries[(int)itemRoot.userData].GetTargetRenderer(Target) is { } renderer &&
                         RendererUtility.GetMesh(renderer) != null;
                     previewUvsButton.SetEnabled(canPreviewUvs);
 
-                    if (!bindingEntryItem && AutoAdjustEnabledProperty.boolValue)
+                    if (!bindingEntryItem && hasValidIndex)
                     {
-                        AdjustQuality();
-                        serializedObject.ApplyModifiedProperties();
+                        var idx = (int)itemRoot.userData;
+                        var enabledProp = EntriesProperty.GetArrayElementAtIndex(idx)
+                            .FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.Enabled));
+                        if (enabledProp != null && enabledProp.boolValue != enabled)
+                        {
+                            enabledProp.boolValue = enabled;
+                            serializedObject.ApplyModifiedProperties();
+                        }
+                        if (AutoAdjustEnabledProperty.boolValue)
+                        {
+                            if (enabled && !Target.Entries[idx].Fixed)
+                                RebalanceOnEntryEnabled(idx);
+                            else
+                                AdjustQuality();
+                            serializedObject.ApplyModifiedProperties();
+                        }
+                        UpdateAlgorithmOptionAvailability(itemRoot);
+                        RefreshAllocationFields(itemRoot);
                     }
                 });
+
+                if (itemRoot.Q<Button>("ProtectFaceSlotsButton") is { } protectFaceSlotsButton)
+                {
+                    protectFaceSlotsButton.clicked += () =>
+                    {
+                        if (target == null || itemRoot.userData is not int idx ||
+                            idx < 0 || idx >= Target.Entries.Count) return;
+                        serializedObject.ApplyModifiedProperties();
+                        var entry = Target.Entries[idx];
+                        var renderer = entry.GetTargetRenderer(Target);
+                        if (renderer == null) return;
+                        var roleContext = AvatarProtectionPreset.CreateContext(Target);
+                        var analysis = FaceSubmeshDetector.Analyze(roleContext, renderer);
+                        if (!analysis.IsMixedMesh || FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
+                            return;
+
+                        CancelPendingOutputEdit();
+                        Undo.IncrementCurrentGroup();
+                        var undoGroup = Undo.GetCurrentGroup();
+                        Undo.RecordObject(Target, Tr("Protect face material slots"));
+                        entry.ProtectedAreas ??= new List<DecimationMask>();
+                        entry.ProtectedAreas.Add(new DecimationMask
+                        {
+                            Enabled = true,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int>(analysis.FaceSubmeshIndices),
+                        });
+                        EditorUtility.SetDirty(Target);
+                        Undo.FlushUndoRecordObjects();
+                        Undo.CollapseUndoOperations(undoGroup);
+                        reversibleEditUndoGroups.Add(undoGroup);
+                        Undo.IncrementCurrentGroup();
+                        serializedObject.Update();
+                        inspectorStateVersion++;
+                        InvalidateComponentSettingsOnly();
+                        InvalidateTriangleAnalysis();
+                        UpdateAlgorithmOptionAvailability(itemRoot);
+                        RefreshBudgetGuidance(root);
+                    };
+                }
 
                 targetObjectField.SetEnabled(false);
 
@@ -683,6 +740,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             ? Format("Surface deviation limit: {0:0.####} (~{1:0.##} mm)", dev, dev * worldDiag * 1000f)
                             : Format("Surface deviation limit: {0:0.####}", dev));
                     }
+                    if (entry.Options.FaQem.Effective.PreserveFacialBlendShapes)
+                    {
+                        toggle.tooltip += "\n" + Tr("Facial blendshape protection (Experimental) is enabled.");
+                    }
                 }
                 if (!entry.DisableProtections && full && renderer is not SkinnedMeshRenderer)
                     toggle.tooltip += "\n" + Tr("Static mesh (no bone weights); deformation protection does not apply.");
@@ -829,6 +890,34 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             faQemHelpBox.style.display = usesFaQem && optionsToggle.value
                 ? DisplayStyle.Flex
                 : DisplayStyle.None;
+
+            var protectFaceSlotsRow = itemRoot.Q<VisualElement>("ProtectFaceSlotsRow");
+            var pureFaceExperimentalHelpBox = itemRoot.Q<HelpBox>("PureFaceExperimentalHelpBox");
+            if (protectFaceSlotsRow != null || pureFaceExperimentalHelpBox != null)
+            {
+                var showProtectFaceSlots = false;
+                var showPureFaceExperimental = false;
+                if (optionsToggle.value)
+                {
+                    var entry = Target.Entries[itemIndex];
+                    var renderer = entry.GetTargetRenderer(Target);
+                    if (renderer != null)
+                    {
+                        var roleContext = AvatarProtectionPreset.CreateContext(Target);
+                        var analysis = FaceSubmeshDetector.Analyze(roleContext, renderer);
+                        if (analysis.IsFaceRenderer)
+                        {
+                            var allFaceMasked = FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis);
+                            showProtectFaceSlots = analysis.IsMixedMesh && !allFaceMasked;
+                            showPureFaceExperimental = !allFaceMasked && entry.Enabled && usesFaQem && !entry.DisableProtections;
+                        }
+                    }
+                }
+                if (protectFaceSlotsRow != null)
+                    protectFaceSlotsRow.style.display = showProtectFaceSlots ? DisplayStyle.Flex : DisplayStyle.None;
+                if (pureFaceExperimentalHelpBox != null)
+                    pureFaceExperimentalHelpBox.style.display = showPureFaceExperimental ? DisplayStyle.Flex : DisplayStyle.None;
+            }
         }
 
         private void RefreshAllocationFields(TemplateContainer itemRoot)

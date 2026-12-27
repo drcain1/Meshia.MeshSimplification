@@ -237,6 +237,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             var renderer = entry.GetTargetRenderer(component);
             var role = ClassifyRenderer(context, renderer);
+            if (level == AvatarProtectionLevel.Extreme &&
+                role == AvatarMeshRole.Face &&
+                !entry.Enabled &&
+                !entry.Fixed &&
+                entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem &&
+                entry.IsValid(component) &&
+                RendererUtility.GetMesh(renderer)?.blendShapeCount > 0)
+            {
+                entry.Enabled = true;
+            }
             ComputeEntryPreset(entry, renderer, role, level, out var options, out var jointBones);
             entry.DisableProtections = false;
             entry.AllowBelowProtectionFloor = false;
@@ -310,6 +320,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 options = MeshSimplifierOptions.ConservativeAvatar;
                 if (role == AvatarMeshRole.Hair)
                     options.FaQem.PreserveHairStrands = true;
+                if (role == AvatarMeshRole.Face && RendererUtility.GetMesh(renderer)?.blendShapeCount > 0)
+                    options.FaQem.PreserveFacialBlendShapes = true;
                 jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
                 return;
             }
@@ -317,6 +329,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             options = MeshSimplifierOptions.ExtremeAvatar;
             if (role == AvatarMeshRole.Hair)
                 options.FaQem.PreserveHairStrands = true;
+            if (role == AvatarMeshRole.Face && RendererUtility.GetMesh(renderer)?.blendShapeCount > 0)
+                options.FaQem.PreserveFacialBlendShapes = true;
             jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
 
             var isProtected = IsProtectedRole(role);
@@ -634,6 +648,82 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         /// <summary>
+        /// Applies initial face-mesh configuration on a newly added or reset entry:
+        /// enables <see cref="FaQemOptions.PreserveFacialBlendShapes"/> when the face mesh has blendshapes,
+        /// and on mixed face+attachment meshes (e.g. face + ears/halo) auto-enables simplification while
+        /// adding a <see cref="DecimationMaskKind.MaterialSlots"/> mask for detected face slots if no
+        /// protected areas are configured yet. Never overwrites existing user-authored masks.
+        /// </summary>
+        internal static bool ApplyInitialFaceConfiguration(
+            PresetContext context,
+            MeshiaCascadingAvatarMeshSimplifier component,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+        {
+            if (entry == null) return false;
+            var renderer = entry.GetTargetRenderer(component);
+            if (renderer == null) return false;
+            var mesh = RendererUtility.GetMesh(renderer);
+            if (mesh == null) return false;
+
+            var role = ClassifyRenderer(context, renderer);
+            if (role != AvatarMeshRole.Face) return false;
+
+            if (mesh.blendShapeCount > 0)
+            {
+                var faQem = entry.Options.FaQem.Effective;
+                if (!faQem.PreserveFacialBlendShapes)
+                {
+                    faQem.PreserveFacialBlendShapes = true;
+                    entry.Options.FaQem = faQem;
+                }
+            }
+
+            var analysis = FaceSubmeshDetector.Analyze(context, renderer);
+            if (!analysis.IsMixedMesh) return false;
+
+            entry.ProtectedAreas ??= new List<DecimationMask>();
+            if (entry.ProtectedAreas.Count == 0)
+            {
+                entry.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int>(analysis.FaceSubmeshIndices),
+                });
+            }
+            if (FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
+            {
+                entry.Enabled = true;
+                return true;
+            }
+            // Fail closed: never leave a mixed face mesh auto-enabled on initial setup/Reset
+            // while existing user ProtectedAreas leave detected face slots exposed.
+            entry.Enabled = false;
+            return false;
+        }
+
+        /// <summary>
+        /// Classifies a renderer's role for Auto Adjust budget weighting, promoting primary single-bone
+        /// garments such as shoes/boots out of low-priority decorative Rigid props, and treating mixed
+        /// face meshes whose detected face slots are all masked as <see cref="AvatarMeshRole.Hair"/> so
+        /// their unprotected attachments share reduction weight fairly.
+        /// </summary>
+        internal static AvatarMeshRole ClassifyBudgetRole(
+            PresetContext context,
+            Renderer? renderer,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry? entry)
+        {
+            var role = ClassifyBudgetRole(context, renderer);
+            if (role == AvatarMeshRole.Face && renderer != null && entry != null)
+            {
+                var analysis = FaceSubmeshDetector.Analyze(context, renderer);
+                if (analysis.IsMixedMesh && FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
+                    return AvatarMeshRole.Hair;
+            }
+            return role;
+        }
+
+        /// <summary>
         /// Classifies a renderer's role for Auto Adjust budget weighting, promoting primary single-bone
         /// garments such as shoes/boots out of low-priority decorative Rigid props.
         /// </summary>
@@ -888,7 +978,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
-        private static string Normalize(string name)
+        internal static string Normalize(string name)
             => string.IsNullOrEmpty(name) ? string.Empty : new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 
         private static bool IsHair(string name)

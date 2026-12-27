@@ -264,6 +264,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AddString(FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot));
 
             var anyHairConfigured = false;
+            var anyFaceBlendShapeConfigured = false;
             HashSet<Renderer>? quickHairTargets = null;
             for (var i = 0; i < entries.Count; i++)
             {
@@ -281,10 +282,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         quickHairTargets.Add(entryRenderer);
                     }
                 }
+                if (entry.Options.FaQem.Effective.PreserveFacialBlendShapes)
+                {
+                    anyFaceBlendShapeConfigured = true;
+                    if (entryRenderer != null)
+                    {
+                        AddString(FaceBlendShapeProtection.ComputeRendererDependencySignature(avatarRoot, entryRenderer));
+                    }
+                }
                 if (FingerDeviationProtection.MayApply(entry.Options) && entryRenderer != null)
                 {
                     AddString(FingerDeviationProtection.ComputeRendererDependencySignature(entryRenderer));
                 }
+            }
+            if (anyFaceBlendShapeConfigured)
+            {
+                AddString(FaceBlendShapeProtection.ComputeAvatarDependencySignature(avatarRoot));
             }
             if (Target.PoseAwareJointSimplification || anyHairConfigured)
             {
@@ -659,7 +672,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 var item = new VisualElement { name = "BudgetMeshRow", userData = row.index };
                 var entry = Target.Entries[row.index];
-                var detectedRole = AvatarProtectionPreset.ClassifyBudgetRole(budgetRoleContext, row.renderer);
+                var detectedRole = AvatarProtectionPreset.ClassifyBudgetRole(budgetRoleContext, row.renderer, entry);
                 item.tooltip = Format(
                     "Auto Adjust priority: {0} ({1})",
                     Tr(AvatarProtectionPreset.GetBudgetPriorityTierKey(detectedRole)),
@@ -977,6 +990,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         limiters.Add(Tr("Skinning / joint protection"));
                     if (isFaQem && avoidLayerClipping)
                         limiters.Add(Tr("Avoid clipping between layers"));
+                    if (isFaQem && entry.Options.FaQem.Effective.PreserveFacialBlendShapes)
+                        limiters.Add(Tr("Facial blendshape protection"));
                     if (isFaQem && dev > 0f && dev <= 0.0015f)
                     {
                         limiters.Add(AvatarProtectionPreset.TryGetWorldBoundsDiagonal(renderer, out var worldDiag)
@@ -1009,6 +1024,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var activePreset = AvatarProtectionPreset.DetectActiveLevel(Target, context, lastAppliedPreset);
             Undo.RecordObject(Target, Tr("Add mesh to Meshia"));
             var added = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(sceneRenderer);
+            AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, Target, added);
             AvatarProtectionPreset.ApplyToEntry(context, Target, added, activePreset ?? AvatarProtectionLevel.Aggressive);
             Target.Entries.Add(added);
             EditorUtility.SetDirty(Target);
@@ -1089,6 +1105,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AddInt(animator != null && animator.isHuman ? 1 : 0);
             AddInt(animator != null && animator.avatar != null ? animator.avatar.GetInstanceID() : 0);
             AddString(FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot));
+            AddString(FaceBlendShapeProtection.ComputeAvatarDependencySignature(avatarRoot));
             AddString(HumanoidPoseSampler.ComputePoseDependencySignature(
                 avatarRoot, Target.PoseAwareJointSimplification, includeSwinging: true));
 
@@ -1172,6 +1189,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 : null;
             var anyHairEntry = false;
             var anyFingerEntry = false;
+            var anyFaceBlendShapeEntry = false;
             HashSet<Renderer>? targetHairRenderers = null;
             for (var i = 0; i < entries.Count; i++)
             {
@@ -1189,6 +1207,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         targetHairRenderers.Add(r);
                     }
                 }
+                if (entry.Options.FaQem.Effective.PreserveFacialBlendShapes) anyFaceBlendShapeEntry = true;
                 if (FingerDeviationProtection.MayApply(entry.Options)) anyFingerEntry = true;
             }
             var hairOccluderSignature = anyHairEntry
@@ -1204,8 +1223,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var avatarFingerSignature = anyFingerEntry
                 ? FingerDeviationProtection.ComputeAvatarDependencySignature(avatarRoot)
                 : null;
+            var avatarFaceSignature = anyFaceBlendShapeEntry
+                ? FaceBlendShapeProtection.ComputeAvatarDependencySignature(avatarRoot)
+                : null;
             var maskSignatures = new System.Text.StringBuilder();
             var rendererFingerSignatures = anyFingerEntry ? new System.Text.StringBuilder() : null;
+            var rendererFaceSignatures = anyFaceBlendShapeEntry ? new System.Text.StringBuilder() : null;
             for (var i = 0; i < entries.Count; i++)
             {
                 if (i > 0) maskSignatures.Append(';');
@@ -1241,7 +1264,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     entryFinger = "|finger:off";
                 }
-                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx + entryHair + entryPose + entryFinger;
+                string entryFace;
+                if (entryProtectedFaQem && avatarFaceSignature != null &&
+                    entries[i].Options.FaQem.Effective.PreserveFacialBlendShapes)
+                {
+                    var rFaceSig = FaceBlendShapeProtection.ComputeRendererDependencySignature(avatarRoot, entries[i].GetTargetRenderer(Target));
+                    entryFace = "|facebs:" + avatarFaceSignature + ":" + rFaceSig;
+                    rendererFaceSignatures?.Append(';').Append(i).Append('=').Append(rFaceSig);
+                }
+                else
+                {
+                    entryFace = "|facebs:off";
+                }
+                entrySettings[i] = CaptureEntrySettingsWithMask(entries[i], maskSig) + entryProx + entryHair + entryPose + entryFinger + entryFace;
             }
             var settings = EditorJsonUtility.ToJson(Target) + maskSignatures.ToString();
             settings = CutBudgetVersionRegex.Replace(settings, "\"CutBudgetVersion\":0");
@@ -1252,7 +1287,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 "|prox:" + (proximitySignature ?? "off") +
                 "|hair:" + (hairOccluderSignature ?? "off") +
                 "|pose:" + (fullPoseSignature != null ? "full:" + fullPoseSignature : swingOnlyPoseSignature != null ? "swing:" + swingOnlyPoseSignature : "off") +
-                "|finger:" + (avatarFingerSignature != null ? avatarFingerSignature + rendererFingerSignatures : "off");
+                "|finger:" + (avatarFingerSignature != null ? avatarFingerSignature + rendererFingerSignatures : "off") +
+                "|facebs:" + (avatarFaceSignature != null ? avatarFaceSignature + rendererFaceSignatures : "off");
             return new AllocationSnapshot
             {
                 Counts = counts,

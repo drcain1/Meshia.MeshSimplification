@@ -12,7 +12,7 @@ namespace MeshiaKai.MeshSimplification
     public sealed class FaQemInputs : IEquatable<FaQemInputs>
     {
         /// <summary>An empty auxiliary input container.</summary>
-        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null, sampledPoses: null, perVertexImportanceWeights: null);
+        public static FaQemInputs Empty { get; } = new(activeBlendShapes: null, perVertexDeviationLimits: null, sampledPoses: null, perVertexImportanceWeights: null, blendShapeDeformation: null);
 
         private readonly int hash;
 
@@ -28,32 +28,39 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Optional per-vertex importance weights for hair-strand preservation, or <see langword="null"/> if uniform.</summary>
         public PerVertexImportanceWeights? PerVertexImportanceWeights { get; }
 
+        /// <summary>Optional guarded blendshape deformation envelope for facial/expression preservation, or <see langword="null"/> if unused.</summary>
+        public BlendShapeDeformationData? BlendShapeDeformation { get; }
+
         /// <summary>True when no auxiliary inputs are populated.</summary>
         public bool IsEmpty =>
             (ActiveBlendShapes == null || ActiveBlendShapes.IsEmpty) &&
             (PerVertexDeviationLimits == null || !PerVertexDeviationLimits.HasAnyLimit) &&
             (SampledPoses == null || SampledPoses.IsEmpty) &&
-            (PerVertexImportanceWeights == null || PerVertexImportanceWeights.IsEmpty);
+            (PerVertexImportanceWeights == null || PerVertexImportanceWeights.IsEmpty) &&
+            (BlendShapeDeformation == null || BlendShapeDeformation.IsEmpty);
 
         internal int EstimatedBytes =>
-            56 +
+            64 +
             (ActiveBlendShapes?.EstimatedBytes ?? 0) +
             (PerVertexDeviationLimits?.EstimatedBytes ?? 0) +
             (SampledPoses?.EstimatedBytes ?? 0) +
-            (PerVertexImportanceWeights?.EstimatedBytes ?? 0);
+            (PerVertexImportanceWeights?.EstimatedBytes ?? 0) +
+            (BlendShapeDeformation?.EstimatedBytes ?? 0);
 
         /// <summary>Creates an immutable auxiliary input container.</summary>
         public FaQemInputs(
             ActiveBlendShapeWeights? activeBlendShapes = null,
             PerVertexDeviationLimits? perVertexDeviationLimits = null,
             SampledPoseData? sampledPoses = null,
-            PerVertexImportanceWeights? perVertexImportanceWeights = null)
+            PerVertexImportanceWeights? perVertexImportanceWeights = null,
+            BlendShapeDeformationData? blendShapeDeformation = null)
         {
             ActiveBlendShapes = activeBlendShapes != null && !activeBlendShapes.IsEmpty ? activeBlendShapes : null;
             PerVertexDeviationLimits = perVertexDeviationLimits != null && perVertexDeviationLimits.HasAnyLimit ? perVertexDeviationLimits : null;
             SampledPoses = sampledPoses != null && !sampledPoses.IsEmpty ? sampledPoses : null;
             PerVertexImportanceWeights = perVertexImportanceWeights != null && !perVertexImportanceWeights.IsEmpty ? perVertexImportanceWeights : null;
-            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
+            BlendShapeDeformation = blendShapeDeformation != null && !blendShapeDeformation.IsEmpty ? blendShapeDeformation : null;
+            hash = HashCode.Combine(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights, BlendShapeDeformation);
         }
 
         /// <summary>Returns <see langword="null"/> when <paramref name="inputs"/> is null or empty.</summary>
@@ -76,21 +83,36 @@ namespace MeshiaKai.MeshSimplification
         public static FaQemInputs? FromPerVertexImportanceWeights(PerVertexImportanceWeights? perVertexImportanceWeights)
             => perVertexImportanceWeights == null || perVertexImportanceWeights.IsEmpty ? null : new FaQemInputs(perVertexImportanceWeights: perVertexImportanceWeights);
 
+        /// <summary>Creates a normalized <see cref="FaQemInputs"/> carrying only blendshape deformation protection data, or <see langword="null"/> if empty.</summary>
+        public static FaQemInputs? FromBlendShapeDeformation(BlendShapeDeformationData? blendShapeDeformation)
+            => blendShapeDeformation == null || blendShapeDeformation.IsEmpty ? null : new FaQemInputs(blendShapeDeformation: blendShapeDeformation);
+
         /// <summary>Returns a copy with <see cref="ActiveBlendShapes"/> replaced.</summary>
         public FaQemInputs WithActiveBlendShapes(ActiveBlendShapeWeights? activeBlendShapes)
-            => new(activeBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
+            => new(activeBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights, BlendShapeDeformation);
 
         /// <summary>Returns a copy with <see cref="PerVertexDeviationLimits"/> replaced.</summary>
         public FaQemInputs WithPerVertexDeviationLimits(PerVertexDeviationLimits? perVertexDeviationLimits)
-            => new(ActiveBlendShapes, perVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights);
+            => new(ActiveBlendShapes, perVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights, BlendShapeDeformation);
 
         /// <summary>Returns a copy with <see cref="SampledPoses"/> replaced.</summary>
         public FaQemInputs WithSampledPoses(SampledPoseData? sampledPoses)
-            => new(ActiveBlendShapes, PerVertexDeviationLimits, sampledPoses, PerVertexImportanceWeights);
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, sampledPoses, PerVertexImportanceWeights, BlendShapeDeformation);
 
         /// <summary>Returns a copy with <see cref="PerVertexImportanceWeights"/> replaced.</summary>
         public FaQemInputs WithPerVertexImportanceWeights(PerVertexImportanceWeights? perVertexImportanceWeights)
-            => new(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, perVertexImportanceWeights);
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, perVertexImportanceWeights, BlendShapeDeformation);
+
+        /// <summary>Returns a copy with <see cref="BlendShapeDeformation"/> replaced.</summary>
+        public FaQemInputs WithBlendShapeDeformation(BlendShapeDeformationData? blendShapeDeformation)
+            => new(ActiveBlendShapes, PerVertexDeviationLimits, SampledPoses, PerVertexImportanceWeights, blendShapeDeformation);
+
+        /// <summary>
+        /// Returns a lightweight copy without <see cref="BlendShapeDeformation"/> for replay-cache keys
+        /// (which track blendshape deformation identity via <see cref="BlendShapeDeformationKey"/> instead).
+        /// </summary>
+        internal FaQemInputs? WithoutBlendShapeDeformationForCacheKey()
+            => BlendShapeDeformation == null ? Normalize(this) : Normalize(WithBlendShapeDeformation(null));
 
         internal void Validate(MeshSimplificationTarget target, Mesh mesh)
         {
@@ -100,6 +122,7 @@ namespace MeshiaKai.MeshSimplification
             PerVertexDeviationLimits?.Validate(mesh.vertexCount);
             SampledPoses?.Validate(mesh);
             PerVertexImportanceWeights?.Validate(mesh.vertexCount);
+            BlendShapeDeformation?.Validate(mesh.vertexCount);
         }
 
         /// <inheritdoc/>
@@ -110,7 +133,8 @@ namespace MeshiaKai.MeshSimplification
             return Equals(ActiveBlendShapes, other.ActiveBlendShapes) &&
                    Equals(PerVertexDeviationLimits, other.PerVertexDeviationLimits) &&
                    Equals(SampledPoses, other.SampledPoses) &&
-                   Equals(PerVertexImportanceWeights, other.PerVertexImportanceWeights);
+                   Equals(PerVertexImportanceWeights, other.PerVertexImportanceWeights) &&
+                   Equals(BlendShapeDeformation, other.BlendShapeDeformation);
         }
 
         /// <inheritdoc/>

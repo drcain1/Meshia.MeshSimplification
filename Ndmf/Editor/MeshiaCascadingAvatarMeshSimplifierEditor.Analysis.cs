@@ -406,7 +406,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             batchProfileRequest: targetValue.Kind == MeshSimplificationTargetKind.FaQemTriangleCount
                                 ? (sourceCopy, options, bones, protection, faQemInputs) : null,
                             allowsProtectedFloorFitting: enforcesProtectionFloor &&
-                                (options.FaQem.Effective.MaxSurfaceDeviation > 0f || (faQemInputs?.PerVertexDeviationLimits?.HasAnyLimit ?? false)),
+                                (options.FaQem.Effective.MaxSurfaceDeviation > 0f ||
+                                 (faQemInputs?.PerVertexDeviationLimits?.HasAnyLimit ?? false) ||
+                                 (faQemInputs?.BlendShapeDeformation != null && !faQemInputs.BlendShapeDeformation.IsEmpty)),
                             rendererInstanceId: liveRendererId, sourceMeshInstanceId: liveSourceId, rendererReferencePath: liveRefPath,
                             sourceMeshRevision: liveSourceRevision, sourceMeshFingerprint: liveSourceFingerprint,
                             enforcesProtectionFloor: enforcesProtectionFloor,
@@ -731,13 +733,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         }
                     }
                     PerVertexDeviationLimits? fingerLimits = null;
+                    FaceBlendShapeProtectionResult faceResult = FaceBlendShapeProtectionResult.Empty;
                     if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry)
                     {
                         fingerLimits = FingerDeviationProtection.Calculate(
                             avatarRoot, renderer, sourceCopy, resolvedOptions);
+                        if (FaceBlendShapeProtection.ShouldApply(resolvedOptions))
+                        {
+                            faceResult = FaceBlendShapeProtection.Calculate(
+                                avatarRoot, renderer, sourceCopy, resolvedOptions, activeShapes);
+                        }
                     }
-                    var combinedLimits = PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits);
-                    faQemInputs = FaQemInputs.Normalize(new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights));
+                    var combinedLimits = PerVertexDeviationLimits.CombineMin(
+                        PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits),
+                        faceResult.ExpansionLimits);
+                    faQemInputs = FaQemInputs.Normalize(
+                        new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights, faceResult.Deformation));
                 }
                 MeasuredMeshResponse response;
                 if (unsupportedMaskedAlgorithm)
@@ -870,7 +881,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (TryGetOriginalIndexBuildMesh(i, out var candidateMesh))
                 {
                     candidateList.Add(candidateMesh);
-                    candidateRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, Target.Entries[i].GetTargetRenderer(Target));
+                    candidateRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, Target.Entries[i].GetTargetRenderer(Target), Target.Entries[i]);
                 }
             }
             var candidates = candidateList.ToArray();

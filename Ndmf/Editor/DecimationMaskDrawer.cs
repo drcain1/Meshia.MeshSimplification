@@ -210,18 +210,30 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             };
             return Row * rows + 6;
         }
-        public override VisualElement CreatePropertyGUI(SerializedProperty property) => new IMGUIContainer(() =>
+        public override VisualElement CreatePropertyGUI(SerializedProperty property)
         {
-            try
+            var serializedObject = property.serializedObject;
+            var propertyPath = property.propertyPath;
+            return new IMGUIContainer(() =>
             {
-                if (property.serializedObject.targetObject == null)
-                    return;
-                OnGUI(EditorGUILayout.GetControlRect(false, GetPropertyHeight(property, GUIContent.none)), property, GUIContent.none);
-            }
-            catch (ObjectDisposedException)
-            {
-            } // The virtualized row was removed during this repaint.
-        });
+                try
+                {
+                    if (serializedObject == null || serializedObject.targetObject == null)
+                        return;
+                    serializedObject.UpdateIfRequiredOrScript();
+                    var current = serializedObject.FindProperty(propertyPath);
+                    if (current == null)
+                        return;
+                    OnGUI(EditorGUILayout.GetControlRect(false, GetPropertyHeight(current, GUIContent.none)), current, GUIContent.none);
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                } // The virtualized row was removed during this repaint or Undo shrank the array.
+            });
+        }
 
         public override void OnGUI(Rect rect, SerializedProperty property, GUIContent label)
         {

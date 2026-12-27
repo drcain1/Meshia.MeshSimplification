@@ -329,6 +329,7 @@ namespace MeshiaKai.MeshSimplification
             private readonly uint[]? preserveWords;
             private readonly ProtectedVertexSelection? protection;
             private readonly FaQemInputs? faQemInputs;
+            private readonly BlendShapeDeformationKey blendShapeDeformationKey;
             private readonly ulong activeBlendShapeDeltaHash;
             private readonly int cachedHash;
 
@@ -343,7 +344,13 @@ namespace MeshiaKai.MeshSimplification
                 MeshHash = meshHash;
                 Options = options;
                 this.protection = protection;
-                this.faQemInputs = FaQemInputs.Normalize(faQemInputs);
+                var normalized = FaQemInputs.Normalize(faQemInputs);
+                blendShapeDeformationKey = normalized?.BlendShapeDeformation != null
+                    ? normalized.BlendShapeDeformation.CacheKey
+                    : default;
+                // Keep only the 48-byte content key rather than pinning multi-megabyte CSR
+                // blendshape arrays inside the replay LRU cache.
+                this.faQemInputs = normalized?.WithoutBlendShapeDeformationForCacheKey();
                 this.activeBlendShapeDeltaHash = activeBlendShapeDeltaHash;
 
                 // PreserveBorderEdgesBoneIndices is never read when PreserveBorderEdges or
@@ -385,11 +392,11 @@ namespace MeshiaKai.MeshSimplification
                     }
                 }
 
-                cachedHash = HashCode.Combine(meshHash, options, preserveHash, protection, this.faQemInputs, this.activeBlendShapeDeltaHash);
+                cachedHash = HashCode.Combine(meshHash, options, preserveHash, protection, this.faQemInputs, blendShapeDeformationKey, this.activeBlendShapeDeltaHash);
             }
 
             internal int EstimatedBytes =>
-                160 +
+                208 +
                 (preserveWords != null ? preserveWords.Length * sizeof(uint) : 0) +
                 (protection != null ? protection.Length * sizeof(bool) + 48 : 0) +
                 (faQemInputs?.EstimatedBytes ?? 0);
@@ -401,6 +408,7 @@ namespace MeshiaKai.MeshSimplification
                     cachedHash != other.cachedHash ||
                     MeshHash != other.MeshHash ||
                     preserveHash != other.preserveHash ||
+                    blendShapeDeformationKey != other.blendShapeDeformationKey ||
                     activeBlendShapeDeltaHash != other.activeBlendShapeDeltaHash ||
                     !Options.Equals(other.Options) ||
                     !Equals(protection, other.protection) ||

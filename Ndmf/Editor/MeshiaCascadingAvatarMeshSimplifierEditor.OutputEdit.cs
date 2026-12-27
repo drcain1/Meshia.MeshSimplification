@@ -870,6 +870,140 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 InvalidateTriangleAnalysisRevisionOnly();
         }
 
+        private static int EstimateMaterialSlotMaskedTriangles(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer? renderer,
+            int originalCount)
+        {
+            if (renderer == null || entry.ProtectedAreas == null || entry.ProtectedAreas.Count == 0)
+                return 0;
+            var mesh = RendererUtility.GetMesh(renderer);
+            if (mesh == null) return 0;
+
+            HashSet<int>? maskedSlots = null;
+            for (var m = 0; m < entry.ProtectedAreas.Count; m++)
+            {
+                var mask = entry.ProtectedAreas[m];
+                if (mask == null || !mask.Enabled || mask.Kind != DecimationMaskKind.MaterialSlots) continue;
+                var resolved = DecimationMasks.ResolveMaterialSlotIndices(mesh, mask, out _);
+                if (resolved.Length == 0) continue;
+                maskedSlots ??= new HashSet<int>();
+                for (var s = 0; s < resolved.Length; s++) maskedSlots.Add(resolved[s]);
+            }
+            if (maskedSlots == null) return 0;
+
+            var subCounts = DecimationMasks.GetSubMeshTriangleCounts(mesh);
+            var maskedTris = 0;
+            foreach (var s in maskedSlots)
+            {
+                if (s >= 0 && s < subCounts.Length) maskedTris += subCounts[s];
+            }
+            return Math.Min(originalCount, maskedTris);
+        }
+
+        private int EstimateEntryProtectedFloor(
+            int index,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer? renderer,
+            AllocationSnapshot snapshot,
+            int originalCount)
+        {
+            var floor = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount);
+            if (TryGetMatchingProtectionFloorProfile(index, snapshot, out var profile) &&
+                profile.MinimumTarget == 0 && profile.ProtectedFloorCount > 0)
+            {
+                floor = Math.Max(floor, Math.Min(originalCount, profile.ProtectedFloorCount));
+            }
+            return floor;
+        }
+
+        internal void RebalanceOnEntryEnabled(int enabledIndex)
+        {
+            serializedObject.ApplyModifiedProperties();
+            var target = Target;
+            var entries = target.Entries;
+            if (enabledIndex < 0 || enabledIndex >= entries.Count)
+            {
+                AdjustQuality();
+                return;
+            }
+
+            var enabledEntry = entries[enabledIndex];
+            if (!enabledEntry.Enabled || enabledEntry.Fixed || !enabledEntry.IsValid(target) ||
+                !TryGetOriginalTriangleCount(enabledEntry, false, out var enabledOriginal) ||
+                enabledOriginal <= 0)
+            {
+                AdjustQuality();
+                return;
+            }
+
+            var targetTotalCount = (int)Math.Min(int.MaxValue, Math.Max(0L,
+                (long)TargetTriangleCountProperty.intValue - target.BuildTriangleReserve));
+
+            var roleContext = AvatarProtectionPreset.CreateContext(target);
+            var snapshot = CaptureAllocations();
+            long lockedTotal = 0L;
+            long adjustableOriginalTotal = 0L;
+            double totalWeight = 0d;
+            double enabledWeight = 0d;
+            var enabledFloor = 0;
+
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!entry.IsValid(target)) continue;
+                if (!TryGetOriginalTriangleCount(entry, false, out var orig)) continue;
+
+                var isBelowFloorOverride = entry.AllowBelowProtectionFloor && !entry.DisableProtections &&
+                    !entry.Options.AllowUnsafeGeometry && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem;
+                if (!entry.Enabled || entry.Fixed || isBelowFloorOverride)
+                {
+                    TryGetSimplifiedTriangleCount(entry, false, out var currentCount);
+                    lockedTotal += Math.Max(0, currentCount);
+                    continue;
+                }
+
+                var renderer = entry.GetTargetRenderer(target);
+                var role = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, renderer, entry);
+                var floor = EstimateEntryProtectedFloor(i, entry, renderer, snapshot, orig);
+                if (i == enabledIndex) enabledFloor = floor;
+                var reducible = Math.Max(0, orig - floor);
+                adjustableOriginalTotal += orig;
+                var mult = AvatarProtectionPreset.GetReductionBudgetMultiplier(role);
+                var w = reducible * mult;
+                totalWeight += w;
+                if (i == enabledIndex) enabledWeight = w;
+            }
+
+            long adjustableBudget = Math.Max(0L, targetTotalCount - lockedTotal);
+            long totalReductionNeeded = Math.Max(0L, adjustableOriginalTotal - adjustableBudget);
+
+            if (totalReductionNeeded > 0L && totalWeight > 0d && enabledWeight > 0d)
+            {
+                var enabledReducible = Math.Max(0, enabledOriginal - enabledFloor);
+                var fairReduction = (long)Math.Round(totalReductionNeeded * (enabledWeight / totalWeight));
+                fairReduction = Math.Clamp(fairReduction, 0L, (long)enabledReducible);
+                if (fairReduction == 0L && enabledReducible > 0) fairReduction = 1L;
+
+                var fairTarget = (int)Math.Clamp((long)enabledOriginal - fairReduction, (long)enabledFloor, (long)enabledOriginal);
+                if (fairTarget != enabledEntry.TargetTriangleCount)
+                {
+                    Undo.RecordObject(target, Tr("Adjust Quality"));
+                    enabledEntry.TargetTriangleCount = fairTarget;
+                    EditorUtility.SetDirty(target);
+                    serializedObject.Update();
+                    if (AdjustQualityCore(fixedIndex: enabledIndex))
+                    {
+                        reversibleEditUndoGroups.Add(Undo.GetCurrentGroup());
+                        InvalidateTriangleAnalysis();
+                    }
+                    return;
+                }
+            }
+
+            AdjustQuality();
+        }
+
         private void AdjustQuality(int fixedIndex = -1)
         {
             if (AdjustQualityCore(fixedIndex))
@@ -895,6 +1029,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var roleContext = AvatarProtectionPreset.CreateContext(target);
             var entryRoles = new AvatarMeshRole[entries.Count];
             var entryOriginal = new int[entries.Count];
+            var entryMaterialFloor = new int[entries.Count];
             var entryValid = new bool[entries.Count];
             var entryProtectedFloor = new int[entries.Count];
             var anyBelowFloor = false;
@@ -903,9 +1038,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var entry = entries[i];
                 if (!entry.IsValid(target)) continue;
                 if (!TryGetOriginalTriangleCount(entry, false, out var originalCount)) continue;
+                var renderer = entry.GetTargetRenderer(target);
                 entryValid[i] = true;
                 entryOriginal[i] = originalCount;
-                entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, entry.GetTargetRenderer(target));
+                entryMaterialFloor[i] = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount);
+                entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, renderer, entry);
                 if (entry.AllowBelowProtectionFloor && !entry.DisableProtections &&
                     !entry.Options.AllowUnsafeGeometry && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
                 {
@@ -972,12 +1109,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             continue;
                         }
                         TryGetSimplifiedTriangleCount(entry, false, out var currentValue);
-                        if (currentValue <= 0) continue;
+                        var reducibleCapacity = Math.Max(0, currentValue - entryMaterialFloor[i]);
+                        if (reducibleCapacity <= 0) continue;
                         var mult = AvatarProtectionPreset.GetReductionBudgetMultiplier(entryRoles[i]);
-                        var w = currentValue * mult;
+                        var w = reducibleCapacity * mult;
                         if (w <= 0d) continue;
                         totalWeight += w;
-                        candidates.Add((i, currentValue, currentValue, w, mult, 0L, 0d));
+                        candidates.Add((i, currentValue, reducibleCapacity, w, mult, 0L, 0d));
                     }
                     if (totalWeight <= 0d || candidates.Count == 0) break;
 

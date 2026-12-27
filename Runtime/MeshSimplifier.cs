@@ -82,6 +82,14 @@ namespace MeshiaKai.MeshSimplification
         NativeList<float4x4> PoseSkinMatrices;
         int PoseCount;
         int PoseBoneCount;
+        NativeList<int> BlendShapeDeltaOffsets;
+        NativeList<BlendShapeSparseDelta> BlendShapeDeltaEntries;
+        NativeList<ulong> BlendShapeVertexMasks;
+        NativeList<float3> BlendShapeGuardDeltas;
+        int BlendShapeGuardShapeCount;
+        float BlendShapeDeltaScale;
+        float BlendShapeMaxDeltaDeviation;
+        float BlendShapePenaltyStrength;
 
         AllocatorManager.AllocatorHandle Allocator;
         const int MaxUvLoopDissolvePasses = 16;
@@ -97,6 +105,55 @@ namespace MeshiaKai.MeshSimplification
             for (var i = 0; i < protection.Length; i++) ProtectedVertices[i] = protection[i] ? (byte)1 : (byte)0;
         }
 
+        internal static FaQemInputs? ResolveEffectiveFaQemInputs(
+            Mesh source,
+            MeshSimplificationTarget target,
+            in MeshSimplifierOptions options,
+            FaQemInputs? faQemInputs,
+            bool useMeshUtility)
+        {
+            var normalized = FaQemInputs.Normalize(faQemInputs);
+            if (target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount || options.AllowUnsafeGeometry)
+                return normalized;
+
+            var faQem = options.FaQem.Effective;
+            var deformation = normalized?.BlendShapeDeformation;
+            if (deformation == null && faQem.PreserveFacialBlendShapes && source.blendShapeCount > 0)
+            {
+                var normalizedMaxDelta = BlendShapeDeformationData.ResolveNormalizedMaxDeltaDeviation(faQem.MaxSurfaceDeviation);
+                deformation = BlendShapeDeformationData.FromMesh(
+                    source,
+                    guardedShapeIndices: null,
+                    normalizedMaxDeltaDeviation: normalizedMaxDelta,
+                    penaltyStrength: BlendShapeDeformationData.DefaultPenaltyStrength,
+                    priorityGuardShapeIndices: null,
+                    useMeshUtility: useMeshUtility);
+                if (deformation != null && !deformation.IsEmpty)
+                {
+                    normalized = normalized != null
+                        ? normalized.WithBlendShapeDeformation(deformation)
+                        : FaQemInputs.FromBlendShapeDeformation(deformation);
+                }
+            }
+
+            if (deformation != null && !deformation.IsEmpty && faQem.MaxSurfaceDeviation > 0f)
+            {
+                var expansionLimits = deformation.BuildExpansionDeviationLimits(faQem.MaxSurfaceDeviation);
+                if (expansionLimits != null && expansionLimits.HasAnyLimit)
+                {
+                    var mergedLimits = PerVertexDeviationLimits.CombineMin(normalized?.PerVertexDeviationLimits, expansionLimits);
+                    if (!ReferenceEquals(mergedLimits, normalized?.PerVertexDeviationLimits))
+                    {
+                        normalized = normalized != null
+                            ? normalized.WithPerVertexDeviationLimits(mergedLimits)
+                            : FaQemInputs.FromPerVertexDeviationLimits(mergedLimits);
+                    }
+                }
+            }
+
+            return normalized;
+        }
+
         void SetFaQemInputs(Mesh source, MeshSimplificationTarget target, FaQemInputs? faQemInputs)
         {
             ActiveBlendShapeDeltas.Clear();
@@ -106,6 +163,14 @@ namespace MeshiaKai.MeshSimplification
             PoseSkinMatrices.Clear();
             PoseCount = 0;
             PoseBoneCount = 0;
+            BlendShapeDeltaOffsets.Clear();
+            BlendShapeDeltaEntries.Clear();
+            BlendShapeVertexMasks.Clear();
+            BlendShapeGuardDeltas.Clear();
+            BlendShapeGuardShapeCount = 0;
+            BlendShapeDeltaScale = 0f;
+            BlendShapeMaxDeltaDeviation = 0f;
+            BlendShapePenaltyStrength = 0f;
             if (ReplayFaQem || target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount) return;
             var active = faQemInputs?.ActiveBlendShapes;
             if (active != null && !active.IsEmpty)
@@ -131,6 +196,31 @@ namespace MeshiaKai.MeshSimplification
                 for (var i = 0; i < span.Length; i++) PoseSkinMatrices[i] = span[i];
                 PoseCount = poses.PoseCount;
                 PoseBoneCount = poses.BoneCount;
+            }
+            var deformation = faQemInputs?.BlendShapeDeformation;
+            if (deformation != null && !deformation.IsEmpty)
+            {
+                var offsets = deformation.VertexOffsets;
+                BlendShapeDeltaOffsets.ResizeUninitialized(offsets.Length);
+                for (var i = 0; i < offsets.Length; i++) BlendShapeDeltaOffsets[i] = offsets[i];
+
+                var entries = deformation.Entries;
+                BlendShapeDeltaEntries.ResizeUninitialized(entries.Length);
+                for (var i = 0; i < entries.Length; i++) BlendShapeDeltaEntries[i] = entries[i];
+
+                var masks = deformation.VertexShapeMasks;
+                BlendShapeVertexMasks.ResizeUninitialized(masks.Length);
+                for (var i = 0; i < masks.Length; i++) BlendShapeVertexMasks[i] = masks[i];
+
+                if (deformation.GuardShapeCount > 0)
+                {
+                    deformation.FillEffectiveGuardDeltas(source, active, BlendShapeGuardDeltas);
+                    BlendShapeGuardShapeCount = BlendShapeGuardDeltas.Length > 0 ? deformation.GuardShapeCount : 0;
+                }
+
+                BlendShapeDeltaScale = deformation.DeltaScale;
+                BlendShapeMaxDeltaDeviation = deformation.MaxDeltaDeviation;
+                BlendShapePenaltyStrength = deformation.PenaltyStrength;
             }
         }
 
@@ -259,6 +349,7 @@ namespace MeshiaKai.MeshSimplification
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, mesh.vertexCount);
             faQemInputs?.Validate(target, mesh);
+            var resolvedFaQemInputs = ResolveEffectiveFaQemInputs(mesh, target, in options, faQemInputs, useMeshUtility);
             Allocator allocator = Unity.Collections.Allocator.TempJob;
             var inputTriangleCount = mesh.GetTriangleCount();
             using var originalMeshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
@@ -274,7 +365,7 @@ namespace MeshiaKai.MeshSimplification
             try
             {
                 meshSimplifier.SetProtection(protection);
-                meshSimplifier.SetFaQemInputs(mesh, target, faQemInputs);
+                meshSimplifier.SetFaQemInputs(mesh, target, resolvedFaQemInputs);
                 pending = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
                     target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
                 pending = meshSimplifier.ScheduleSimplifyWithDiagnostics(
@@ -349,6 +440,7 @@ namespace MeshiaKai.MeshSimplification
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, mesh.vertexCount);
             faQemInputs?.Validate(target, mesh);
+            var resolvedFaQemInputs = ResolveEffectiveFaQemInputs(mesh, target, in options, faQemInputs, useMeshUtility);
             const Allocator allocator = Unity.Collections.Allocator.TempJob;
             using var original = MeshDataHelpers.AcquireReadOnlyMeshData(mesh, useMeshUtility);
             var blendShapes = BlendShapeData.GetMeshBlendShapes(mesh, allocator);
@@ -361,7 +453,7 @@ namespace MeshiaKai.MeshSimplification
             try
             {
                 simplifier.SetProtection(protection);
-                simplifier.SetFaQemInputs(mesh, target, faQemInputs);
+                simplifier.SetFaQemInputs(mesh, target, resolvedFaQemInputs);
                 pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve, false);
                 pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, pending);
                 pending = simplifier.ScheduleWriteMeshData(original[0], blendShapes, output[0], outputBlendShapes, pending);
@@ -534,7 +626,7 @@ namespace MeshiaKai.MeshSimplification
                         };
                         hasSimplifier[i] = true;
                         meshSimplifiers[i].SetProtection(protections?[i]);
-                        meshSimplifiers[i].SetFaQemInputs(mesh, target, faQemInputs?[i]);
+                        meshSimplifiers[i].SetFaQemInputs(mesh, target, ResolveEffectiveFaQemInputs(mesh, target, in options, faQemInputs?[i], useMeshUtility));
                         preserveBonesList[i] = CopyPreserveBones(preserveBorderEdgesBoneIndices, allocator);
                         var load = meshSimplifiers[i].ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[i],
                             target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
@@ -632,11 +724,13 @@ namespace MeshiaKai.MeshSimplification
                 var stage1MissIndices = new List<int>();
                 var stage1Requests = new List<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, BitArray? PreserveBones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)>();
 
+                var resolvedInputs = new FaQemInputs?[count];
                 for (var i = 0; i < count; i++)
                 {
                     var (mesh, target, options, preserve, _) = parameters[i];
                     var protection = protections?[i];
-                    var inputs = FaQemInputs.Normalize(faQemInputs?[i]);
+                    var inputs = ResolveEffectiveFaQemInputs(mesh, target, in options, faQemInputs?[i], useMeshUtility);
+                    resolvedInputs[i] = inputs;
                     var isFaQem = target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount;
                     var activeDeltaHash = isFaQem ? ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(mesh, in options, inputs?.ActiveBlendShapes) : 0UL;
 
@@ -677,7 +771,7 @@ namespace MeshiaKai.MeshSimplification
                 if (stage1Requests.Count > 0)
                 {
                     var stage1Steps = new FaQemReplayStep[]?[stage1Requests.Count];
-                    var stage1Profiles = MeasureFaQemCountsBatch(stage1Requests, recordReplay: true, replaySteps: stage1Steps, useMeshUtility: useMeshUtility);
+                    var stage1Profiles = MeasureFaQemCountsBatch(stage1Requests, recordReplay: true, replaySteps: stage1Steps, useMeshUtility: useMeshUtility, resolveFaQemInputs: false);
                     for (var m = 0; m < stage1MissIndices.Count; m++)
                     {
                         var idx = stage1MissIndices[m];
@@ -739,7 +833,7 @@ namespace MeshiaKai.MeshSimplification
                                 NativeArray<FaQemReplayStep>.Copy(replay.Steps, simplifier.FaQemReplaySteps.AsArray());
                             }
                             simplifier.SetProtection(protections?[idx]);
-                            simplifier.SetFaQemInputs(mesh, target, faQemInputs?[idx]);
+                            simplifier.SetFaQemInputs(mesh, target, resolvedInputs[idx]);
 
                             preserveBonesList[w] = CopyPreserveBones(preserve, allocator);
                             var load = simplifier.ScheduleLoadMeshData(originalMeshData, options, preserveBonesList[w],
@@ -862,7 +956,10 @@ namespace MeshiaKai.MeshSimplification
                     meshSimplifier.ReplayFaQem = true;
                     foreach (var step in replay) meshSimplifier.FaQemReplaySteps.Add(step);
                 }
-                meshSimplifier.SetFaQemInputs(mesh, target, faQemInputs);
+                var effectiveInputs = replay != null
+                    ? faQemInputs
+                    : ResolveEffectiveFaQemInputs(mesh, target, in options, faQemInputs, useMeshUtility);
+                meshSimplifier.SetFaQemInputs(mesh, target, effectiveInputs);
 
                 pending = meshSimplifier.ScheduleLoadMeshData(originalMeshData, options, nativePreserveBorderEdgesBoneIndices,
                     target.Kind != MeshSimplificationTargetKind.FaQemTriangleCount);
@@ -1023,6 +1120,14 @@ namespace MeshiaKai.MeshSimplification
             PoseSkinMatrices = new(allocator);
             PoseCount = 0;
             PoseBoneCount = 0;
+            BlendShapeDeltaOffsets = new(allocator);
+            BlendShapeDeltaEntries = new(allocator);
+            BlendShapeVertexMasks = new(allocator);
+            BlendShapeGuardDeltas = new(allocator);
+            BlendShapeGuardShapeCount = 0;
+            BlendShapeDeltaScale = 0f;
+            BlendShapeMaxDeltaDeviation = 0f;
+            BlendShapePenaltyStrength = 0f;
 
             Allocator = allocator;
 
@@ -1359,6 +1464,14 @@ namespace MeshiaKai.MeshSimplification
                 PoseSkinMatrices = PoseSkinMatrices.AsArray(),
                 PoseCount = PoseCount,
                 PoseBoneCount = PoseBoneCount,
+                BlendShapeDeltaOffsets = BlendShapeDeltaOffsets.AsArray(),
+                BlendShapeDeltaEntries = BlendShapeDeltaEntries.AsArray(),
+                BlendShapeVertexMasks = BlendShapeVertexMasks.AsArray(),
+                BlendShapeGuardDeltas = BlendShapeGuardDeltas.AsArray(),
+                BlendShapeGuardShapeCount = BlendShapeGuardShapeCount,
+                BlendShapeDeltaScale = BlendShapeDeltaScale,
+                BlendShapeMaxDeltaDeviation = BlendShapeMaxDeltaDeviation,
+                BlendShapePenaltyStrength = BlendShapePenaltyStrength,
                 VertexMerges = VertexMerges,
                 FaQemCollapseHistory = FaQemCollapseHistory,
                 FaQemAffectedFaces = FaQemAffectedFaces,
@@ -1476,6 +1589,10 @@ namespace MeshiaKai.MeshSimplification
                 VertexMaxDeviation.Dispose(inputDeps),
                 VertexImportanceWeights.Dispose(inputDeps),
                 PoseSkinMatrices.Dispose(inputDeps),
+                BlendShapeDeltaOffsets.Dispose(inputDeps),
+                BlendShapeDeltaEntries.Dispose(inputDeps),
+                BlendShapeVertexMasks.Dispose(inputDeps),
+                BlendShapeGuardDeltas.Dispose(inputDeps),
                 BlenderTraceLineage.IsCreated ? BlenderTraceLineage.Dispose(inputDeps) : inputDeps,
                 BlenderTraceRecords.IsCreated ? BlenderTraceRecords.Dispose(inputDeps) : inputDeps,
                 BlenderTraceState.IsCreated ? BlenderTraceState.Dispose(inputDeps) : inputDeps,
@@ -1527,6 +1644,10 @@ namespace MeshiaKai.MeshSimplification
             VertexMaxDeviation.Dispose();
             VertexImportanceWeights.Dispose();
             PoseSkinMatrices.Dispose();
+            BlendShapeDeltaOffsets.Dispose();
+            BlendShapeDeltaEntries.Dispose();
+            BlendShapeVertexMasks.Dispose();
+            BlendShapeGuardDeltas.Dispose();
             if (BlenderTraceLineage.IsCreated) BlenderTraceLineage.Dispose();
             if (BlenderTraceRecords.IsCreated) BlenderTraceRecords.Dispose();
             if (BlenderTraceState.IsCreated) BlenderTraceState.Dispose();

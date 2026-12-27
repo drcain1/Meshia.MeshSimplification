@@ -847,6 +847,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     if (component.RefreshEntriesIfNeeded(null))
                     {
+                        var context = AvatarProtectionPreset.CreateContext(component);
+                        for (var i = 0; i < component.Entries.Count; i++)
+                        {
+                            AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, component, component.Entries[i]);
+                        }
                         AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
                     }
                 }
@@ -899,6 +904,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     context ??= AvatarProtectionPreset.CreateContext(Target);
                     for (var i = beforeCount; i < Target.Entries.Count; i++)
                     {
+                        AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, Target, Target.Entries[i]);
                         AvatarProtectionPreset.ApplyToEntry(context, Target, Target.Entries[i], presetToApply);
                     }
                     cachedPresetDetectSettings = string.Empty;
@@ -1037,8 +1043,32 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Undo.IncrementCurrentGroup();
                 var undoGroup = Undo.GetCurrentGroup();
                 Undo.RecordObject(Target, undoLabel);
+                List<int>? previouslyDisabled = null;
+                if (level == AvatarProtectionLevel.Extreme)
+                {
+                    for (var i = 0; i < Target.Entries.Count; i++)
+                    {
+                        if (!Target.Entries[i].Enabled)
+                        {
+                            previouslyDisabled ??= new List<int>(1);
+                            previouslyDisabled.Add(i);
+                        }
+                    }
+                }
                 var summary = AvatarProtectionPreset.Apply(Target, level);
                 EditorUtility.SetDirty(Target);
+                serializedObject.Update();
+                if (level == AvatarProtectionLevel.Extreme && Target.AutoAdjustEnabled && previouslyDisabled != null)
+                {
+                    for (var i = 0; i < previouslyDisabled.Count; i++)
+                    {
+                        var idx = previouslyDisabled[i];
+                        if (idx < Target.Entries.Count && Target.Entries[idx].Enabled && !Target.Entries[idx].Fixed)
+                        {
+                            RebalanceOnEntryEnabled(idx);
+                        }
+                    }
+                }
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);
                 reversibleEditUndoGroups.Add(undoGroup);
@@ -1251,21 +1281,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 CancelPendingOutputEdit();
                 serializedObject.ApplyModifiedProperties();
+                var resetContext = AvatarProtectionPreset.CreateContext(Target);
                 var originalTriangleCount = GetTotalOriginalTriangleCount();
                 var resetTargetTriangleCount = Target.TargetTriangleCount;
-                var excludedTriangleCount = 0;
-                foreach (var entry in Target.Entries)
-                {
-                    var renderer = entry.GetTargetRenderer(Target);
-                    if (renderer != null && entry.IsValid(Target) &&
-                        !MeshiaCascadingAvatarMeshSimplifierRendererEntry.IsEnabledByDefault(renderer) &&
-                        TryGetOriginalTriangleCount(entry, false, out var triangles))
-                        excludedTriangleCount += triangles;
-                }
-                var adjustableTriangleCount = originalTriangleCount - excludedTriangleCount;
-                var quality = adjustableTriangleCount > 0
-                    ? Mathf.Clamp01((resetTargetTriangleCount - excludedTriangleCount) / (float)adjustableTriangleCount)
-                    : 1f;
 
                 Undo.IncrementCurrentGroup();
                 var undoGroup = Undo.GetCurrentGroup();
@@ -1278,10 +1296,52 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     entry.Fixed = false;
                     entry.AllowBelowProtectionFloor = false;
                     entry.ProtectionCycleBackup = default;
-                    if (entry.IsValid(Target) && entry.Enabled && TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
-                        entry.TargetTriangleCount = Mathf.Clamp((int)(entryOriginal * quality), 0, entryOriginal);
+                }
+                foreach (var entry in Target.Entries)
+                {
+                    if (entry.IsValid(Target))
+                        AvatarProtectionPreset.ApplyInitialFaceConfiguration(resetContext, Target, entry);
                 }
                 AvatarProtectionPreset.Apply(Target, AvatarProtectionLevel.Aggressive);
+
+                var excludedTriangleCount = 0;
+                var protectedFloorByEntry = new int[Target.Entries.Count];
+                for (var i = 0; i < Target.Entries.Count; i++)
+                {
+                    var entry = Target.Entries[i];
+                    if (!entry.IsValid(Target) || !TryGetOriginalTriangleCount(entry, false, out var triangles))
+                        continue;
+                    if (!entry.Enabled)
+                    {
+                        excludedTriangleCount += triangles;
+                    }
+                    else
+                    {
+                        var maskedFloor = EstimateMaterialSlotMaskedTriangles(entry, entry.GetTargetRenderer(Target), triangles);
+                        protectedFloorByEntry[i] = maskedFloor;
+                        excludedTriangleCount += maskedFloor;
+                    }
+                }
+                var adjustableTriangleCount = Math.Max(0, originalTriangleCount - excludedTriangleCount);
+                var quality = adjustableTriangleCount > 0
+                    ? Mathf.Clamp01((resetTargetTriangleCount - excludedTriangleCount) / (float)adjustableTriangleCount)
+                    : 1f;
+                for (var i = 0; i < Target.Entries.Count; i++)
+                {
+                    var entry = Target.Entries[i];
+                    if (!entry.IsValid(Target) || !TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
+                        continue;
+                    if (entry.Enabled)
+                    {
+                        var floor = protectedFloorByEntry[i];
+                        var reducible = Math.Max(0, entryOriginal - floor);
+                        entry.TargetTriangleCount = Mathf.Clamp(floor + (int)(reducible * quality), floor, entryOriginal);
+                    }
+                    else
+                    {
+                        entry.TargetTriangleCount = entryOriginal;
+                    }
+                }
                 EditorUtility.SetDirty(Target);
                 Undo.FlushUndoRecordObjects();
                 Undo.CollapseUndoOperations(undoGroup);

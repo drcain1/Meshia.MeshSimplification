@@ -98,8 +98,8 @@ namespace MeshiaKai.MeshSimplification
             var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 0 };
             ValidateFaQemTarget(target, options);
             protection?.Validate(target, source.vertexCount);
-            var normalizedInputs = FaQemInputs.Normalize(faQemInputs);
-            normalizedInputs?.Validate(target, source);
+            faQemInputs?.Validate(target, source);
+            var normalizedInputs = ResolveEffectiveFaQemInputs(source, target, in options, faQemInputs, useMeshUtility);
             var deltaHash = ActiveBlendShapeWeights.ComputeReplayBlendShapeDeltaHash(source, in options, normalizedInputs?.ActiveBlendShapes);
             var key = new FaQemReplayCache.Key(MeshContentFingerprint.Compute(source, useMeshUtility), in options, preserved, protection, normalizedInputs, deltaHash);
             if (FaQemReplayCache.TryGet(key, out var cached))
@@ -107,7 +107,7 @@ namespace MeshiaKai.MeshSimplification
                 cancellationToken.ThrowIfCancellationRequested();
                 return new FaQemReplay(source, options, preserved, cached.Steps, cached.Counts, protection, useMeshUtility, normalizedInputs);
             }
-            using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection, useMeshUtility, normalizedInputs);
+            using var measurement = new FaQemCountMeasurement(source, 0, options, preserved, true, protection, useMeshUtility, normalizedInputs, resolveFaQemInputs: false);
             while (!measurement.Pending.IsCompleted) await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
             var steps = measurement.CompleteReplay();

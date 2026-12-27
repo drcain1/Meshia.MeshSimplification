@@ -974,8 +974,8 @@ msgstr "Change mesh triangle count"
 msgid "Apply Extreme Preset"
 msgstr "Apply Extreme Preset"
 
-msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
-msgstr "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Check shapes and clothing edges after applying. Keeps algorithms, targets, exclusions, and locks. Supports Undo."
+msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Also enables FA-QEM face meshes with experimental facial blendshape protection (and rebalances when Auto Adjust is on). Check shapes, blinks, visemes, and clothing edges after applying. Keeps algorithms, locks, and other exclusions. Supports Undo."
+msgstr "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Also enables FA-QEM face meshes with experimental facial blendshape protection (and rebalances when Auto Adjust is on). Check shapes, blinks, visemes, and clothing edges after applying. Keeps algorithms, locks, and other exclusions. Supports Undo."
 
 msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection."
 msgstr "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection."
@@ -1636,3 +1636,27 @@ msgstr "Preserve Hair Strands"
 
 msgid "Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored, prevents strand breaking, welds hair creases and folds cleanly, and prioritizes visible and thin strands."
 msgstr "Optimizes FA-QEM for hair cards and thin strands: keeps pointed tips anchored, prevents strand breaking, welds hair creases and folds cleanly, and prioritizes visible and thin strands."
+
+msgid "Preserve Facial BlendShapes (Experimental)"
+msgstr "Preserve Facial BlendShapes (Experimental)"
+
+msgid "Experimental: protects animated facial blendshapes, visemes, and eyelids during FA-QEM simplification so expressions deform cleanly. Check blinks, visemes, and facial expressions after enabling."
+msgstr "Experimental: protects animated facial blendshapes, visemes, and eyelids during FA-QEM simplification so expressions deform cleanly. Check blinks, visemes, and facial expressions after enabling."
+
+msgid "Experimental: Direct face mesh decimation is enabled without masking face material slots. Check blinks, visemes, and facial expressions in preview or play mode."
+msgstr "Experimental: Direct face mesh decimation is enabled without masking face material slots. Check blinks, visemes, and facial expressions in preview or play mode."
+
+msgid "Mixed face mesh detected. Mask the face material slots to simplify only attached hair/accessories."
+msgstr "Mixed face mesh detected. Mask the face material slots to simplify only attached hair/accessories."
+
+msgid "Protect Face Slots"
+msgstr "Protect Face Slots"
+
+msgid "Protect face material slots"
+msgstr "Protect face material slots"
+
+msgid "Facial blendshape protection"
+msgstr "Facial blendshape protection"
+
+msgid "Facial blendshape protection (Experimental) is enabled."
+msgstr "Facial blendshape protection (Experimental) is enabled."

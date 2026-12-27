@@ -19,6 +19,11 @@
     </ui:VisualElement>
     <ui:DropdownField label="Algorithm" name="AlgorithmField" style="display: none;" />
     <ui:Button text="Preview UVs" name="PreviewUvsButton" tooltip="Compare this renderer's original and simplified UV layout." style="display: none;" />
+    <ui:VisualElement name="ProtectFaceSlotsRow" style="display: none; flex-direction: row; align-items: center; margin-top: 2px; margin-bottom: 2px;">
+        <ui:HelpBox name="ProtectFaceSlotsHelpBox" message-type="Info" text="Mixed face mesh detected. Mask the face material slots to simplify only attached hair/accessories." style="flex-grow: 1; margin-right: 4px;" />
+        <ui:Button text="Protect Face Slots" name="ProtectFaceSlotsButton" style="flex-shrink: 0;" />
+    </ui:VisualElement>
+    <ui:HelpBox name="PureFaceExperimentalHelpBox" message-type="Info" text="Experimental: Direct face mesh decimation is enabled without masking face material slots. Check blinks, visemes, and facial expressions in preview or play mode." style="display: none;" />
     <uie:PropertyField label="Protected areas" binding-path="ProtectedAreas" name="ProtectedAreasField" style="display: none;" />
     <uie:PropertyField label="Options" binding-path="Options" name="OptionsField" style="display: none;" />
     <ui:VisualElement name="PreserveBorderEdgesBonesRow" style="display: none; flex-direction: row; align-items: center; margin-top: 2px; margin-bottom: 2px;">

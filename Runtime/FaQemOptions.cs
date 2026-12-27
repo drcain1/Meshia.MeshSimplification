@@ -50,6 +50,12 @@ namespace MeshiaKai.MeshSimplification
         /// and applies per-vertex visibility and strand-width importance weights when supplied.
         /// </summary>
         public bool PreserveHairStrands;
+        /// <summary>
+        /// Protects facial and animated blendshape deformations during FA-QEM simplification:
+        /// bounds per-edge and cumulative blendshape delta divergence, scales rest-pose deviation
+        /// limits on rest-shrunk overlays, and guards representative facial shapes against triangle flips.
+        /// </summary>
+        public bool PreserveFacialBlendShapes;
         /// <summary>Minimum dot product of a surviving face's normals before and after a collapse.</summary>
         [Range(0, 1)] public float MinNormalDot;
         /// <summary>Maximum sampled distance from the original surface, as a fraction of the mesh bounds diagonal. Zero disables this guard.</summary>
@@ -101,6 +107,7 @@ namespace MeshiaKai.MeshSimplification
                    a.PreserveAttributeSeams == b.PreserveAttributeSeams &&
                    a.AllowWeldedSeamCollapse == b.AllowWeldedSeamCollapse &&
                    a.PreserveHairStrands == b.PreserveHairStrands &&
+                   a.PreserveFacialBlendShapes == b.PreserveFacialBlendShapes &&
                    a.MinNormalDot == b.MinNormalDot &&
                    a.MaxSurfaceDeviation == b.MaxSurfaceDeviation && a.ExperimentalUvWeight == b.ExperimentalUvWeight &&
                    a.ExperimentalUvEnabled == b.ExperimentalUvEnabled && a.ExperimentalJointUv == b.ExperimentalJointUv &&
@@ -114,7 +121,7 @@ namespace MeshiaKai.MeshSimplification
         {
             var a = Effective;
             return HashCode.Combine(
-                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse, a.AllowRelaxedFallback, a.PreserveHairStrands),
+                HashCode.Combine(a.PlaneAreaWeight, a.BoundaryWeight, a.NormalWeight, a.AreaWeight, a.AllowWeldedSeamCollapse, a.AllowRelaxedFallback, a.PreserveHairStrands, a.PreserveFacialBlendShapes),
                 a.UseInverseAreaWeighting, a.PreserveAttributeSeams, a.MinNormalDot, a.MaxSurfaceDeviation, a.ExperimentalUvWeight, a.ExperimentalUvEnabled, a.ExperimentalJointUv);
         }
     }

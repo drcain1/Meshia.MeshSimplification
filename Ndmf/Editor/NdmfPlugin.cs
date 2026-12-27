@@ -490,6 +490,28 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                         work.FaQemInputs = FaQemInputs.Normalize(
                                             (work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty).WithPerVertexDeviationLimits(mergedLimits));
                                     }
+
+                                    if (FaceBlendShapeProtection.ShouldApply(work.Options))
+                                    {
+                                        var faceResult = FaceBlendShapeProtection.Calculate(
+                                            context.AvatarRootObject, work.Renderer, work.Source, work.Options,
+                                            work.FaQemInputs?.ActiveBlendShapes);
+                                        if (!faceResult.IsEmpty)
+                                        {
+                                            var currentInputs = work.FaQemInputs ?? MeshSimplification.FaQemInputs.Empty;
+                                            if (faceResult.ExpansionLimits != null)
+                                            {
+                                                var mergedLimits = PerVertexDeviationLimits.CombineMin(
+                                                    currentInputs.PerVertexDeviationLimits, faceResult.ExpansionLimits);
+                                                currentInputs = currentInputs.WithPerVertexDeviationLimits(mergedLimits);
+                                            }
+                                            if (faceResult.Deformation != null)
+                                            {
+                                                currentInputs = currentInputs.WithBlendShapeDeformation(faceResult.Deformation);
+                                            }
+                                            work.FaQemInputs = FaQemInputs.Normalize(currentInputs);
+                                        }
+                                    }
                                 }
                             }
                             var anyHairStrands = false;

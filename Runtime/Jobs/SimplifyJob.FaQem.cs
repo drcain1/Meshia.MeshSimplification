@@ -33,6 +33,14 @@ namespace MeshiaKai.MeshSimplification
         [ReadOnly] public NativeArray<float4x4> PoseSkinMatrices;
         public int PoseCount;
         public int PoseBoneCount;
+        [ReadOnly] public NativeArray<int> BlendShapeDeltaOffsets;
+        [ReadOnly] public NativeArray<BlendShapeSparseDelta> BlendShapeDeltaEntries;
+        [ReadOnly] public NativeArray<ulong> BlendShapeVertexMasks;
+        [ReadOnly] public NativeArray<float3> BlendShapeGuardDeltas;
+        public int BlendShapeGuardShapeCount;
+        public float BlendShapeDeltaScale;
+        public float BlendShapeMaxDeltaDeviation;
+        public float BlendShapePenaltyStrength;
         readonly bool IsExplicitlyProtected(int vertex) => ProtectedVertices.Length != 0 && ProtectedVertices[vertex] != 0;
 
         const byte FaQemDeformableDegenerateVertex = 2;
@@ -68,6 +76,28 @@ namespace MeshiaKai.MeshSimplification
         // bone segments retain identical geometry-to-UV/skinning balance.
         const double FaQemPoseWeight = 0.5d;
 
+        struct FaQemBlendShapeGuard
+        {
+            public NativeArray<int> Offsets;
+            public NativeArray<BlendShapeSparseDelta> Entries;
+            public NativeArray<ulong> Masks;
+            public NativeArray<float> ClusterError;
+            public NativeArray<float> RefDrift;
+            public NativeArray<float3> GuardDeltas;
+            public int GuardShapeCount;
+            public int VertexCount;
+            public float DeltaScale;
+            public float MaxDeltaDeviation;
+            public float PenaltyStrength;
+            public readonly bool HasDeltaGuard =>
+                VertexCount > 0 && Offsets.Length == VertexCount + 1 && Entries.Length > 0 &&
+                Masks.Length == VertexCount && ClusterError.Length == VertexCount && RefDrift.Length == VertexCount &&
+                MaxDeltaDeviation > 0f && DeltaScale > 0f;
+            public readonly bool HasGuardShapes =>
+                VertexCount > 0 && GuardShapeCount > 0 && GuardDeltas.Length == GuardShapeCount * VertexCount;
+            public readonly bool Active => HasDeltaGuard || HasGuardShapes;
+        }
+
         // Per-pass FA-QEM mode configuration (hair-strand preservation and relaxed fallback stages).
         struct FaQemMode
         {
@@ -89,6 +119,7 @@ namespace MeshiaKai.MeshSimplification
             public FaQemBoundaryAreaCache AreaCache;
             public bool SkipInterpolatedUvValidation;
             public bool SkipDisplayedShapeFlipGuard;
+            public FaQemBlendShapeGuard BlendShapeGuard;
         }
 
         readonly bool ShouldValidateInterpolatedUv(FaQemOptions settings, in FaQemMode mode) =>
@@ -512,6 +543,33 @@ namespace MeshiaKai.MeshSimplification
             using var affectedVertices = new NativeHashSet<int>(64, Allocator.Temp);
             using var affectedTwinSync = new NativeList<int>(64, Allocator.Temp);
             using var affectedEdges = new NativeHashSet<int2>(384, Allocator.Temp);
+            var hasBlendShapeDeltaGuard = !Options.AllowUnsafeGeometry &&
+                BlendShapeDeltaOffsets.Length == VertexPositionBuffer.Length + 1 &&
+                BlendShapeDeltaEntries.Length > 0 &&
+                BlendShapeVertexMasks.Length == VertexPositionBuffer.Length &&
+                BlendShapeMaxDeltaDeviation > 0f &&
+                BlendShapeDeltaScale > 0f;
+            var hasBlendShapeGuardShapes = !Options.AllowUnsafeGeometry &&
+                BlendShapeGuardShapeCount > 0 &&
+                BlendShapeGuardDeltas.Length == BlendShapeGuardShapeCount * VertexPositionBuffer.Length;
+            using var bsClusterError = new NativeArray<float>(hasBlendShapeDeltaGuard ? VertexPositionBuffer.Length : 0, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var bsRefDrift = new NativeArray<float>(hasBlendShapeDeltaGuard ? VertexPositionBuffer.Length : 0, Allocator.Temp, NativeArrayOptions.ClearMemory);
+            using var bsGuardDeltas = new NativeArray<float3>(hasBlendShapeGuardShapes ? BlendShapeGuardDeltas.Length : 0, Allocator.Temp);
+            if (hasBlendShapeGuardShapes) bsGuardDeltas.CopyFrom(BlendShapeGuardDeltas);
+            var blendShapeGuard = new FaQemBlendShapeGuard
+            {
+                Offsets = BlendShapeDeltaOffsets,
+                Entries = BlendShapeDeltaEntries,
+                Masks = BlendShapeVertexMasks,
+                ClusterError = bsClusterError,
+                RefDrift = bsRefDrift,
+                GuardDeltas = bsGuardDeltas,
+                GuardShapeCount = hasBlendShapeGuardShapes ? BlendShapeGuardShapeCount : 0,
+                VertexCount = VertexPositionBuffer.Length,
+                DeltaScale = BlendShapeDeltaScale,
+                MaxDeltaDeviation = BlendShapeMaxDeltaDeviation,
+                PenaltyStrength = BlendShapePenaltyStrength,
+            };
             var useAreaCache = !UseDirectBoundaryAreaCost && !hairMode && settings.AreaWeight > 0d && !Options.PreserveBorderEdges;
             using var areaCache = useAreaCache
                 ? CreateFaQemBoundaryAreaCache(center, scale)
@@ -534,6 +592,7 @@ namespace MeshiaKai.MeshSimplification
                 HairBoundaryMaxErrorSq = hasHairSurfaceBound ? (double)settings.MaxSurfaceDeviation * (double)settings.MaxSurfaceDeviation : 0d,
                 HasAreaCache = useAreaCache,
                 AreaCache = areaCache,
+                BlendShapeGuard = blendShapeGuard,
             };
             BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, localMaxDeviation, in thinShell, in seamGroups, center, scale, settings, envelope, in thinShellWorkspace, in stage1Mode);
             var changedUv = false;
@@ -613,6 +672,7 @@ namespace MeshiaKai.MeshSimplification
                     ImportanceWeights = importanceWeights,
                     HasAreaCache = useAreaCache,
                     AreaCache = areaCache,
+                    BlendShapeGuard = blendShapeGuard,
                 };
 
                 queue.Clear();
@@ -692,6 +752,7 @@ namespace MeshiaKai.MeshSimplification
                         EffectiveUvWeight = hairMode ? openSettings.ExperimentalUvWeight * FaQemHairUvWeightScale : openSettings.ExperimentalUvWeight,
                         HasImportanceWeights = hasImportanceWeights,
                         ImportanceWeights = importanceWeights,
+                        BlendShapeGuard = blendShapeGuard,
                     };
 
                     var canDrainOpenGuards =
@@ -939,6 +1000,17 @@ namespace MeshiaKai.MeshSimplification
                             localMaxDeviation.ElementAt(pairStay) = math.min(localMaxDeviation[pairStay], localMaxDeviation[pairMove]);
                         if (checkUnpairedThinShell && useThinShell && thinShell.UnpairedThickness.IsCreated)
                             thinShell.UnpairedThickness.ElementAt(pairStay) = math.min(thinShell.UnpairedThickness[pairStay], thinShell.UnpairedThickness[pairMove]);
+                        if (mode.BlendShapeGuard.Active)
+                        {
+                            float pairBsErr = 0f, pairBsDrift = 0f;
+                            if (mode.BlendShapeGuard.HasDeltaGuard)
+                            {
+                                TryEvaluateFaQemBlendShapeDeltaError(
+                                    pairStay, pairMove, pairPos, preserveAttrs, in mode.BlendShapeGuard,
+                                    enforceLimit: false, out pairBsErr, out pairBsDrift);
+                            }
+                            CommitFaQemBlendShapeMerge(pairStay, pairMove, pairPos, preserveAttrs, in mode.BlendShapeGuard, pairBsErr, pairBsDrift);
+                        }
                         if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, pairMove);
                         ApplyMerge(new VertexMerge
                         {
@@ -1008,7 +1080,13 @@ namespace MeshiaKai.MeshSimplification
                     (checkUnpairedThinShell && !candidate.HasFollower && !Options.AllowUnsafeGeometry &&
                         WillFaQemUnpairedThinShellCross(candidate.A, candidate.B, candidate.Position, center, scale, envelope, in thinShell))) continue;
 
+                float bsClusterErr = 0f, bsRefDrift = 0f;
+                if (mode.BlendShapeGuard.HasDeltaGuard &&
+                    !IsFaQemBlendShapeCollapseValid(candidate.A, candidate.B, candidate.Position, preserveSurvivorAttributes: false, in mode, pairWeight: 1d, out _, out bsClusterErr, out bsRefDrift))
+                    continue;
+
                 FaQemCandidate followerCandidate = default;
+                float followerBsClusterErr = 0f, followerBsRefDrift = 0f;
                 if (candidate.HasFollower)
                 {
                     if (!useThinShell || IsDiscardedVertex(candidate.FollowerA) || IsDiscardedVertex(candidate.FollowerB) ||
@@ -1021,6 +1099,9 @@ namespace MeshiaKai.MeshSimplification
                         (ProtectedVertices.Length != 0 && WouldPairDiscardExplicitlyProtectedVertex(candidate.A, candidate.B, candidate.FollowerA, candidate.FollowerB)) ||
                         ((validateInterpolatedUv || checkFiniteInterpolatedUv) && !IsInterpolatedUvAllowed(candidate.FollowerA, candidate.FollowerB, PredictFaQemWrittenUv(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition), validateInterpolatedUv, checkFiniteInterpolatedUv)) ||
                         !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
+                    if (mode.BlendShapeGuard.HasDeltaGuard &&
+                        !IsFaQemBlendShapeCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, preserveSurvivorAttributes: false, in mode, pairWeight: 1d, out _, out followerBsClusterErr, out followerBsRefDrift))
+                        continue;
                     followerCandidate = new FaQemCandidate
                     {
                         A = candidate.FollowerA, B = candidate.FollowerB,
@@ -1065,6 +1146,8 @@ namespace MeshiaKai.MeshSimplification
                 affectedVertices.Clear();
                 CollectFaQemStarVertices(survivor, affectedVertices);
                 CollectFaQemStarVertices(removed, affectedVertices);
+                if (mode.BlendShapeGuard.Active)
+                    CommitFaQemBlendShapeMerge(survivor, removed, candidate.Position, preserveSurvivorAttributes: false, in mode.BlendShapeGuard, bsClusterErr, bsRefDrift);
                 if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, removed);
                 ApplyMerge(new VertexMerge
                 {
@@ -1199,6 +1282,8 @@ namespace MeshiaKai.MeshSimplification
                         localMaxDeviation.ElementAt(fSurvivor) = math.min(localMaxDeviation[fSurvivor], localMaxDeviation[fRemoved]);
                     CollectFaQemStarVertices(fSurvivor, affectedVertices);
                     CollectFaQemStarVertices(fRemoved, affectedVertices);
+                    if (mode.BlendShapeGuard.Active)
+                        CommitFaQemBlendShapeMerge(fSurvivor, fRemoved, followerCandidate.Position, preserveSurvivorAttributes: false, in mode.BlendShapeGuard, followerBsClusterErr, followerBsRefDrift);
                     if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, fRemoved);
                     ApplyMerge(new VertexMerge
                     {
@@ -2077,9 +2162,16 @@ namespace MeshiaKai.MeshSimplification
                 }
             }
             var relaxSkinningLimits = mode.RelaxStage == FaQemRelaxSoft || mode.RelaxStage == FaQemRelaxOpenBorders;
+            var followerPairWeight = GetPairImportanceWeight(followerA, followerB, in mode);
             if (!IsSkinningCollapseValid(followerA, followerB, followerWorld, out var skinningPenalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) return false;
             if (Options.SkinningProtection.Enabled)
-                cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty * GetPairImportanceWeight(followerA, followerB, in mode);
+                cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty * followerPairWeight;
+            if (mode.BlendShapeGuard.HasDeltaGuard)
+            {
+                if (!IsFaQemBlendShapeCollapseValid(followerA, followerB, followerWorld, preserveSurvivorAttributes: false, in mode, followerPairWeight, out var bsPenalty, out _, out _))
+                    return false;
+                cost += bsPenalty;
+            }
             if (!math.isfinite(cost)) return false;
             var followerCandidate = new FaQemCandidate
             {
@@ -2170,6 +2262,12 @@ namespace MeshiaKai.MeshSimplification
                 if (!IsSkinningCollapseValid(q, p, stayWorld, out var skinPenalty, (float)scale, preserveVertexAAttributes: true, relaxSkinningLimits: relaxSkinningLimits)) return false;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinPenalty * skinPenalty * pairWeight;
+                if (mode.BlendShapeGuard.HasDeltaGuard)
+                {
+                    if (!IsFaQemBlendShapeCollapseValid(q, p, stayWorld, preserveSurvivorAttributes: true, in mode, pairWeight, out var bsPenalty, out _, out _))
+                        return false;
+                    cost += bsPenalty;
+                }
                 if (!math.isfinite(cost)) return false;
 
                 var pairCand = new FaQemCandidate
@@ -2293,6 +2391,12 @@ namespace MeshiaKai.MeshSimplification
                 if (!IsSkinningCollapseValid(a, b, world, out var skinPenalty, (float)scale, preserveVertexAAttributes: false, relaxSkinningLimits: relaxSkinningLimits)) return false;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinPenalty * skinPenalty * pairWeight;
+                if (mode.BlendShapeGuard.HasDeltaGuard)
+                {
+                    if (!IsFaQemBlendShapeCollapseValid(a, b, world, preserveSurvivorAttributes: false, in mode, pairWeight, out var bsPenalty, out _, out _))
+                        return false;
+                    cost += bsPenalty;
+                }
                 if (!math.isfinite(cost)) return false;
 
                 var pairCand = new FaQemCandidate
@@ -2485,13 +2589,16 @@ namespace MeshiaKai.MeshSimplification
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
             var validateInterpolatedUv = ShouldValidateInterpolatedUv(settings, in mode);
             var checkFiniteInterpolatedUv = ShouldCheckFiniteInterpolatedUv(settings, in mode);
-            var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || relaxStage == FaQemRelaxSoft || relaxStage == FaQemRelaxOpenBorders || mode.HairMode;
+            var hasBlendShapeEdgeActivity = mode.BlendShapeGuard.HasDeltaGuard &&
+                ((mode.BlendShapeGuard.Masks[edge.x] | mode.BlendShapeGuard.Masks[edge.y]) != 0UL ||
+                 (isPaired && (mode.BlendShapeGuard.Masks[followerA] | mode.BlendShapeGuard.Masks[followerB]) != 0UL));
+            var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || mode.BlendShapeGuard.Active || relaxStage == FaQemRelaxSoft || relaxStage == FaQemRelaxOpenBorders || mode.HairMode;
             var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || validateInterpolatedUv || isPaired || relaxStage == FaQemRelaxHard ? 4 : 1);
             var pairWeight = GetPairImportanceWeight(edge.x, edge.y, in mode);
             // Keep the paper's optimal placement when valid. If the optional
             // envelope or UV foldover guard rejects it, try endpoints and midpoint before giving up.
-            // When an active displayed shape is present, evaluate all allowed placements
-            // so the displayed curvature can guide endpoint/midpoint preference.
+            // When an active displayed shape or blendshape deformation guard is active on this edge,
+            // evaluate all allowed placements so deformation fidelity can guide endpoint/midpoint preference.
             for (var attempt = 0; attempt < attemptCount; attempt++)
             {
                 var position = attempt == 0 ? optimal : attempt == 1 ? a : attempt == 2 ? b : (a + b) * 0.5d;
@@ -2516,6 +2623,12 @@ namespace MeshiaKai.MeshSimplification
                 if (!IsSkinningCollapseValid(edge.x, edge.y, world, out var skinningPenalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
                 if (Options.SkinningProtection.Enabled)
                     cost += Options.SkinningProtection.Strength * skinningPenalty * skinningPenalty * pairWeight;
+                if (mode.BlendShapeGuard.HasDeltaGuard)
+                {
+                    if (!IsFaQemBlendShapeCollapseValid(edge.x, edge.y, world, preserveSurvivorAttributes: false, in mode, pairWeight, out var bsPenalty, out _, out _))
+                        continue;
+                    cost += bsPenalty;
+                }
                 if (!math.isfinite(cost)) continue;
                 var masterCost = math.max(0d, cost);
                 // Exact lower-bound pruning before expensive BVH / follower validation:
@@ -2548,7 +2661,7 @@ namespace MeshiaKai.MeshSimplification
                     candidate.Cost = 0.5d * (masterCost + followerCost);
                 }
                 if (candidate.Cost < best.Cost) best = candidate;
-                if (attempt == 0 && !displayed.HasAnyExtraShape && !mode.HairMode && relaxStage < FaQemRelaxOpenBorders) break;
+                if (attempt == 0 && !displayed.HasAnyExtraShape && !hasBlendShapeEdgeActivity && !mode.HairMode && relaxStage < FaQemRelaxOpenBorders) break;
             }
             var canJointUv = !pinToSurvivor && settings.ExperimentalJointUv && uvQuadrics.Length != 0 &&
                 (mode.IgnoreBorderPreservation || (!PreservedVertexPredicator.IsPreserved(edge.x) && !PreservedVertexPredicator.IsPreserved(edge.y)));
@@ -2569,7 +2682,13 @@ namespace MeshiaKai.MeshSimplification
                         mode.EffectiveUvWeight * math.max(0d, uvCost);
                     if (!mode.UsePerpendicularBorders && settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                         cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, jointPosition, center, scale, in mode);
-                    if (math.isfinite(uvCost) && uvCost >= GetMinAllowedUvError(in mode, pairWeight) &&
+                    var bsOk = true;
+                    if (mode.BlendShapeGuard.HasDeltaGuard)
+                    {
+                        bsOk = IsFaQemBlendShapeCollapseValid(edge.x, edge.y, world, preserveSurvivorAttributes: false, in mode, pairWeight, out var bsPenalty, out _, out _);
+                        if (bsOk) cost += bsPenalty;
+                    }
+                    if (bsOk && math.isfinite(uvCost) && uvCost >= GetMinAllowedUvError(in mode, pairWeight) &&
                         IsSkinningCollapseValid(edge.x, edge.y, world, out var penalty, (float)scale, relaxSkinningLimits: relaxSkinningLimits))
                     {
                         if (Options.SkinningProtection.Enabled) cost += Options.SkinningProtection.Strength * penalty * penalty * pairWeight;
@@ -3481,7 +3600,387 @@ namespace MeshiaKai.MeshSimplification
             {
                 return false;
             }
+            if (mode.RelaxStage == FaQemRelaxNone && mode.BlendShapeGuard.HasGuardShapes &&
+                WillFaQemGuardShapesFlip(candidate.A, candidate.B, candidate.Position, in displayed, in mode.BlendShapeGuard, scale, preserveSurvivorAttributes))
+            {
+                return false;
+            }
             return true;
+        }
+
+        readonly bool IsFaQemBlendShapeCollapseValid(
+            int a,
+            int b,
+            float3 mergeWorld,
+            bool preserveSurvivorAttributes,
+            in FaQemMode mode,
+            double pairWeight,
+            out double penalty,
+            out float newClusterError,
+            out float newRefDrift)
+        {
+            penalty = 0d;
+            newClusterError = 0f;
+            newRefDrift = 0f;
+            if (Options.AllowUnsafeGeometry || mode.RelaxStage >= FaQemRelaxHard || !mode.BlendShapeGuard.HasDeltaGuard)
+                return true;
+
+            var enforceLimit = mode.RelaxStage == FaQemRelaxNone;
+            if (!TryEvaluateFaQemBlendShapeDeltaError(
+                    a, b, mergeWorld, preserveSurvivorAttributes, in mode.BlendShapeGuard,
+                    enforceLimit, out newClusterError, out newRefDrift))
+            {
+                return false;
+            }
+
+            if (newClusterError > 0f && mode.BlendShapeGuard.PenaltyStrength > 0f)
+            {
+                var ratio = (double)newClusterError / (double)mode.BlendShapeGuard.MaxDeltaDeviation;
+                penalty = (double)mode.BlendShapeGuard.PenaltyStrength * ratio * ratio * pairWeight;
+            }
+            return true;
+        }
+
+        readonly bool TryEvaluateFaQemBlendShapeDeltaError(
+            int a,
+            int b,
+            float3 mergeWorld,
+            bool preserveSurvivorAttributes,
+            in FaQemBlendShapeGuard guard,
+            bool enforceLimit,
+            out float newClusterError,
+            out float newRefDrift)
+        {
+            var errA = guard.ClusterError[a];
+            var errB = guard.ClusterError[b];
+            var driftA = guard.RefDrift[a];
+            var driftB = guard.RefDrift[b];
+            var maxDev = guard.MaxDeltaDeviation;
+
+            if (!preserveSurvivorAttributes && !UseBlenderDecimate && Options.UseBarycentricCoordinateInterpolation &&
+                TryFindSharedTriangleBarycentric(a, b, mergeWorld, out var tri, out var bary))
+            {
+                var c = tri.x != a && tri.x != b ? tri.x : tri.y != a && tri.y != b ? tri.y : tri.z;
+                var wA = tri.x == a ? bary.x : tri.y == a ? bary.y : bary.z;
+                var wB = tri.x == b ? bary.x : tri.y == b ? bary.y : bary.z;
+                var wC = tri.x == c ? bary.x : tri.y == c ? bary.y : bary.z;
+                var absA = math.abs(wA);
+                var absB = math.abs(wB);
+                var absC = math.abs(wC);
+                var driftC = guard.RefDrift[c];
+                var liveAB = ComputeMaxRefDeltaDiff(a, b, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftA + driftB;
+                var liveAC = absC > 1e-6f ? ComputeMaxRefDeltaDiff(a, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftA + driftC : 0f;
+                var liveBC = absC > 1e-6f ? ComputeMaxRefDeltaDiff(b, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftB + driftC : 0f;
+                var shiftA = absB * liveAB + absC * liveAC;
+                var shiftB = absA * liveAB + absC * liveBC;
+                newClusterError = math.max(errA + shiftA, errB + shiftB);
+                newRefDrift = driftA + shiftA;
+                return !enforceLimit || newClusterError <= maxDev;
+            }
+
+            var t = preserveSurvivorAttributes ? 0f : ComputeLerpFactor(a, b, mergeWorld);
+            var oneMinusT = 1f - t;
+            var driftAB = driftA + driftB;
+            var earlyExit = float.PositiveInfinity;
+            if (enforceLimit)
+            {
+                if (errA + t * driftAB > maxDev || errB + oneMinusT * driftAB > maxDev)
+                {
+                    newClusterError = math.max(errA + t * driftAB, errB + oneMinusT * driftAB);
+                    newRefDrift = driftA + t * driftAB;
+                    return false;
+                }
+                var limitA = t > 1e-6f ? (maxDev - errA) / t - driftAB : float.PositiveInfinity;
+                var limitB = oneMinusT > 1e-6f ? (maxDev - errB) / oneMinusT - driftAB : float.PositiveInfinity;
+                var rawLimit = math.min(limitA, limitB);
+                if (rawLimit < float.PositiveInfinity)
+                    earlyExit = math.max(0f, rawLimit * 1.0001f);
+            }
+
+            var refDiff = ComputeMaxRefDeltaDiff(a, b, in guard, earlyExit, errA, errB, t, oneMinusT, driftAB, maxDev, enforceLimit, out var exceededLimit);
+            var liveDiff = refDiff + driftAB;
+            newClusterError = math.max(errA + t * liveDiff, errB + oneMinusT * liveDiff);
+            newRefDrift = driftA + t * liveDiff;
+            return !enforceLimit || (!exceededLimit && newClusterError <= maxDev);
+        }
+
+        static float ComputeMaxRefDeltaDiff(
+            int a,
+            int b,
+            in FaQemBlendShapeGuard guard,
+            float earlyExitThreshold,
+            float errA,
+            float errB,
+            float t,
+            float oneMinusT,
+            float driftAB,
+            float maxDev,
+            bool enforceLimit,
+            out bool exceededLimit)
+        {
+            exceededLimit = false;
+            var maskA = guard.Masks[a];
+            var maskB = guard.Masks[b];
+            if ((maskA | maskB) == 0UL) return 0f;
+
+            var startA = guard.Offsets[a];
+            var endA = guard.Offsets[a + 1];
+            var startB = guard.Offsets[b];
+            var endB = guard.Offsets[b + 1];
+            if (startA == endA && startB == endB) return 0f;
+
+            var entries = guard.Entries;
+            var scale = (double)guard.DeltaScale;
+            var earlyExitQuantSq = !enforceLimit || float.IsPositiveInfinity(earlyExitThreshold)
+                ? double.PositiveInfinity
+                : ((double)earlyExitThreshold / scale) * ((double)earlyExitThreshold / scale);
+
+            var maxQuantSq = 0d;
+            var ia = startA;
+            var ib = startB;
+            while (ia < endA && ib < endB)
+            {
+                var ea = entries[ia];
+                var eb = entries[ib];
+                double dx, dy, dz;
+                if (ea.ShapeId == eb.ShapeId)
+                {
+                    dx = (double)ea.Dx - (double)eb.Dx;
+                    dy = (double)ea.Dy - (double)eb.Dy;
+                    dz = (double)ea.Dz - (double)eb.Dz;
+                    ia++;
+                    ib++;
+                }
+                else if (ea.ShapeId < eb.ShapeId)
+                {
+                    dx = ea.Dx;
+                    dy = ea.Dy;
+                    dz = ea.Dz;
+                    ia++;
+                }
+                else
+                {
+                    dx = eb.Dx;
+                    dy = eb.Dy;
+                    dz = eb.Dz;
+                    ib++;
+                }
+                var sq = dx * dx + dy * dy + dz * dz;
+                if (sq > maxQuantSq)
+                {
+                    maxQuantSq = sq;
+                    if (maxQuantSq > earlyExitQuantSq)
+                    {
+                        var cand = (float)(math.sqrt(maxQuantSq) * scale);
+                        var liveCand = cand + driftAB;
+                        if (errA + t * liveCand > maxDev || errB + oneMinusT * liveCand > maxDev)
+                        {
+                            exceededLimit = true;
+                            return cand;
+                        }
+                    }
+                }
+            }
+            while (ia < endA)
+            {
+                var ea = entries[ia++];
+                var sq = (double)ea.Dx * ea.Dx + (double)ea.Dy * ea.Dy + (double)ea.Dz * ea.Dz;
+                if (sq > maxQuantSq)
+                {
+                    maxQuantSq = sq;
+                    if (maxQuantSq > earlyExitQuantSq)
+                    {
+                        var cand = (float)(math.sqrt(maxQuantSq) * scale);
+                        var liveCand = cand + driftAB;
+                        if (errA + t * liveCand > maxDev || errB + oneMinusT * liveCand > maxDev)
+                        {
+                            exceededLimit = true;
+                            return cand;
+                        }
+                    }
+                }
+            }
+            while (ib < endB)
+            {
+                var eb = entries[ib++];
+                var sq = (double)eb.Dx * eb.Dx + (double)eb.Dy * eb.Dy + (double)eb.Dz * eb.Dz;
+                if (sq > maxQuantSq)
+                {
+                    maxQuantSq = sq;
+                    if (maxQuantSq > earlyExitQuantSq)
+                    {
+                        var cand = (float)(math.sqrt(maxQuantSq) * scale);
+                        var liveCand = cand + driftAB;
+                        if (errA + t * liveCand > maxDev || errB + oneMinusT * liveCand > maxDev)
+                        {
+                            exceededLimit = true;
+                            return cand;
+                        }
+                    }
+                }
+            }
+            return maxQuantSq > 0d ? (float)(math.sqrt(maxQuantSq) * scale) : 0f;
+        }
+
+        readonly bool TryFindSharedTriangleBarycentric(int vertexA, int vertexB, float3 mergePosition, out int3 triangle, out float3 barycentric)
+        {
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertexA))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.any(t == vertexB))
+                {
+                    var triPos = new float3x3
+                    {
+                        c0 = VertexPositionBuffer[t.x],
+                        c1 = VertexPositionBuffer[t.y],
+                        c2 = VertexPositionBuffer[t.z],
+                    };
+                    triangle = t;
+                    barycentric = ComputeBarycentricCoordinate(triPos, mergePosition);
+                    return true;
+                }
+            }
+            triangle = default;
+            barycentric = default;
+            return false;
+        }
+
+        readonly void CommitFaQemBlendShapeMerge(
+            int stay,
+            int move,
+            float3 mergeWorld,
+            bool preserveSurvivorAttributes,
+            in FaQemBlendShapeGuard guard,
+            float newClusterError,
+            float newRefDrift)
+        {
+            if (guard.HasDeltaGuard)
+            {
+                guard.ClusterError.ElementAt(stay) = newClusterError;
+                guard.RefDrift.ElementAt(stay) = newRefDrift;
+            }
+            if (!guard.HasGuardShapes || preserveSurvivorAttributes) return;
+
+            int3 tri = default;
+            float3 bary = default;
+            var useBary = !UseBlenderDecimate && Options.UseBarycentricCoordinateInterpolation &&
+                TryFindSharedTriangleBarycentric(stay, move, mergeWorld, out tri, out bary);
+            var lerpFactor = useBary ? 0f : ComputeLerpFactor(stay, move, mergeWorld);
+            var vCount = guard.VertexCount;
+            for (var g = 0; g < guard.GuardShapeCount; g++)
+            {
+                var rowOff = g * vCount;
+                guard.GuardDeltas.ElementAt(rowOff + stay) = useBary
+                    ? guard.GuardDeltas[rowOff + tri.x] * bary.x +
+                      guard.GuardDeltas[rowOff + tri.y] * bary.y +
+                      guard.GuardDeltas[rowOff + tri.z] * bary.z
+                    : math.lerp(guard.GuardDeltas[rowOff + stay], guard.GuardDeltas[rowOff + move], lerpFactor);
+            }
+        }
+
+        readonly bool WillFaQemGuardShapesFlip(
+            int vertexA,
+            int vertexB,
+            float3 mergedWorld,
+            in FaQemDisplayedShape displayed,
+            in FaQemBlendShapeGuard guard,
+            double scale,
+            bool preserveSurvivorAttributes)
+        {
+            var invScale = 1d / math.max(1e-15d, scale);
+            int3 tri = default;
+            float3 bary = default;
+            var useBary = !preserveSurvivorAttributes && !UseBlenderDecimate && Options.UseBarycentricCoordinateInterpolation &&
+                TryFindSharedTriangleBarycentric(vertexA, vertexB, mergedWorld, out tri, out bary);
+            var lerpFactor = (preserveSurvivorAttributes || useBary) ? 0f : ComputeLerpFactor(vertexA, vertexB, mergedWorld);
+
+            var activeMerged = displayed.Active
+                ? (preserveSurvivorAttributes ? displayed.ActiveDeltas[vertexA] : PredictMergedActiveDelta(vertexA, vertexB, mergedWorld, displayed.ActiveDeltas))
+                : float3.zero;
+            var baseMerged = mergedWorld + activeMerged;
+            var baseA = displayed.Active ? VertexPositionBuffer[vertexA] + displayed.ActiveDeltas[vertexA] : VertexPositionBuffer[vertexA];
+            var baseB = displayed.Active ? VertexPositionBuffer[vertexB] + displayed.ActiveDeltas[vertexB] : VertexPositionBuffer[vertexB];
+
+            var vCount = guard.VertexCount;
+            for (var g = 0; g < guard.GuardShapeCount; g++)
+            {
+                var rowOff = g * vCount;
+                var dA = guard.GuardDeltas[rowOff + vertexA];
+                var dB = guard.GuardDeltas[rowOff + vertexB];
+                var dMerged = preserveSurvivorAttributes
+                    ? dA
+                    : useBary
+                        ? guard.GuardDeltas[rowOff + tri.x] * bary.x +
+                          guard.GuardDeltas[rowOff + tri.y] * bary.y +
+                          guard.GuardDeltas[rowOff + tri.z] * bary.z
+                        : math.lerp(dA, dB, lerpFactor);
+                if (!math.all(math.isfinite(dMerged))) return true;
+
+                var shapedMerged = baseMerged + dMerged;
+                if (!math.all(math.isfinite(shapedMerged))) return true;
+
+                var shapedA = baseA + dA;
+                if (!math.all(shapedMerged == shapedA) &&
+                    WillFaQemStarGuardShapeFlip(vertexA, vertexB, shapedA, shapedMerged, dA, dMerged, invScale, rowOff, in displayed, in guard))
+                {
+                    return true;
+                }
+
+                var shapedB = baseB + dB;
+                if (!math.all(shapedMerged == shapedB) &&
+                    WillFaQemStarGuardShapeFlip(vertexB, vertexA, shapedB, shapedMerged, dB, dMerged, invScale, rowOff, in displayed, in guard))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        readonly bool WillFaQemStarGuardShapeFlip(
+            int vertex,
+            int opponent,
+            float3 oldShapedV,
+            float3 newShapedV,
+            float3 dV,
+            float3 dMerged,
+            double invScale,
+            int rowOff,
+            in FaQemDisplayedShape displayed,
+            in FaQemBlendShapeGuard guard)
+        {
+            var vZero = math.all(dV == float3.zero) && math.all(dMerged == float3.zero);
+            var oldV = (double3)oldShapedV * invScale;
+            var newV = (double3)newShapedV * invScale;
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (math.any(t == opponent)) continue;
+                var i1 = t.x == vertex ? t.y : t.y == vertex ? t.z : t.x;
+                var i2 = t.x == vertex ? t.z : t.y == vertex ? t.x : t.y;
+
+                var d1 = guard.GuardDeltas[rowOff + i1];
+                var d2 = guard.GuardDeltas[rowOff + i2];
+                if (vZero && math.all(d1 == float3.zero) && math.all(d2 == float3.zero))
+                    continue;
+
+                var s1 = (displayed.Active ? VertexPositionBuffer[i1] + displayed.ActiveDeltas[i1] : VertexPositionBuffer[i1]) + d1;
+                var s2 = (displayed.Active ? VertexPositionBuffer[i2] + displayed.ActiveDeltas[i2] : VertexPositionBuffer[i2]) + d2;
+                var p1 = (double3)s1 * invScale;
+                var p2 = (double3)s2 * invScale;
+
+                var oldCross = math.cross(p1 - oldV, p2 - oldV);
+                var oldLenSq = math.lengthsq(oldCross);
+                // Skip already-collapsed triangles in this deformed shape (e.g. hidden overlays or shrunk seams).
+                if (!math.isfinite(oldLenSq) || oldLenSq <= 1e-24d) continue;
+
+                var newCross = math.cross(p1 - newV, p2 - newV);
+                var newLenSq = math.lengthsq(newCross);
+                if (!math.all(math.isfinite(newCross)) || newLenSq <= 1e-24d) return true;
+                if (math.dot(oldCross, newCross) <= 0d) return true;
+            }
+            return false;
         }
 
         readonly bool WillFaQemDisplayedShapeFlip(

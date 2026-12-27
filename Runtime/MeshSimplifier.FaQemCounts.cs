@@ -63,7 +63,8 @@ namespace MeshiaKai.MeshSimplification
             System.Collections.Generic.IReadOnlyList<(Mesh Source, int MinimumTarget, MeshSimplifierOptions Options, BitArray? PreserveBones, ProtectedVertexSelection? Protection, FaQemInputs? Inputs)> requests,
             bool recordReplay = false,
             FaQemReplayStep[]?[]? replaySteps = null,
-            bool useMeshUtility = false)
+            bool useMeshUtility = false,
+            bool resolveFaQemInputs = true)
         {
             var count = requests.Count;
             if (count == 0) return Array.Empty<FaQemCountProfile>();
@@ -76,7 +77,7 @@ namespace MeshiaKai.MeshSimplification
                 {
                     var req = requests[i];
                     var measurement = new FaQemCountMeasurement(
-                        req.Source, req.MinimumTarget, req.Options, req.PreserveBones, recordReplay, req.Protection, useMeshUtility, req.Inputs);
+                        req.Source, req.MinimumTarget, req.Options, req.PreserveBones, recordReplay, req.Protection, useMeshUtility, req.Inputs, resolveFaQemInputs);
                     measurements[i] = measurement;
                     handles[i] = measurement.Pending;
                     scheduled = i + 1;
@@ -111,13 +112,16 @@ namespace MeshiaKai.MeshSimplification
             private readonly int requested;
             internal JobHandle Pending;
 
-            internal FaQemCountMeasurement(Mesh source, int minimumTarget, MeshSimplifierOptions options, BitArray? bones, bool recordReplay = false, ProtectedVertexSelection? protection = null, bool useMeshUtility = false, FaQemInputs? faQemInputs = null)
+            internal FaQemCountMeasurement(Mesh source, int minimumTarget, MeshSimplifierOptions options, BitArray? bones, bool recordReplay = false, ProtectedVertexSelection? protection = null, bool useMeshUtility = false, FaQemInputs? faQemInputs = null, bool resolveFaQemInputs = true)
             {
                 requested = Math.Max(0, minimumTarget);
                 var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = requested };
                 ValidateFaQemTarget(target, options);
                 protection?.Validate(target, source.vertexCount);
                 faQemInputs?.Validate(target, source);
+                var effectiveFaQemInputs = resolveFaQemInputs
+                    ? ResolveEffectiveFaQemInputs(source, target, in options, faQemInputs, useMeshUtility)
+                    : FaQemInputs.Normalize(faQemInputs);
                 try
                 {
                     original = MeshDataHelpers.AcquireReadOnlyMeshData(source, useMeshUtility);
@@ -139,7 +143,7 @@ namespace MeshiaKai.MeshSimplification
                     };
                     hasSimplifier = true;
                     simplifier.SetProtection(protection);
-                    simplifier.SetFaQemInputs(source, target, faQemInputs);
+                    simplifier.SetFaQemInputs(source, target, effectiveFaQemInputs);
                     Pending = simplifier.ScheduleLoadMeshData(original[0], options, preserve, false);
                     Pending = simplifier.ScheduleSimplify(original[0], blendShapes, target, preserve, Pending);
                     JobHandle.ScheduleBatchedJobs();

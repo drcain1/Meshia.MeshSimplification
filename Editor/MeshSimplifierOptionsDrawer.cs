@@ -382,6 +382,8 @@ namespace MeshiaKai.MeshSimplification.Editor
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.AllowWeldedSeamCollapse)).boolValue = options.AllowWeldedSeamCollapse;
             if (faQemProperty.FindPropertyRelative(nameof(FaQemOptions.PreserveHairStrands)) is { } preserveHair)
                 preserveHair.boolValue = options.PreserveHairStrands;
+            if (faQemProperty.FindPropertyRelative(nameof(FaQemOptions.PreserveFacialBlendShapes)) is { } preserveFacial)
+                preserveFacial.boolValue = options.PreserveFacialBlendShapes;
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.MinNormalDot)).floatValue = options.MinNormalDot;
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.MaxSurfaceDeviation)).floatValue = options.MaxSurfaceDeviation;
             faQemProperty.FindPropertyRelative(nameof(FaQemOptions.ExperimentalUvEnabled)).boolValue = options.ExperimentalUvEnabled;
