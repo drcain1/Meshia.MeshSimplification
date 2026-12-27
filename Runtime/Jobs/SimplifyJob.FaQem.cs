@@ -53,6 +53,11 @@ namespace MeshiaKai.MeshSimplification
         const float FaQemHairTipCosine = 0.64f;
         const float FaQemHairTipShortEdge = 0.35f;
         const double FaQemHairUvWeightScale = 1e-4d;
+        // Bound occluded inner hair vertices to a looser-but-finite multiple of MaxSurfaceDeviation
+        // (capped at 0.8% of mesh diameter) so hidden hair linings still simplify ahead of visible
+        // strands without cutting chords straight out through thin outer hair shells.
+        const float FaQemHiddenHairDeviationScale = 4f;
+        const float FaQemHiddenHairMaxDeviation = 0.008f;
         // Match the conservative surface limit locally, without weakening tighter user settings.
         const double FaQemCutOverlapTolerance = .0005d;
         // Balance displayed active-blendshape fidelity equally with rest-pose geometry so
@@ -387,14 +392,17 @@ namespace MeshiaKai.MeshSimplification
                 }
                 if (hasHairSurfaceBound)
                 {
-                    // Apply MaxSurfaceDeviation to visible guarded hair vertices while keeping
-                    // occluded inner strands unconstrained so hidden locks simplify first without
-                    // dropping the Stage 1 protection floor into visible forehead/scalp holes.
+                    // Apply MaxSurfaceDeviation to visible guarded hair vertices, and apply a
+                    // looser-but-finite safety envelope to occluded inner hair vertices so hidden
+                    // strands still simplify ahead of visible locks without leaping across thin
+                    // hair shells and poking through the outer surface.
                     var visibleLimit = settings.MaxSurfaceDeviation;
+                    var hiddenLimit = math.max(visibleLimit, math.min(visibleLimit * FaQemHiddenHairDeviationScale, FaQemHiddenHairMaxDeviation));
                     for (var v = 0; v < localMaxDeviation.Length; v++)
                     {
-                        if ((strandGuarded[v] & FaQemHairSurfaceGuarded) != 0 && visibleLimit < localMaxDeviation[v])
-                            localMaxDeviation.ElementAt(v) = visibleLimit;
+                        var hairLimit = (strandGuarded[v] & FaQemHairSurfaceGuarded) != 0 ? visibleLimit : hiddenLimit;
+                        if (hairLimit < localMaxDeviation[v])
+                            localMaxDeviation.ElementAt(v) = hairLimit;
                     }
                 }
             }

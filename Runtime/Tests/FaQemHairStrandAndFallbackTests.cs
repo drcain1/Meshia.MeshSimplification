@@ -1128,6 +1128,151 @@ namespace MeshiaKai.MeshSimplification.Tests
             return mesh;
         }
 
+        [Test]
+        public void OccludedInnerHairLiningDoesNotPokeThroughOuterVisibleShell()
+        {
+            // Concave double-walled hair sheet: outer visible layer (+Z facing, w=5.0) at z = 0.06 * (x / 0.12)^2,
+            // inner occluded lining (-Z facing, w=0.005) offset by -6 mm behind it.
+            // If occluded inner vertices are left with infinite surface deviation, collapsing across the
+            // concave trough cuts chords in +Z straight through the visible outer hair sheet.
+            const int cols = 12;
+            const int rows = 8;
+            const float halfW = 0.12f;
+            const float height = 0.24f;
+            const float shellGap = 0.006f;
+            const float curveDepth = 0.06f;
+
+            static float OuterSurfaceZ(float x)
+            {
+                var u = x / halfW;
+                return curveDepth * u * u;
+            }
+
+            var vertsPerSheet = (cols + 1) * (rows + 1);
+            var verts = new Vector3[vertsPerSheet * 2];
+            var uvs = new Vector2[vertsPerSheet * 2];
+            var rawWeights = new float[vertsPerSheet * 2];
+            var tris = new List<int>(cols * rows * 12);
+
+            for (var r = 0; r <= rows; r++)
+            {
+                var v = (float)r / rows;
+                var y = (v - 0.5f) * height;
+                for (var c = 0; c <= cols; c++)
+                {
+                    var u = (float)c / cols;
+                    var x = (u - 0.5f) * (2f * halfW);
+                    var zOuter = OuterSurfaceZ(x);
+                    var idxOuter = r * (cols + 1) + c;
+                    var idxInner = vertsPerSheet + idxOuter;
+                    verts[idxOuter] = new Vector3(x, y, zOuter);
+                    verts[idxInner] = new Vector3(x, y, zOuter - shellGap);
+                    uvs[idxOuter] = new Vector2(u * 0.45f, v);
+                    uvs[idxInner] = new Vector2(0.55f + u * 0.45f, v);
+                    rawWeights[idxOuter] = 5.0f;
+                    rawWeights[idxInner] = 0.005f;
+                }
+            }
+
+            for (var r = 0; r < rows; r++)
+            {
+                for (var c = 0; c < cols; c++)
+                {
+                    var i00 = r * (cols + 1) + c;
+                    var i10 = i00 + 1;
+                    var i01 = i00 + (cols + 1);
+                    var i11 = i01 + 1;
+                    // Outer sheet (+Z facing)
+                    tris.Add(i00); tris.Add(i01); tris.Add(i10);
+                    tris.Add(i10); tris.Add(i01); tris.Add(i11);
+                    // Inner sheet (-Z facing)
+                    var j00 = vertsPerSheet + i00;
+                    var j10 = vertsPerSheet + i10;
+                    var j01 = vertsPerSheet + i01;
+                    var j11 = vertsPerSheet + i11;
+                    tris.Add(j00); tris.Add(j10); tris.Add(j01);
+                    tris.Add(j10); tris.Add(j11); tris.Add(j01);
+                }
+            }
+
+            var source = new Mesh();
+            var output = new Mesh();
+            try
+            {
+                source.vertices = verts;
+                source.uv = uvs;
+                source.triangles = tris.ToArray();
+                source.RecalculateNormals();
+                source.RecalculateBounds();
+
+                var importance = PerVertexImportanceWeights.FromWeights(rawWeights)!;
+                var inputs = FaQemInputs.FromPerVertexImportanceWeights(importance)!;
+
+                var opts = MeshSimplifierOptions.ExtremeAvatar;
+                opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                opts.SkinningProtection.Enabled = false;
+                opts.SkinningProtection.PreserveJointTransitions = false;
+                opts.FaQem.PreserveHairStrands = true;
+                opts.FaQem.MaxSurfaceDeviation = 0.002f;
+                opts.FaQem.AllowRelaxedFallback = false;
+
+                var minTarget = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = 1,
+                };
+                var history = MeshSimplifier.SimplifyWithHistory(source, minTarget, opts, null, output, null, inputs);
+
+                var outVerts = output.vertices;
+                var outTris = output.triangles;
+                var outerTriCount = 0;
+                var innerTriCount = 0;
+                var maxInnerPenetration = float.NegativeInfinity;
+
+                for (var t = 0; t < outTris.Length; t += 3)
+                {
+                    var a = outTris[t];
+                    var b = outTris[t + 1];
+                    var c = outTris[t + 2];
+                    var isInner = history.OutputVertexToSourceVertex[a] >= vertsPerSheet;
+                    if (!isInner)
+                    {
+                        outerTriCount++;
+                        continue;
+                    }
+                    innerTriCount++;
+                    var pa = outVerts[a];
+                    var pb = outVerts[b];
+                    var pc = outVerts[c];
+                    // Sample vertices, edge midpoints, and centroid of every surviving inner triangle
+                    // against the exact outer surface height OuterSurfaceZ(x).
+                    var samples = new[]
+                    {
+                        pa, pb, pc,
+                        (pa + pb) * 0.5f,
+                        (pb + pc) * 0.5f,
+                        (pc + pa) * 0.5f,
+                        (pa + pb + pc) / 3f,
+                    };
+                    for (var s = 0; s < samples.Length; s++)
+                    {
+                        var penetration = samples[s].z - OuterSurfaceZ(samples[s].x);
+                        if (penetration > maxInnerPenetration) maxInnerPenetration = penetration;
+                    }
+                }
+
+                Assert.Less(maxInnerPenetration, 0f,
+                    $"Occluded inner hair lining poked {maxInnerPenetration * 1000f:F2} mm through the visible outer hair sheet.");
+                Assert.Less(innerTriCount, outerTriCount,
+                    $"Occluded inner hair lining ({innerTriCount} tris) should still simplify further than the visible outer sheet ({outerTriCount} tris).");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
         private static void AssertEverySurvivingVertexIsManifoldSingleFan(Mesh mesh)
         {
             var tris = mesh.triangles;
