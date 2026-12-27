@@ -1,9 +1,11 @@
 #nullable enable
 /*
  * SettingsMigrationTool for Meshia Kai.
- * Modeled on SettingsMigrationTool.cs from touma-tw/Meshia.MeshSimplification (MIT License),
- * adapted for Meshia Kai's FA-QEM, Protected Areas, hidden-field preservation, dual legacy/upstream
- * migration policy, Prefab safety, and EN/JA localization.
+ * Modeled on SettingsMigrationTool.cs from touma-tw/Meshia.MeshSimplification at commit
+ * 7bb60c27286298e3b96251cb87dd497a3fcdfda2 (4.2.3), adapted for Meshia Kai's FA-QEM, Protected Areas,
+ * hidden-field preservation, dual legacy/upstream migration policy, Prefab safety, and EN/JA localization.
+ * Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+ * Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
  */
 using System;
 using System.Collections.Generic;

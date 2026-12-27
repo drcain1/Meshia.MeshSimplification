@@ -1,3 +1,8 @@
+// Multi-view visibility, local geodesic strand width, and tuned constants adapted for FA-QEM from
+// touma-tw/Meshia.MeshSimplification (HairConstraints.cs, StrandWidths.cs) at commit
+// 4e8e251a2e8845e9987eb6285eecf5a3606924e6 (4.2.7).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
 #nullable enable
 using System;
 using System.Collections.Generic;

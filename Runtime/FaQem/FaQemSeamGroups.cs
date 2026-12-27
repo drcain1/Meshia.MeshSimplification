@@ -1,3 +1,8 @@
+// Coincident seam-group welding and true open-border separation concepts adapted for FA-QEM from
+// CollectSeamPartnersJob.cs in touma-tw/Meshia.MeshSimplification at commit
+// 374c3bd17d5f6dddf1db35e8a6db6315a77ae611 (4.2.1).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
 using System;
 using Unity.Collections;
 using Unity.Mathematics;

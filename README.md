@@ -365,6 +365,6 @@ The same target works with `Simplify`, `SimplifyAsync`, and `SimplifyBatch` (and
 
 ## Credits and license / クレジット・ライセンス
 
-Based on Meshia by **Ram.Type-0**, with UV quadric work adapted from [touma-tw's fork](https://github.com/touma-tw/Meshia.MeshSimplification) and Blender-derived decimation code. This fork is distributed under **GPL-2.0-or-later**. See [LICENSE.md](LICENSE.md), the [Blender attribution](BLENDER_PORT_NOTICE.md), and the retained [upstream MIT notice](Licenses/UPSTREAM-MIT.txt).
+Based on Meshia by **Ram.Type-0**, with UV quadric, hair-strand preservation, swinging-bone / pose-aware simplification, inter-layer clipping prevention, seam-group welding, and settings-migration work adapted from [touma-tw's fork](https://github.com/touma-tw/Meshia.MeshSimplification) (MIT, `Copyright (c) 2026 touma-tw`), plus Blender-derived decimation code. This fork is distributed under **GPL-2.0-or-later**. See [LICENSE.md](LICENSE.md), the [Blender attribution](BLENDER_PORT_NOTICE.md), the retained [upstream MIT notice](Licenses/UPSTREAM-MIT.txt), and the retained [touma-tw MIT notice](Licenses/TOUMA-MIT.txt).
 
-**Ram.Type-0** 氏の Meshia を元に、[touma-tw 氏のフォーク](https://github.com/touma-tw/Meshia.MeshSimplification)の UV 評価処理と Blender 由来の軽量化コードを取り入れています。このフォークの配布ライセンスは **GPL-2.0-or-later** です。詳細は上記のライセンス・帰属表示を参照してください。
+**Ram.Type-0** 氏の Meshia を元に、[touma-tw 氏のフォーク](https://github.com/touma-tw/Meshia.MeshSimplification)（MIT、`Copyright (c) 2026 touma-tw`）の UV 評価処理・髪房保護・PhysBone / ポーズ考慮・重ね着貫通防止・シーム溶接・設定移行の仕組みと、Blender 由来の軽量化コードを取り入れています。このフォークの配布ライセンスは **GPL-2.0-or-later** です。詳細は [LICENSE.md](LICENSE.md)、[Blender 帰属表示](BLENDER_PORT_NOTICE.md)、[本家 MIT ライセンス](Licenses/UPSTREAM-MIT.txt)、[touma-tw MIT ライセンス](Licenses/TOUMA-MIT.txt)を参照してください。

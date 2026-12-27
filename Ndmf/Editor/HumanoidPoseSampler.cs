@@ -1,3 +1,9 @@
+// Swinging PhysBone/DynamicBone curl pose sampling adapted from SwingingBones.cs in
+// touma-tw/Meshia.MeshSimplification at commit 29596ac02f46b524b8be5debebbe964d4a893688 (4.3.0;
+// 6de2aab2076125f64c3254af6b12d704a001de33), and bent humanoid pose-space QEM sampling modeled on
+// PoseSampler.cs at commit 352e7b655b04a933dbdc59bf1554195aeac4dbe8 (4.2.1).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
 #nullable enable
 using System;
 using System.Collections;

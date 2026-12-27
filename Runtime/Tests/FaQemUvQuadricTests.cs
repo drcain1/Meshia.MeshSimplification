@@ -1,4 +1,6 @@
-// Adapted from touma-tw at ed01f0b; MIT notice: Licenses/UPSTREAM-MIT.txt.
+// Adapted from touma-tw/Meshia.MeshSimplification at ed01f0b9b9f0f049d3e899c11c977bc70d0ebbc5 (4.1.0).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT notices retained in Licenses/UPSTREAM-MIT.txt and Licenses/TOUMA-MIT.txt.
 using NUnit.Framework;
 using Unity.Mathematics;
 

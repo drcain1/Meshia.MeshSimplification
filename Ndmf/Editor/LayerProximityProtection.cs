@@ -1,3 +1,8 @@
+// Cross-layer proximity deviation cap design and initial parameters adapted for FA-QEM's surface
+// envelope from LayerProximityWeights.cs in touma-tw/Meshia.MeshSimplification at commit
+// c39a5f2ce1a6ba8b70e1fb21f743460abc66ce6f (4.2.1).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
 #nullable enable
 using System;
 using System.Collections.Generic;

@@ -62,8 +62,10 @@ manually validated; VCC replacement and dependency-resolution checks were confir
 by the maintainer before promoting the tested beta.8 code to stable.
 
 The combined fork source is now offered under GPL-2.0-or-later. `LICENSE.md`
-describes that scope; `Licenses/GPL-2.0.txt` supplies the full text and
-`Licenses/UPSTREAM-MIT.txt` retains the original upstream notice unchanged.
+describes that scope; `Licenses/GPL-2.0.txt` supplies the full text,
+`Licenses/UPSTREAM-MIT.txt` retains the original upstream Ram.Type-0 MIT notice
+unchanged, and `Licenses/TOUMA-MIT.txt` retains the `touma-tw` MIT notice for
+components adapted from `touma-tw/Meshia.MeshSimplification`.
 `BLENDER_PORT_NOTICE.md` identifies the reference checkout, adaptations, and
 Blender attribution. No exception for linking proprietary dependencies is asserted.
 

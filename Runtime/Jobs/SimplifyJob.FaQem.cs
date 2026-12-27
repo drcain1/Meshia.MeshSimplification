@@ -1,3 +1,10 @@
+// Portions of the hair-strand preservation logic (strand-tip quadrics, tuned constants, and
+// WouldBreakStrand topology checks) are adapted for FA-QEM from touma-tw/Meshia.MeshSimplification
+// (Runtime/Jobs/HairStrandJobs.cs, Runtime/Jobs/SimplifyJob.cs) at commit
+// 4e8e251a2e8845e9987eb6285eecf5a3606924e6 (4.2.7); seam-welding and open-border separation concepts
+// are adapted from commit 374c3bd17d5f6dddf1db35e8a6db6315a77ae611 (4.2.1).
+// Copyright (c) 2026 touma-tw (https://github.com/touma-tw/Meshia.MeshSimplification)
+// Original MIT license and copyright notice retained in Licenses/TOUMA-MIT.txt.
 using System;
 using Unity.Collections;
 using Unity.Mathematics;
@@ -38,6 +45,8 @@ namespace MeshiaKai.MeshSimplification
         const int FaQemRelaxHard = 3;
         const int FaQemSoftRelaxMaxValence = 12;
         const int FaQemOpenBorderMaxValence = 16;
+        // Hair-strand tip quadric and strand-guard constants adapted from touma-tw/Meshia.MeshSimplification
+        // (Runtime/Jobs/HairStrandJobs.cs at 4e8e251a2e8845e9987eb6285eecf5a3606924e6, MIT; see Licenses/TOUMA-MIT.txt).
         const double FaQemHairBorderWeight = 10.0d;
         const double FaQemHairTipWeight = 10.0d;
         const float FaQemHairTipCosine = 0.64f;
@@ -2999,6 +3008,9 @@ namespace MeshiaKai.MeshSimplification
             return !IsEdgeOpenNonSeamBorder(vertexA, gA, gB, in seamGroups, useSeamGroups);
         }
 
+        // Strand-break topology checks adapted for FA-QEM seam groups from WouldBreakStrand in
+        // touma-tw/Meshia.MeshSimplification (Runtime/Jobs/SimplifyJob.cs at
+        // 4e8e251a2e8845e9987eb6285eecf5a3606924e6, MIT; Copyright (c) 2026 touma-tw; see Licenses/TOUMA-MIT.txt).
         readonly bool WouldBreakStrand(
             int vertexA,
             int vertexB,

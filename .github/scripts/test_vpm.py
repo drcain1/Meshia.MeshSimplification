@@ -174,7 +174,7 @@ class DistributionTests(unittest.TestCase):
     def test_distribution_contains_notices_and_no_harnesses(self):
         paths = vpm.package_paths()
         for name in ("package.json", "README.md", "LICENSE.md", "BLENDER_PORT_NOTICE.md",
-                     "Licenses/GPL-2.0.txt", "Licenses/UPSTREAM-MIT.txt"):
+                     "Licenses/GPL-2.0.txt", "Licenses/UPSTREAM-MIT.txt", "Licenses/TOUMA-MIT.txt"):
             self.assertIn(name, paths)
         self.assertTrue(any(name.endswith(".cs") for name in paths))
         for name in paths:
