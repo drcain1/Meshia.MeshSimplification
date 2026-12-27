@@ -7,18 +7,54 @@ namespace MeshiaKai.MeshSimplification
     {
         // Research branch only: optional joint placement alongside geometric ranking.
 
-        bool IsFaQemJointUvValid(int2 edge, float2 uv)
+        readonly struct FaQemUvValidationPolicy
         {
-            if (!math.all(math.isfinite(uv))) return false;
-            var a = VertexTexCoord0Buffer[edge.x].xy;
-            var b = VertexTexCoord0Buffer[edge.y].xy;
-            // Do not cross UV tiles or freely bridge an island boundary.
-            if (math.any(math.floor(a) != math.floor(b)) || math.any(math.floor(uv) != math.floor(a))) return false;
-            var min = math.min(a, b); var max = math.max(a, b);
-            for (var side = 0; side < 2; side++)
+            public readonly bool RequireSameTile;
+            public readonly bool RequireStarBounds;
+            public readonly bool CheckOnlyMoveVertex;
+            public readonly double MinAreaRatio;
+
+            public FaQemUvValidationPolicy(bool requireSameTile, bool requireStarBounds, bool checkOnlyMoveVertex, double minAreaRatio)
             {
-                var vertex = side == 0 ? edge.x : edge.y;
-                var other = side == 0 ? edge.y : edge.x;
+                RequireSameTile = requireSameTile;
+                RequireStarBounds = requireStarBounds;
+                CheckOnlyMoveVertex = checkOnlyMoveVertex;
+                MinAreaRatio = minAreaRatio;
+            }
+
+            public static FaQemUvValidationPolicy JointUv => new(requireSameTile: true, requireStarBounds: true, checkOnlyMoveVertex: false, minAreaRatio: 0.05d);
+            public static FaQemUvValidationPolicy Interpolated => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, minAreaRatio: 0.005d);
+            public static FaQemUvValidationPolicy SeamStayStrict => new(requireSameTile: true, requireStarBounds: false, checkOnlyMoveVertex: true, minAreaRatio: 0.05d);
+            public static FaQemUvValidationPolicy SeamStayRelaxed => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: true, minAreaRatio: 0.005d);
+            public static FaQemUvValidationPolicy SeamMove => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, minAreaRatio: 0.005d);
+        }
+
+        readonly bool IsFaQemJointUvValid(int2 edge, float2 uv)
+            => IsFaQemUvReplacementValid(edge.x, edge.y, uv, FaQemUvValidationPolicy.JointUv);
+
+        readonly bool IsFaQemUvReplacementValid(int stayOrA, int moveOrB, float2 newUv, in FaQemUvValidationPolicy policy)
+        {
+            if (VertexTexCoord0Buffer.Length != VertexPositionBuffer.Length) return true;
+            if (!math.all(math.isfinite(newUv))) return false;
+            var a = VertexTexCoord0Buffer[stayOrA].xy;
+            var b = VertexTexCoord0Buffer[moveOrB].xy;
+            if (!math.all(math.isfinite(a)) || !math.all(math.isfinite(b))) return false;
+            if (policy.RequireSameTile &&
+                (math.any(math.floor(a) != math.floor(b)) || math.any(math.floor(newUv) != math.floor(a))))
+            {
+                return false;
+            }
+
+            var min = math.min(a, b);
+            var max = math.max(a, b);
+            var startSide = policy.CheckOnlyMoveVertex ? 1 : 0;
+            for (var side = startSide; side < 2; side++)
+            {
+                var vertex = side == 0 ? stayOrA : moveOrB;
+                var other = side == 0 ? moveOrB : stayOrA;
+                if (!policy.RequireStarBounds && math.all(newUv == VertexTexCoord0Buffer[vertex].xy))
+                    continue;
+
                 foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
                 {
                     if (IsDiscardedTriangle(ti)) continue;
@@ -26,18 +62,32 @@ namespace MeshiaKai.MeshSimplification
                     var u0 = VertexTexCoord0Buffer[t.x].xy;
                     var u1 = VertexTexCoord0Buffer[t.y].xy;
                     var u2 = VertexTexCoord0Buffer[t.z].xy;
-                    min = math.min(min, math.min(u0, math.min(u1, u2)));
-                    max = math.max(max, math.max(u0, math.max(u1, u2)));
+                    if (policy.RequireStarBounds)
+                    {
+                        min = math.min(min, math.min(u0, math.min(u1, u2)));
+                        max = math.max(max, math.max(u0, math.max(u1, u2)));
+                    }
                     if (math.any(t == other)) continue;
                     var before = UvSignedArea(u0, u1, u2);
-                    var after = UvSignedArea(t.x == vertex ? uv : u0, t.y == vertex ? uv : u1, t.z == vertex ? uv : u2);
-                    if (!math.isfinite(after) || before * after < 0d ||
-                        math.abs(after) < math.abs(before) * .05d) return false;
+                    var after = UvSignedArea(
+                        t.x == vertex ? newUv : u0,
+                        t.y == vertex ? newUv : u1,
+                        t.z == vertex ? newUv : u2);
+                    if (!math.isfinite(before) || !math.isfinite(after)) return false;
+                    var absBefore = math.abs(before);
+                    var absAfter = math.abs(after);
+                    if (before != 0d)
+                    {
+                        // Preserve each face's original UV orientation (including mirrored and near-degenerate islands)
+                        // and prevent zero-area collapse.
+                        if (before > 0d ? after <= 0d : after >= 0d) return false;
+                        if (absAfter < absBefore * policy.MinAreaRatio) return false;
+                    }
                     // Leave degenerate UV faces degenerate rather than introducing a new mapping.
-                    if (math.abs(before) < 1e-14d && math.abs(after) > 1e-14d) return false;
+                    if (absBefore < 1e-14d && absAfter > 1e-14d) return false;
                 }
             }
-            return math.all(uv >= min) && math.all(uv <= max);
+            return !policy.RequireStarBounds || (math.all(newUv >= min) && math.all(newUv <= max));
         }
 
         static double UvSignedArea(float2 a, float2 b, float2 c)
@@ -245,16 +295,11 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
-        readonly float2 PredictFaQemMergedUv(int a, int b, float3 position, bool ignoreBorderPreservation = false)
+        readonly float2 PredictFaQemWrittenUv(int a, int b, float3 position)
         {
-            if (!ignoreBorderPreservation)
-            {
-                if (PreservedVertexPredicator.IsPreserved(a)) return VertexTexCoord0Buffer[a].xy;
-                if (PreservedVertexPredicator.IsPreserved(b)) return VertexTexCoord0Buffer[b].xy;
-            }
             if (Options.UseBarycentricCoordinateInterpolation)
             {
-                // Keep the same triangle traversal and interpolation as MergeVertexAttributeData.
+                // Keep the exact same triangle traversal, interpolation, and lerp fallback as MergeVertexAttributeData.
                 foreach (var ti in VertexContainingTriangles.GetValuesForKey(a))
                 {
                     if (IsDiscardedTriangle(ti)) continue;
@@ -265,9 +310,18 @@ namespace MeshiaKai.MeshSimplification
                     return VertexTexCoord0Buffer[t.x].xy * weights.x +
                         VertexTexCoord0Buffer[t.y].xy * weights.y + VertexTexCoord0Buffer[t.z].xy * weights.z;
                 }
-                return VertexTexCoord0Buffer[a].xy;
             }
             return math.lerp(VertexTexCoord0Buffer[a].xy, VertexTexCoord0Buffer[b].xy, ComputeLerpFactor(a, b, position));
+        }
+
+        readonly float2 PredictFaQemMergedUv(int a, int b, float3 position, bool ignoreBorderPreservation = false)
+        {
+            if (!ignoreBorderPreservation)
+            {
+                if (PreservedVertexPredicator.IsPreserved(a)) return VertexTexCoord0Buffer[a].xy;
+                if (PreservedVertexPredicator.IsPreserved(b)) return VertexTexCoord0Buffer[b].xy;
+            }
+            return PredictFaQemWrittenUv(a, b, position);
         }
     }
 }

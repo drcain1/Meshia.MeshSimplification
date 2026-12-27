@@ -66,11 +66,43 @@ namespace MeshiaKai.MeshSimplification
             return math.all(math.isfinite(position));
         }
 
+        /// <summary>
+        /// Exact quadratic form for Lindstrom-Turk swept boundary area:
+        /// 0.5 * ||(b - a) x x + (a x b)||^2 == AreaEdgeCost(a, b, x).
+        /// </summary>
+        internal static FaQemQuadric AreaEdge(double3 a, double3 b)
+        {
+            var e = b - a;
+            var m = math.cross(a, b);
+            var me = math.cross(m, e);
+            return new FaQemQuadric
+            {
+                M00 = 0.5d * (e.y * e.y + e.z * e.z),
+                M01 = -0.5d * e.x * e.y,
+                M02 = -0.5d * e.x * e.z,
+                M03 = 0.5d * me.x,
+                M11 = 0.5d * (e.x * e.x + e.z * e.z),
+                M12 = -0.5d * e.y * e.z,
+                M13 = 0.5d * me.y,
+                M22 = 0.5d * (e.x * e.x + e.y * e.y),
+                M23 = 0.5d * me.z,
+                M33 = 0.5d * math.dot(m, m),
+            };
+        }
+
         public static FaQemQuadric operator +(FaQemQuadric a, FaQemQuadric b)
         {
             a.M00 += b.M00; a.M01 += b.M01; a.M02 += b.M02; a.M03 += b.M03;
             a.M11 += b.M11; a.M12 += b.M12; a.M13 += b.M13;
             a.M22 += b.M22; a.M23 += b.M23; a.M33 += b.M33;
+            return a;
+        }
+
+        public static FaQemQuadric operator -(FaQemQuadric a, FaQemQuadric b)
+        {
+            a.M00 -= b.M00; a.M01 -= b.M01; a.M02 -= b.M02; a.M03 -= b.M03;
+            a.M11 -= b.M11; a.M12 -= b.M12; a.M13 -= b.M13;
+            a.M22 -= b.M22; a.M23 -= b.M23; a.M33 -= b.M33;
             return a;
         }
 
@@ -109,6 +141,27 @@ namespace MeshiaKai.MeshSimplification
             if (!math.isfinite(cm)) cm = double.PositiveInfinity;
             if (ca <= cb && ca <= cm) return a;
             return cb <= cm ? b : midpoint;
+        }
+
+        // Symmetric dual-plane open-boundary curvature penalty (averaging both incident edge planes
+        // so swapping the two boundary neighbors v2 and v3 leaves the quadric invariant).
+        internal static FaQemQuadric ComputeBoundaryCurvatureQuadric(double3 v1, double3 v2, double3 v3, double weight)
+        {
+            if (weight <= 0d) return default;
+            var delta1 = v3 - v2;
+            var length = math.length(delta1);
+            if (!math.isfinite(length) || length <= 1e-12d) return default;
+            var delta2 = v3 - 2d * v1 + v2;
+            var curvature = math.length(math.cross(delta1, delta2)) / (length * length * length);
+            if (!math.isfinite(curvature) || curvature <= 0d) return default;
+            var n1 = math.cross(v1 - v2, v3 - v1); // Equation 7, deliberately unnormalized.
+            var d2 = v1 - v2;
+            var d3 = v1 - v3;
+            var scaledWeight = weight * curvature;
+            var halfWeight = 0.5d * scaledWeight;
+            return FaQemQuadric.Plane(n1, v1, scaledWeight) +
+                   FaQemQuadric.Plane(d2, v1, halfWeight) +
+                   FaQemQuadric.Plane(d3, v1, halfWeight);
         }
     }
 }

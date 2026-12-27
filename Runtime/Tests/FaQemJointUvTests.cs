@@ -211,5 +211,275 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(output);
             }
         }
+
+        static Mesh BuildWarpedUvGrid(bool mirrored)
+        {
+            const int cells = 12;
+            const int stride = cells + 1;
+            var vertices = new Vector3[stride * stride];
+            var uvs = new Vector2[vertices.Length];
+            var tris = new int[cells * cells * 6];
+
+            for (var y = 0; y <= cells; y++)
+            {
+                var v = (float)y / cells;
+                for (var x = 0; x <= cells; x++)
+                {
+                    var u = (float)x / cells;
+                    var i = stride * y + x;
+                    vertices[i] = new Vector3(u, v, 0f);
+                    var uu = 0.1f + 0.8f * u;
+                    var vv = 0.2f + 0.6f * v + 0.12f * Mathf.Sin(10f * u);
+                    uvs[i] = new Vector2(mirrored ? 1f - uu : uu, vv);
+                }
+            }
+
+            var cursor = 0;
+            for (var y = 0; y < cells; y++)
+            {
+                for (var x = 0; x < cells; x++)
+                {
+                    var i = stride * y + x;
+                    tris[cursor++] = i;
+                    tris[cursor++] = i + 1;
+                    tris[cursor++] = i + 14;
+                    tris[cursor++] = i;
+                    tris[cursor++] = i + 14;
+                    tris[cursor++] = i + 13;
+                }
+            }
+
+            var mesh = new Mesh { name = mirrored ? "WarpedUvGridMirrored" : "WarpedUvGrid" };
+            mesh.vertices = vertices;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static (int Flipped, int ZeroArea) CountUvWinding(Mesh mesh, int expectedSign)
+        {
+            var uvs = mesh.uv;
+            var tris = mesh.triangles;
+            var flipped = 0;
+            var zero = 0;
+            for (var i = 0; i < tris.Length; i += 3)
+            {
+                var a = uvs[tris[i]];
+                var b = uvs[tris[i + 1]];
+                var c = uvs[tris[i + 2]];
+                var det = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                if (!double.IsFinite(det) || Math.Abs(det) <= 1e-14d) zero++;
+                else if (det * expectedSign < 0d) flipped++;
+            }
+            return (flipped, zero);
+        }
+
+        static (int Negative, int Zero) CountGeoXYWinding(Mesh mesh)
+        {
+            var verts = mesh.vertices;
+            var tris = mesh.triangles;
+            var neg = 0;
+            var zero = 0;
+            for (var i = 0; i < tris.Length; i += 3)
+            {
+                var a = verts[tris[i]];
+                var b = verts[tris[i + 1]];
+                var c = verts[tris[i + 2]];
+                var z = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                if (!double.IsFinite(z) || Math.Abs(z) <= 1e-14d) zero++;
+                else if (z < 0d) neg++;
+            }
+            return (neg, zero);
+        }
+
+        [TestCase(false, true, 5000f)]
+        [TestCase(false, false, 5000f)]
+        [TestCase(false, true, 50000f)]
+        [TestCase(true, true, 5000f)]
+        [TestCase(true, false, 5000f)]
+        public async System.Threading.Tasks.Task ShouldNotFoldInterpolatedOrJointUvsOnWarpedGrid(bool mirrored, bool jointUv, float uvWeight)
+        {
+            var source = BuildWarpedUvGrid(mirrored);
+            var syncOut = new Mesh();
+            var asyncOut = new Mesh();
+            var batchOut = new Mesh();
+            var replayOut = new Mesh();
+            try
+            {
+                FaQemReplayCache.Clear();
+                var expectedSign = mirrored ? -1 : 1;
+                var srcUv = CountUvWinding(source, expectedSign);
+                Assert.AreEqual(0, srcUv.Flipped, "Source fixture must start with zero flipped UVs.");
+                Assert.AreEqual(0, srcUv.ZeroArea, "Source fixture must start with zero degenerate UV faces.");
+
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.ExperimentalUvEnabled = true;
+                options.FaQem.ExperimentalJointUv = jointUv;
+                options.FaQem.ExperimentalUvWeight = uvWeight;
+
+                var profile = MeshSimplifier.MeasureFaQemCounts(source, 0, options);
+                var replay = await MeshSimplifier.PrepareFaQemReplayAsync(source, options);
+
+                foreach (var targetCount in new[] { 72, 64, 60, 54, 48 })
+                {
+                    var target = new MeshSimplificationTarget
+                    {
+                        Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                        Value = targetCount,
+                    };
+                    var report = MeshSimplifier.SimplifyWithReport(source, target, options, syncOut);
+                    var outTris = syncOut.triangles.Length / 3;
+                    var uvWinding = CountUvWinding(syncOut, expectedSign);
+                    var geoWinding = CountGeoXYWinding(syncOut);
+
+                    TestContext.WriteLine(
+                        $"WarpedUvGrid (mirrored={mirrored}, joint={jointUv}, w={uvWeight}, req={targetCount}): " +
+                        $"out={outTris}, floor={report.FaQemProtectedFloorTriangleCount}, stop={report.FaQemTermination}, " +
+                        $"uvFlip/Zero={uvWinding.Flipped}/{uvWinding.ZeroArea}, geoNeg/Zero={geoWinding.Negative}/{geoWinding.Zero}");
+
+                    Assert.That(outTris, Is.LessThan(288), "Warped UV grid must simplify.");
+                    Assert.AreEqual(0, geoWinding.Negative, $"Geometric inversions at target {targetCount}");
+                    Assert.AreEqual(0, uvWinding.Flipped, $"UV foldovers at target {targetCount} (mirrored={mirrored}, joint={jointUv}, w={uvWeight})");
+                    Assert.AreEqual(0, uvWinding.ZeroArea, $"Zero-area UV faces at target {targetCount}");
+
+                    Assert.IsTrue(profile.TryGetOutput(targetCount, out var profileTris));
+                    Assert.AreEqual(outTris, profileTris, $"Count profile mismatch at target {targetCount}");
+
+                    if (targetCount == 54 || targetCount == 48)
+                    {
+                        await MeshSimplifier.SimplifyAsync(source, target, options, null, asyncOut);
+                        MeshSimplifier.SimplifyBatch(new[] { (source, target, options, batchOut) });
+                        await replay.WriteAsync(targetCount, replayOut);
+                        foreach (var other in new[] { asyncOut, batchOut, replayOut })
+                        {
+                            CollectionAssert.AreEqual(syncOut.vertices, other.vertices, $"Vertex parity at target {targetCount}");
+                            CollectionAssert.AreEqual(syncOut.triangles, other.triangles, $"Triangle parity at target {targetCount}");
+                            CollectionAssert.AreEqual(syncOut.uv, other.uv, $"UV parity at target {targetCount}");
+                            CollectionAssert.AreEqual(syncOut.tangents, other.tangents, $"Tangent parity at target {targetCount}");
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(syncOut);
+                Object.DestroyImmediate(asyncOut);
+                Object.DestroyImmediate(batchOut);
+                Object.DestroyImmediate(replayOut);
+            }
+        }
+
+        [Test]
+        public void ShouldSimplifyContinuousMultiTileInteriorWithoutFalseTileLocks()
+        {
+            const int cells = 8;
+            const int stride = cells + 1;
+            var verts = new Vector3[stride * stride];
+            var uvs = new Vector2[verts.Length];
+            var tris = new int[cells * cells * 6];
+            for (var y = 0; y <= cells; y++)
+            {
+                for (var x = 0; x <= cells; x++)
+                {
+                    var i = y * stride + x;
+                    var u = (float)x / cells;
+                    var v = (float)y / cells;
+                    verts[i] = new Vector3(u, v, 0f);
+                    uvs[i] = new Vector2(u * 3f, v * 3f); // spans tiles 0..3 continuously with no seam
+                }
+            }
+            var c = 0;
+            for (var y = 0; y < cells; y++)
+            for (var x = 0; x < cells; x++)
+            {
+                var i = y * stride + x;
+                tris[c++] = i; tris[c++] = i + 1; tris[c++] = i + stride + 1;
+                tris[c++] = i; tris[c++] = i + stride + 1; tris[c++] = i + stride;
+            }
+            var source = new Mesh { name = "MultiTileInterior", vertices = verts, uv = uvs, triangles = tris };
+            source.RecalculateNormals();
+            source.RecalculateTangents();
+            var output = new Mesh();
+            try
+            {
+                var options = MeshSimplifierOptions.Default;
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 40 };
+                MeshSimplifier.Simplify(source, target, options, output);
+                var outTris = output.triangles.Length / 3;
+                var uvWinding = CountUvWinding(output, expectedSign: 1);
+                Assert.LessOrEqual(outTris, 44, "Continuous tiled UVs crossing integer boundaries must still simplify.");
+                Assert.AreEqual(0, uvWinding.Flipped);
+                Assert.AreEqual(0, uvWinding.ZeroArea);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShouldRejectNearDegenerateUvInversionsBelowThreshold(bool mirrored)
+        {
+            // Tiny-scale UV island (~5e-8 per edge -> signed area ~2.5e-15 < 1e-14) with a warped interior
+            // so collapsing without strict nonzero sign preservation would invert or zero out near-degenerate UV faces.
+            var source = BuildWarpedUvGrid(mirrored);
+            var uvs = source.uv;
+            const float uvScale = 2e-7f;
+            for (var i = 0; i < uvs.Length; i++)
+                uvs[i] *= uvScale;
+            source.uv = uvs;
+
+            var output = new Mesh();
+            try
+            {
+                var expectedSign = mirrored ? -1 : 1;
+                var srcUvs = source.uv;
+                var srcTris = source.triangles;
+                var tinyNonZeroCount = 0;
+                for (var i = 0; i < srcTris.Length; i += 3)
+                {
+                    var a = srcUvs[srcTris[i]];
+                    var b = srcUvs[srcTris[i + 1]];
+                    var c = srcUvs[srcTris[i + 2]];
+                    var s = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                    if (Math.Abs(s) > 0d && Math.Abs(s) < 1e-14d) tinyNonZeroCount++;
+                    Assert.That(expectedSign > 0 ? s > 0d : s < 0d, Is.True, "Source tiny UV face must match expected winding.");
+                }
+                Assert.That(tinyNonZeroCount, Is.GreaterThan(0), "Fixture must contain nonzero UV triangles below 1e-14 area.");
+
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.ExperimentalJointUv = false;
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 48 };
+                MeshSimplifier.Simplify(source, target, options, output);
+
+                var outUvs = output.uv;
+                var outTris = output.triangles;
+                var flipped = 0;
+                var zero = 0;
+                for (var i = 0; i < outTris.Length; i += 3)
+                {
+                    var a = outUvs[outTris[i]];
+                    var b = outUvs[outTris[i + 1]];
+                    var c = outUvs[outTris[i + 2]];
+                    var s = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                    if (s == 0d) zero++;
+                    else if (expectedSign > 0 ? s < 0d : s > 0d) flipped++;
+                }
+                Assert.AreEqual(0, flipped, $"Near-degenerate UV island (mirrored={mirrored}) must not invert.");
+                Assert.AreEqual(0, zero, $"Near-degenerate UV island (mirrored={mirrored}) must not collapse to zero area.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
     }
 }

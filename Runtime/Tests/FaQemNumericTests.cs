@@ -129,5 +129,49 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Assert.That(result.z, Is.EqualTo(4d).Within(1e-9));
             }
         }
+
+        [Test]
+        public void BoundaryCurvatureQuadricShouldBeSymmetricUnderNeighborSwap()
+        {
+            var v1 = new double3(0.3d, 0.7d, -0.2d);
+            var v2 = new double3(-0.5d, 0.1d, 0.4d);
+            var v3 = new double3(1.1d, 0.25d, 0.05d);
+            const double weight = 500d;
+
+            var q123 = FaQemMath.ComputeBoundaryCurvatureQuadric(v1, v2, v3, weight);
+            var q132 = FaQemMath.ComputeBoundaryCurvatureQuadric(v1, v3, v2, weight);
+
+            Assert.That(q132.M00, Is.EqualTo(q123.M00).Within(1e-10));
+            Assert.That(q132.M01, Is.EqualTo(q123.M01).Within(1e-10));
+            Assert.That(q132.M02, Is.EqualTo(q123.M02).Within(1e-10));
+            Assert.That(q132.M03, Is.EqualTo(q123.M03).Within(1e-10));
+            Assert.That(q132.M11, Is.EqualTo(q123.M11).Within(1e-10));
+            Assert.That(q132.M12, Is.EqualTo(q123.M12).Within(1e-10));
+            Assert.That(q132.M13, Is.EqualTo(q123.M13).Within(1e-10));
+            Assert.That(q132.M22, Is.EqualTo(q123.M22).Within(1e-10));
+            Assert.That(q132.M23, Is.EqualTo(q123.M23).Within(1e-10));
+            Assert.That(q132.M33, Is.EqualTo(q123.M33).Within(1e-10));
+            Assert.That(q123.Evaluate(v1), Is.EqualTo(0d).Within(1e-12));
+            Assert.That(q123.Evaluate(new double3(0.4d, 0.8d, 0.1d)), Is.GreaterThan(0d));
+        }
+
+        [Test]
+        public void AreaEdgeQuadricShouldMatchAreaEdgeCostExactly()
+        {
+            var a = new double3(0.2d, -0.4d, 0.7d);
+            var b = new double3(0.9d, 0.3d, -0.1d);
+            var q = FaQemQuadric.AreaEdge(a, b);
+            var samples = new[]
+            {
+                a, b, (a + b) * 0.5d,
+                new double3(0.5d, 0.5d, 0.5d),
+                new double3(-1.2d, 0.8d, 0.3d),
+                new double3(2.1d, -0.7d, 1.4d),
+            };
+            foreach (var x in samples)
+            {
+                Assert.That(q.Evaluate(x), Is.EqualTo(FaQemMath.AreaEdgeCost(a, b, x)).Within(1e-12));
+            }
+        }
     }
 }

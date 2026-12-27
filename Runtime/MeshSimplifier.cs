@@ -18,6 +18,8 @@ namespace MeshiaKai.MeshSimplification
 {
     public partial struct MeshSimplifier : INativeDisposable
     {
+        internal static bool ForceDirectBoundaryAreaCostForTests;
+
         NativeList<float3> VertexPositionBuffer;
 
         NativeList<float4> VertexNormalBuffer;
@@ -1369,6 +1371,7 @@ namespace MeshiaKai.MeshSimplification
                 ReplayFaQem = ReplayFaQem,
                 HasSourceBlendShapes = HasSourceBlendShapes,
                 SkipOutputOnlyWork = SkipOutputOnlyWork,
+                UseDirectBoundaryAreaCost = ForceDirectBoundaryAreaCostForTests,
                 BlenderTraceLineage = BlenderTraceLineage,
                 BlenderTraceRecords = BlenderTraceRecords,
                 BlenderTraceState = BlenderTraceState,
