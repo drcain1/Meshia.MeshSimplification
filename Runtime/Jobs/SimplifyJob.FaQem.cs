@@ -54,8 +54,9 @@ namespace MeshiaKai.MeshSimplification
         const float FaQemHairTipShortEdge = 0.35f;
         const double FaQemHairUvWeightScale = 1e-4d;
         // Bound occluded inner hair vertices to a looser-but-finite multiple of MaxSurfaceDeviation
-        // (capped at 0.8% of mesh diameter) so hidden hair linings still simplify ahead of visible
-        // strands without cutting chords straight out through thin outer hair shells.
+        // — max(MaxSurfaceDeviation, min(4x, 0.008)) so hidden vertices are never stricter than
+        // visible vertices — letting hidden linings simplify ahead of visible strands without cutting
+        // chords straight out through thin outer hair shells.
         const float FaQemHiddenHairDeviationScale = 4f;
         const float FaQemHiddenHairMaxDeviation = 0.008f;
         // Match the conservative surface limit locally, without weakening tighter user settings.
@@ -86,6 +87,23 @@ namespace MeshiaKai.MeshSimplification
             public double HairBoundaryMaxErrorSq;
             public bool HasAreaCache;
             public FaQemBoundaryAreaCache AreaCache;
+            public bool SkipInterpolatedUvValidation;
+            public bool SkipDisplayedShapeFlipGuard;
+        }
+
+        readonly bool ShouldValidateInterpolatedUv(FaQemOptions settings, in FaQemMode mode) =>
+            !mode.SkipInterpolatedUvValidation && !Options.AllowUnsafeGeometry && settings.ExperimentalUvEnabled &&
+            VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length;
+
+        readonly bool ShouldCheckFiniteInterpolatedUv(FaQemOptions settings, in FaQemMode mode) =>
+            mode.SkipInterpolatedUvValidation && !Options.AllowUnsafeGeometry && settings.ExperimentalUvEnabled &&
+            VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length;
+
+        readonly bool IsInterpolatedUvAllowed(int a, int b, float2 uv, bool validateInterpolatedUv, bool checkFiniteInterpolatedUv)
+        {
+            if (validateInterpolatedUv)
+                return IsFaQemUvReplacementValid(a, b, uv, FaQemUvValidationPolicy.Interpolated);
+            return !checkFiniteInterpolatedUv || math.all(math.isfinite(uv));
         }
 
         // Incremental exact cache for open-boundary Lindstrom-Turk swept-area quadrics (only allocated when borders may move).
@@ -676,24 +694,42 @@ namespace MeshiaKai.MeshSimplification
                         ImportanceWeights = importanceWeights,
                     };
 
-                    queue.Clear();
-                    if (useOpenSeamGroups)
+                    var canDrainOpenGuards =
+                        (openSettings.ExperimentalUvEnabled && VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length) ||
+                        displayed.Active;
+                    for (var openPass = 0; openPass < 2 && TriangleCount > targetTriangleCount; openPass++)
                     {
-                        BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in openSeamGroups, center, scale, openSettings, noEnvelope, in thinShellWorkspace, in openMode);
-                        RunFaQemPass(
-                            queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
-                            uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, strandGuarded, in thinShell, in openSeamGroups, center, scale, openSettings, noEnvelope,
-                            topologyWorkspace, in thinShellWorkspace, in strandWorkspace, deferredCandidates, affectedVertices, affectedTwinSync, affectedEdges,
-                            targetTriangleCount, in openMode, ref changedUv);
-                    }
-                    else
-                    {
-                        BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, openSettings, noEnvelope, in thinShellWorkspace, in openMode);
-                        RunFaQemPass(
-                            queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
-                            uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, strandGuarded, in thinShell, in seamGroups, center, scale, openSettings, noEnvelope,
-                            topologyWorkspace, in thinShellWorkspace, in strandWorkspace, deferredCandidates, affectedVertices, affectedTwinSync, affectedEdges,
-                            targetTriangleCount, in openMode, ref changedUv);
+                        var passMode = openMode;
+                        if (openPass == 1)
+                        {
+                            // Secondary Stage 2b drain: if optional interpolated-UV or displayed-shape
+                            // orientation checks exhausted Stage 2b above target, relax only those two
+                            // guards before falling into Stage 2c (AllowUnsafeGeometry = true) so welded
+                            // seams, rest-pose face orientation, and skinning limits remain protected.
+                            if (!canDrainOpenGuards) break;
+                            passMode.SkipInterpolatedUvValidation = true;
+                            passMode.SkipDisplayedShapeFlipGuard = true;
+                        }
+
+                        queue.Clear();
+                        if (useOpenSeamGroups)
+                        {
+                            BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in openSeamGroups, center, scale, openSettings, noEnvelope, in thinShellWorkspace, in passMode);
+                            RunFaQemPass(
+                                queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
+                                uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, strandGuarded, in thinShell, in openSeamGroups, center, scale, openSettings, noEnvelope,
+                                topologyWorkspace, in thinShellWorkspace, in strandWorkspace, deferredCandidates, affectedVertices, affectedTwinSync, affectedEdges,
+                                targetTriangleCount, in passMode, ref changedUv);
+                        }
+                        else
+                        {
+                            BuildFaQemCandidates(queue, sourceQuadrics, in displayed, uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, in thinShell, in seamGroups, center, scale, openSettings, noEnvelope, in thinShellWorkspace, in passMode);
+                            RunFaQemPass(
+                                queue, sourceQuadrics, in displayed, activeDeltas, displayedQuadrics, poseQuadrics, activePoseCount, poseVertexCount,
+                                uvQuadrics, revisions, seamFlags, emptyLocalMaxDeviation, strandGuarded, in thinShell, in seamGroups, center, scale, openSettings, noEnvelope,
+                                topologyWorkspace, in thinShellWorkspace, in strandWorkspace, deferredCandidates, affectedVertices, affectedTwinSync, affectedEdges,
+                                targetTriangleCount, in passMode, ref changedUv);
+                        }
                     }
                 }
 
@@ -786,8 +822,8 @@ namespace MeshiaKai.MeshSimplification
             var relaxSkinningLimits = relaxStage == FaQemRelaxSoft || relaxStage == FaQemRelaxOpenBorders;
             var checkPoseFlip = relaxStage == FaQemRelaxNone;
             var checkUnpairedThinShell = relaxStage == FaQemRelaxNone;
-            var validateInterpolatedUv = !Options.AllowUnsafeGeometry && settings.ExperimentalUvEnabled &&
-                VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length;
+            var validateInterpolatedUv = ShouldValidateInterpolatedUv(settings, in mode);
+            var checkFiniteInterpolatedUv = ShouldCheckFiniteInterpolatedUv(settings, in mode);
             var isRelaxedFallback = relaxStage != FaQemRelaxNone;
             // Stage 2c sets AllowUnsafeGeometry = true internally to release seam/normal/skinning guards,
             // but callers who requested safe geometry must still enforce the manifold boundary-link guard.
@@ -966,7 +1002,7 @@ namespace MeshiaKai.MeshSimplification
                     (mode.MaxValence > 0 && WillExceedMaxValence(candidate.A, candidate.B, mode.MaxValence)) ||
                     (candidate.SolvedUv
                         ? !IsFaQemJointUvValid(new int2(candidate.A, candidate.B), candidate.Uv)
-                        : (validateInterpolatedUv && !IsFaQemUvReplacementValid(candidate.A, candidate.B, PredictFaQemWrittenUv(candidate.A, candidate.B, candidate.Position), FaQemUvValidationPolicy.Interpolated))) ||
+                        : ((validateInterpolatedUv || checkFiniteInterpolatedUv) && !IsInterpolatedUvAllowed(candidate.A, candidate.B, PredictFaQemWrittenUv(candidate.A, candidate.B, candidate.Position), validateInterpolatedUv, checkFiniteInterpolatedUv))) ||
                     !IsSkinningCollapseValid(candidate.A, candidate.B, candidate.Position, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits) ||
                     !IsFaQemPlacementValid(candidate, settings, in displayed, center, scale, envelope, seamFlags, localMaxDeviation, in mode, checkPoseFlip) ||
                     (checkUnpairedThinShell && !candidate.HasFollower && !Options.AllowUnsafeGeometry &&
@@ -983,7 +1019,7 @@ namespace MeshiaKai.MeshSimplification
                         IsFaQemProtected(candidate.FollowerA, candidate.FollowerB, seamFlags, settings, in seamGroups, useSeamGroups, mode.IgnoreBorderPreservation) ||
                         (mode.MaxValence > 0 && WillExceedMaxValence(candidate.FollowerA, candidate.FollowerB, mode.MaxValence)) ||
                         (ProtectedVertices.Length != 0 && WouldPairDiscardExplicitlyProtectedVertex(candidate.A, candidate.B, candidate.FollowerA, candidate.FollowerB)) ||
-                        (validateInterpolatedUv && !IsFaQemUvReplacementValid(candidate.FollowerA, candidate.FollowerB, PredictFaQemWrittenUv(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition), FaQemUvValidationPolicy.Interpolated)) ||
+                        ((validateInterpolatedUv || checkFiniteInterpolatedUv) && !IsInterpolatedUvAllowed(candidate.FollowerA, candidate.FollowerB, PredictFaQemWrittenUv(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition), validateInterpolatedUv, checkFiniteInterpolatedUv)) ||
                         !IsSkinningCollapseValid(candidate.FollowerA, candidate.FollowerB, candidate.FollowerPosition, out _, (float)scale, relaxSkinningLimits: relaxSkinningLimits)) continue;
                     followerCandidate = new FaQemCandidate
                     {
@@ -2025,12 +2061,12 @@ namespace MeshiaKai.MeshSimplification
             var cost = EvaluateFaQemGeometryCost(followerQ, followerNorm, followerA, followerB, followerWorld, in displayed);
             if (!mode.UsePerpendicularBorders && settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                 cost += settings.AreaWeight * ComputeFaQemAreaCost(new int2(followerA, followerB), followerNorm, center, scale, in mode);
-            var validateInterpolatedUv = !Options.AllowUnsafeGeometry && settings.ExperimentalUvEnabled &&
-                VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length;
-            if (validateInterpolatedUv || uvQuadrics.Length != 0)
+            var validateInterpolatedUv = ShouldValidateInterpolatedUv(settings, in mode);
+            var checkFiniteInterpolatedUv = ShouldCheckFiniteInterpolatedUv(settings, in mode);
+            if (validateInterpolatedUv || checkFiniteInterpolatedUv || uvQuadrics.Length != 0)
             {
                 var uv = PredictFaQemWrittenUv(followerA, followerB, followerWorld);
-                if (validateInterpolatedUv && !IsFaQemUvReplacementValid(followerA, followerB, uv, FaQemUvValidationPolicy.Interpolated))
+                if (!IsInterpolatedUvAllowed(followerA, followerB, uv, validateInterpolatedUv, checkFiniteInterpolatedUv))
                     return false;
                 if (uvQuadrics.Length != 0)
                 {
@@ -2447,8 +2483,8 @@ namespace MeshiaKai.MeshSimplification
                  hasUnpairedThinTol ||
                  ((seamFlags[edge.x] | seamFlags[edge.y]) & FaQemCutOverlapVertex) != 0 ||
                  (isPaired && ((seamFlags[followerA] | seamFlags[followerB]) & FaQemCutOverlapVertex) != 0));
-            var validateInterpolatedUv = !Options.AllowUnsafeGeometry && settings.ExperimentalUvEnabled &&
-                VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length;
+            var validateInterpolatedUv = ShouldValidateInterpolatedUv(settings, in mode);
+            var checkFiniteInterpolatedUv = ShouldCheckFiniteInterpolatedUv(settings, in mode);
             var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || relaxStage == FaQemRelaxSoft || relaxStage == FaQemRelaxOpenBorders || mode.HairMode;
             var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || validateInterpolatedUv || isPaired || relaxStage == FaQemRelaxHard ? 4 : 1);
             var pairWeight = GetPairImportanceWeight(edge.x, edge.y, in mode);
@@ -2465,10 +2501,10 @@ namespace MeshiaKai.MeshSimplification
                 var cost = EvaluateFaQemGeometryCost(q, position, edge.x, edge.y, world, in displayed);
                 if (!mode.UsePerpendicularBorders && settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                     cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, position, center, scale, in mode);
-                if (validateInterpolatedUv || uvQuadrics.Length != 0)
+                if (validateInterpolatedUv || checkFiniteInterpolatedUv || uvQuadrics.Length != 0)
                 {
                     var uv = PredictFaQemWrittenUv(edge.x, edge.y, world);
-                    if (validateInterpolatedUv && !IsFaQemUvReplacementValid(edge.x, edge.y, uv, FaQemUvValidationPolicy.Interpolated))
+                    if (!IsInterpolatedUvAllowed(edge.x, edge.y, uv, validateInterpolatedUv, checkFiniteInterpolatedUv))
                         continue;
                     if (uvQuadrics.Length != 0)
                     {
@@ -3430,9 +3466,14 @@ namespace MeshiaKai.MeshSimplification
                 return false;
             }
             var preserveSurvivorAttributes = candidate.IsSeamGroup && !candidate.SeamMoveOptimal;
-            // Guard active displayed blendshape orientation across Stage 1 and safe relaxed Stages 2a/2b
-            // (Stage 2c already returns early via Options.AllowUnsafeGeometry above).
-            if (displayed.Active && WillFaQemDisplayedShapeFlip(candidate.A, candidate.B, candidate.Position, in displayed, preserveSurvivorAttributes: preserveSurvivorAttributes))
+            // Guard active displayed blendshape orientation across Stage 1 and safe relaxed Stages 2a/2b;
+            // during the secondary Stage 2b drain (SkipDisplayedShapeFlipGuard), retain finite merged
+            // positions and deltas while releasing displayed-face orientation and degeneracy checks
+            // (rest-pose face checks remain active).
+            if (displayed.Active && WillFaQemDisplayedShapeFlip(
+                candidate.A, candidate.B, candidate.Position, in displayed,
+                preserveSurvivorAttributes: preserveSurvivorAttributes,
+                skipOrientationCheck: mode.SkipDisplayedShapeFlipGuard))
             {
                 return false;
             }
@@ -3448,7 +3489,8 @@ namespace MeshiaKai.MeshSimplification
             int vertexB,
             float3 mergedWorld,
             in FaQemDisplayedShape displayed,
-            bool preserveSurvivorAttributes = false)
+            bool preserveSurvivorAttributes = false,
+            bool skipOrientationCheck = false)
         {
             var mergedDelta = preserveSurvivorAttributes
                 ? displayed.ActiveDeltas[vertexA]
@@ -3456,6 +3498,7 @@ namespace MeshiaKai.MeshSimplification
             if (!math.all(math.isfinite(mergedDelta))) return true;
             var shapedMergedF = mergedWorld + mergedDelta;
             if (!math.all(math.isfinite(shapedMergedF))) return true;
+            if (skipOrientationCheck) return false;
 
             var invScale = 1d / math.max(1e-15d, displayed.Scale);
             var center = displayed.Center;

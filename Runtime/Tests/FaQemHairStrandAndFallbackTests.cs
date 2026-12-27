@@ -1273,6 +1273,252 @@ namespace MeshiaKai.MeshSimplification.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async System.Threading.Tasks.Task RelaxedStage2bDrainsOptionalUvAndShapeGuardsBeforeStage2cOpensSeams(bool withActiveBlendShape)
+        {
+            // Open-ended cylinder with welded vertical UV seams (2 split UV panels sharing exact
+            // world positions along two vertical seam lines) plus strongly warped interior UVs (and optionally
+            // an active fit blendshape that creases sharply on collapse) so Stage 2b's primary pass exhausts
+            // above the requested target. The secondary Stage 2b drain must finish safely without dropping into
+            // Stage 2c (AllowUnsafeGeometry = true) and tearing welded seams open into cracks.
+            const int segsPerPanel = 8;
+            const int rows = 10;
+            const int totalSegs = segsPerPanel * 2;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            var bsDeltas = new List<Vector3>();
+
+            for (var panel = 0; panel < 2; panel++)
+            {
+                var panelBase = verts.Count;
+                for (var r = 0; r <= rows; r++)
+                {
+                    var v = (float)r / rows;
+                    var y = v * 0.5f;
+                    var radius = 0.14f + 0.04f * v;
+                    for (var s = 0; s <= segsPerPanel; s++)
+                    {
+                        // Exact modulo wrap so seam vertices at seg 0 and totalSegs share bitwise-identical positions.
+                        var seg = (panel * segsPerPanel + s) % totalSegs;
+                        var angle = (float)seg / totalSegs * Mathf.PI * 2f;
+                        var x = Mathf.Cos(angle) * radius;
+                        var z = Mathf.Sin(angle) * radius;
+                        verts.Add(new Vector3(x, y, z));
+
+                        // Warped interior UVs that constrain interpolated-UV merges tightly in Stage 1 / 2a / primary 2b.
+                        var uLocal = (float)s / segsPerPanel;
+                        var warp = 0.08f * Mathf.Sin(uLocal * Mathf.PI * 3f) * Mathf.Sin(v * Mathf.PI);
+                        var uCoord = (panel == 0 ? 0.05f : 0.55f) + 0.4f * uLocal;
+                        var vCoord = 0.1f + 0.8f * v + warp;
+                        uvs.Add(new Vector2(uCoord, vCoord));
+
+                        // Optional active blendshape creating a steep radial pleat on alternating rows.
+                        var pleat = (r % 2 == 1 && s > 0 && s < segsPerPanel) ? 0.035f : 0f;
+                        bsDeltas.Add(new Vector3(Mathf.Cos(angle) * pleat, 0f, Mathf.Sin(angle) * pleat));
+                    }
+                }
+                var stride = segsPerPanel + 1;
+                for (var r = 0; r < rows; r++)
+                for (var s = 0; s < segsPerPanel; s++)
+                {
+                    var i = panelBase + r * stride + s;
+                    tris.Add(i); tris.Add(i + stride + 1); tris.Add(i + 1);
+                    tris.Add(i); tris.Add(i + stride); tris.Add(i + stride + 1);
+                }
+            }
+
+            var source = new Mesh
+            {
+                name = withActiveBlendShape ? "WeldedSeamCylinder_BS" : "WeldedSeamCylinder_UV",
+                vertices = verts.ToArray(),
+                uv = uvs.ToArray(),
+                triangles = tris.ToArray(),
+            };
+            source.RecalculateNormals();
+            source.RecalculateTangents();
+            source.RecalculateBounds();
+            FaQemInputs? faQemInputs = null;
+            if (withActiveBlendShape)
+            {
+                var zero = new Vector3[verts.Count];
+                source.AddBlendShapeFrame("Pleat", 100f, bsDeltas.ToArray(), zero, zero);
+                var active = new ActiveBlendShapeWeights(new[] { new ActiveBlendShapeWeight(0, 100f) });
+                faQemInputs = new FaQemInputs(active, null, null, null);
+            }
+
+            var syncOut = new Mesh();
+            var replayOut = new Mesh();
+            try
+            {
+                FaQemReplayCache.Clear();
+                var srcWeldedOpen = CountWeldedOpenBoundaryEdges(source);
+                Assert.AreEqual(totalSegs * 2, srcWeldedOpen, "Source cylinder should only have open edges on top and bottom rims.");
+
+                var opts = MeshSimplifierOptions.Default;
+                opts.FaQem.ExperimentalUvEnabled = true;
+                opts.FaQem.ExperimentalJointUv = false;
+                opts.FaQem.MaxSurfaceDeviation = 0.0015f;
+                opts.FaQem.AllowRelaxedFallback = true;
+
+                // Push aggressively below Stage 1 floor (320 -> 56 tris) so Stage 2b secondary drain is exercised.
+                const int targetTris = 56;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = targetTris,
+                };
+                var report = MeshSimplifier.SimplifyWithReport(source, target, opts, null, syncOut, null, faQemInputs);
+                var outTris = syncOut.triangles.Length / 3;
+                Assert.LessOrEqual(outTris, targetTris + 2, "Relaxed Stage 2b drain must reach the requested target.");
+                Assert.IsTrue(report.UsedFaQemRelaxedFallback, "Fixture must exercise relaxed fallback.");
+
+                // Welded seam integrity: verify exact open-cylinder boundary topology (exactly 2 simple closed
+                // boundary loops with every boundary vertex degree == 2, and no vertical seam tear spanning height).
+                var outBoundary = AnalyzeWeldedBoundaryTopology(syncOut);
+                Assert.LessOrEqual(outBoundary.OpenEdgeCount, srcWeldedOpen,
+                    $"Stage 2b drain opened welded seams (srcOpen={srcWeldedOpen}, outOpen={outBoundary.OpenEdgeCount}).");
+                Assert.AreEqual(2, outBoundary.LoopCount,
+                    $"Open cylinder must preserve exactly 2 closed rim boundary loops with zero interior seam cracks (found {outBoundary.LoopCount} loops, nonManifoldBoundaryVerts={outBoundary.NonDegreeTwoVertexCount}).");
+                Assert.AreEqual(0, outBoundary.NonDegreeTwoVertexCount,
+                    "Welded boundary loops must stay simple (no T-junction seam tears).");
+                Assert.Less(outBoundary.MaxLoopYSpan, 0.35f,
+                    $"A boundary loop spanned {outBoundary.MaxLoopYSpan:F3} m vertically, indicating a vertical seam crack connecting top and bottom rims.");
+
+                // All output vertices, UVs, and blendshape deltas must remain finite.
+                var outVerts = syncOut.vertices;
+                for (var i = 0; i < outVerts.Length; i++)
+                    Assert.IsTrue(float.IsFinite(outVerts[i].x) && float.IsFinite(outVerts[i].y) && float.IsFinite(outVerts[i].z));
+                var outUvs = syncOut.uv;
+                for (var i = 0; i < outUvs.Length; i++)
+                    Assert.IsTrue(float.IsFinite(outUvs[i].x) && float.IsFinite(outUvs[i].y));
+                if (withActiveBlendShape)
+                {
+                    var dv = new Vector3[outVerts.Length];
+                    syncOut.GetBlendShapeFrameVertices(0, 0, dv, null, null);
+                    for (var i = 0; i < dv.Length; i++)
+                        Assert.IsTrue(float.IsFinite(dv[i].x) && float.IsFinite(dv[i].y) && float.IsFinite(dv[i].z));
+                }
+
+                // Also verify zero-UV-weight drain preserves finite UVs.
+                var zeroWeightOpts = opts;
+                zeroWeightOpts.FaQem.ExperimentalUvWeight = 0f;
+                var zeroWeightOut = new Mesh();
+                try
+                {
+                    MeshSimplifier.Simplify(source, target, zeroWeightOpts, null, zeroWeightOut, null, faQemInputs);
+                    foreach (var uv in zeroWeightOut.uv)
+                        Assert.IsTrue(float.IsFinite(uv.x) && float.IsFinite(uv.y));
+                }
+                finally { Object.DestroyImmediate(zeroWeightOut); }
+
+                // Count-profile and replay parity must match sync output identically (including blendshape deltas).
+                var profile = MeshSimplifier.MeasureFaQemCounts(source, 0, opts, null, null, faQemInputs);
+                Assert.IsTrue(profile.TryGetOutput(targetTris, out var profileTris));
+                Assert.AreEqual(outTris, profileTris, "Count profile must match sync output across Stage 2b drain.");
+
+                var replay = await MeshSimplifier.PrepareFaQemReplayAsync(source, opts, faQemInputs: faQemInputs);
+                await replay.WriteAsync(targetTris, replayOut);
+                CollectionAssert.AreEqual(syncOut.vertices, replayOut.vertices, "Replay vertices must match sync across Stage 2b drain.");
+                CollectionAssert.AreEqual(syncOut.triangles, replayOut.triangles, "Replay triangles must match sync across Stage 2b drain.");
+                CollectionAssert.AreEqual(syncOut.uv, replayOut.uv, "Replay UVs must match sync across Stage 2b drain.");
+                if (withActiveBlendShape)
+                {
+                    Assert.AreEqual(syncOut.blendShapeCount, replayOut.blendShapeCount);
+                    var syncDelta = new Vector3[syncOut.vertexCount];
+                    var replayDelta = new Vector3[replayOut.vertexCount];
+                    syncOut.GetBlendShapeFrameVertices(0, 0, syncDelta, null, null);
+                    replayOut.GetBlendShapeFrameVertices(0, 0, replayDelta, null, null);
+                    CollectionAssert.AreEqual(syncDelta, replayDelta, "Replay blendshape deltas must match sync across Stage 2b drain.");
+                }
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(syncOut);
+                Object.DestroyImmediate(replayOut);
+            }
+        }
+
+        private static (int OpenEdgeCount, int LoopCount, int NonDegreeTwoVertexCount, float MaxLoopYSpan) AnalyzeWeldedBoundaryTopology(Mesh mesh)
+        {
+            var verts = mesh.vertices;
+            var tris = mesh.triangles;
+            var weld = new Dictionary<(long, long, long), int>(verts.Length);
+            var map = new int[verts.Length];
+            var weldedY = new List<float>();
+            for (var i = 0; i < verts.Length; i++)
+            {
+                var p = verts[i];
+                var key = ((long)Math.Round(p.x * 100000.0), (long)Math.Round(p.y * 100000.0), (long)Math.Round(p.z * 100000.0));
+                if (!weld.TryGetValue(key, out var id))
+                {
+                    id = weldedY.Count;
+                    weld[key] = id;
+                    weldedY.Add(p.y);
+                }
+                map[i] = id;
+            }
+            var edgeCounts = new Dictionary<long, int>(tris.Length);
+            for (var t = 0; t < tris.Length; t += 3)
+            {
+                int a = map[tris[t]], b = map[tris[t + 1]], c = map[tris[t + 2]];
+                if (a == b || b == c || c == a) continue;
+                int[] e0 = { a, b, c }; int[] e1 = { b, c, a };
+                for (var k = 0; k < 3; k++)
+                {
+                    var u = Math.Min(e0[k], e1[k]);
+                    var v = Math.Max(e0[k], e1[k]);
+                    var ek = ((long)u << 32) | (uint)v;
+                    edgeCounts[ek] = edgeCounts.TryGetValue(ek, out var cnt) ? cnt + 1 : 1;
+                }
+            }
+            var adj = new Dictionary<int, List<int>>();
+            var openEdges = 0;
+            foreach (var kv in edgeCounts)
+            {
+                if (kv.Value != 1) continue;
+                openEdges++;
+                var u = (int)(kv.Key >> 32);
+                var v = (int)(uint)kv.Key;
+                if (!adj.TryGetValue(u, out var lu)) adj[u] = lu = new List<int>(2);
+                if (!adj.TryGetValue(v, out var lv)) adj[v] = lv = new List<int>(2);
+                lu.Add(v);
+                lv.Add(u);
+            }
+            var nonDeg2 = 0;
+            foreach (var kv in adj)
+                if (kv.Value.Count != 2) nonDeg2++;
+            var visited = new HashSet<int>();
+            var loops = 0;
+            var maxYSpan = 0f;
+            var queue = new Queue<int>();
+            foreach (var start in adj.Keys)
+            {
+                if (!visited.Add(start)) continue;
+                loops++;
+                var minY = float.PositiveInfinity;
+                var maxY = float.NegativeInfinity;
+                queue.Enqueue(start);
+                while (queue.Count > 0)
+                {
+                    var cur = queue.Dequeue();
+                    var y = weldedY[cur];
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                    foreach (var nb in adj[cur])
+                        if (visited.Add(nb)) queue.Enqueue(nb);
+                }
+                if (maxY - minY > maxYSpan) maxYSpan = maxY - minY;
+            }
+            return (openEdges, loops, nonDeg2, maxYSpan);
+        }
+
+        private static int CountWeldedOpenBoundaryEdges(Mesh mesh)
+            => AnalyzeWeldedBoundaryTopology(mesh).OpenEdgeCount;
+
         private static void AssertEverySurvivingVertexIsManifoldSingleFan(Mesh mesh)
         {
             var tris = mesh.triangles;

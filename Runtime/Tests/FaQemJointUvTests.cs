@@ -481,5 +481,226 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(output);
             }
         }
+
+        [Test]
+        public void ShouldSimplifyPlanarProjectedMatcapUvWithoutStarvingCleanTexturedSubmesh()
+        {
+            // Submesh 0: clean textured cloth strip (curved slightly so collapses have positive cost).
+            // Submesh 1: planar-projected 3D cylinder (front=+UV, back=-UV, edge-on side walls=0 UV area)
+            // matching real matcap clasp/ring hardware that previously froze under PreserveDegenerateMapping.
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var sub0 = new List<int>();
+            var sub1 = new List<int>();
+
+            const int stripX = 16;
+            const int stripY = 3;
+            for (var y = 0; y <= stripY; y++)
+            {
+                for (var x = 0; x <= stripX; x++)
+                {
+                    var u = (float)x / stripX;
+                    var v = (float)y / stripY;
+                    verts.Add(new Vector3(u * 0.2f, v * 0.04f, 0.004f * Mathf.Sin(u * Mathf.PI * 3f)));
+                    uvs.Add(new Vector2(0.05f + 0.4f * u, 0.05f + 0.4f * v));
+                }
+            }
+            var s0Stride = stripX + 1;
+            for (var y = 0; y < stripY; y++)
+            for (var x = 0; x < stripX; x++)
+            {
+                var i = y * s0Stride + x;
+                sub0.Add(i); sub0.Add(i + 1); sub0.Add(i + s0Stride + 1);
+                sub0.Add(i); sub0.Add(i + s0Stride + 1); sub0.Add(i + s0Stride);
+            }
+
+            // Submesh 1: closed planar-projected rectangular tube (4 flat sides -> 2 sides are exact edge-on
+            // zero-area UV faces when projected along X/Y, 1 side is +UV, 1 side is -UV).
+            var baseVert = verts.Count;
+            const int ringSegs = 20;
+            const int ringRows = 10;
+            for (var r = 0; r <= ringRows; r++)
+            {
+                var y = 0.08f + 0.06f * ((float)r / ringRows);
+                for (var s = 0; s < ringSegs; s++)
+                {
+                    // Square-ish cross section so side segments align strictly on constant X -> exact zero UV area!
+                    var t = (float)s / ringSegs * 4f;
+                    float x, z;
+                    if (t < 1f) { x = -0.02f + 0.04f * t; z = 0.02f; }
+                    else if (t < 2f) { x = 0.02f; z = 0.02f - 0.04f * (t - 1f); }
+                    else if (t < 3f) { x = 0.02f - 0.04f * (t - 2f); z = -0.02f; }
+                    else { x = -0.02f; z = -0.02f + 0.04f * (t - 3f); }
+                    verts.Add(new Vector3(0.1f + x, y, z));
+                    // Planar projection along Z onto UV (x, y): the two constant-X walls have exact zero UV area.
+                    uvs.Add(new Vector2(0.75f + x * 4f, 0.55f + (y - 0.08f) * 4f));
+                }
+            }
+            for (var r = 0; r < ringRows; r++)
+            for (var s = 0; s < ringSegs; s++)
+            {
+                var sn = (s + 1) % ringSegs;
+                var i00 = baseVert + r * ringSegs + s;
+                var i10 = baseVert + r * ringSegs + sn;
+                var i01 = baseVert + (r + 1) * ringSegs + s;
+                var i11 = baseVert + (r + 1) * ringSegs + sn;
+                sub1.Add(i00); sub1.Add(i10); sub1.Add(i11);
+                sub1.Add(i00); sub1.Add(i11); sub1.Add(i01);
+            }
+
+            var source = new Mesh { name = "PlanarMatcapAndCloth" };
+            source.vertices = verts.ToArray();
+            source.uv = uvs.ToArray();
+            source.subMeshCount = 2;
+            source.SetTriangles(sub0, 0);
+            source.SetTriangles(sub1, 1);
+            source.RecalculateNormals();
+            source.RecalculateTangents();
+            source.RecalculateBounds();
+
+            var output = new Mesh();
+            try
+            {
+                var srcSub1Tris = sub1.Count / 3;
+                var zeroUvCount = 0;
+                for (var i = 0; i < sub1.Count; i += 3)
+                {
+                    var a = uvs[sub1[i]]; var b = uvs[sub1[i + 1]]; var c = uvs[sub1[i + 2]];
+                    if (((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x) == 0d)
+                        zeroUvCount++;
+                }
+                Assert.Greater(zeroUvCount, 50, "Fixture must contain edge-on zero-area UV faces in planar matcap submesh.");
+
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.ExperimentalUvEnabled = true;
+                options.FaQem.ExperimentalJointUv = false;
+                options.FaQem.MaxSurfaceDeviation = 0.002f;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = (sub0.Count + sub1.Count) / 3 / 3,
+                };
+                MeshSimplifier.Simplify(source, target, options, output);
+
+                var outSub0Tris = output.GetTriangles(0);
+                var outSub1Tris = output.GetTriangles(1);
+                Assert.Less(outSub1Tris.Length / 3, srcSub1Tris / 2,
+                    $"Planar-projected matcap submesh should simplify below 50% ({outSub1Tris.Length / 3}/{srcSub1Tris}) instead of freezing on zero-area UV faces.");
+                Assert.GreaterOrEqual(outSub0Tris.Length / 3, 24,
+                    $"Matcap simplification must leave adequate triangle budget on the curved textured cloth submesh (retained {outSub0Tris.Length / 3}).");
+
+                // Submesh 0 (clean textured fabric strip) must retain zero UV inversions.
+                var outUv = output.uv;
+                var sub0Flips = 0;
+                for (var i = 0; i < outSub0Tris.Length; i += 3)
+                {
+                    var a = outUv[outSub0Tris[i]]; var b = outUv[outSub0Tris[i + 1]]; var c = outUv[outSub0Tris[i + 2]];
+                    var det = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                    if (det <= 0d) sub0Flips++;
+                }
+                Assert.AreEqual(0, sub0Flips, "Clean textured fabric submesh must keep zero UV foldovers.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ShouldNotUnfoldZeroAreaRimSliverOppositeToCleanUvStar(bool mirrored)
+        {
+            // Clean textured cloth panel with an extruded 1D zero-area UV rim along u = 1 (like Me_Skirt hem).
+            // Degenerate rim triangles may unfold ONLY consistently with the neighboring clean UV star,
+            // never backwards to create a UV foldover edge.
+            const int cols = 12;
+            const int rows = 5; // rows 0..3 = textured cloth, rows 3..5 = 1D UV rim clamped at u=0.9f
+            const float rimU = 0.9f;
+            var stride = cols + 1;
+            var verts = new Vector3[stride * (rows + 1)];
+            var uvs = new Vector2[verts.Length];
+            var tris = new List<int>();
+            for (var r = 0; r <= rows; r++)
+            {
+                for (var c = 0; c <= cols; c++)
+                {
+                    var idx = r * stride + c;
+                    var x = (float)c / cols;
+                    var y = r <= 3 ? (float)r / 3f : 1f;
+                    var baseZ = 0.03f * Mathf.Sin(x * Mathf.PI * 2f);
+                    var z = baseZ + Mathf.Max(0, r - 3) * 0.02f;
+                    verts[idx] = new Vector3(x, y, z);
+                    // Use the exact same literal rimU for r == 3, 4, 5 (avoiding 1-ULP float drift from 0.1f + 0.8f * 1f).
+                    var u = r >= 3 ? rimU : 0.1f + 0.8f * ((float)r / 3f);
+                    var v = 0.1f + 0.8f * x;
+                    uvs[idx] = new Vector2(mirrored ? 1f - u : u, v);
+                }
+            }
+            for (var r = 0; r < rows; r++)
+            for (var c = 0; c < cols; c++)
+            {
+                var i = r * stride + c;
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + stride + 1);
+                tris.Add(i); tris.Add(i + stride + 1); tris.Add(i + stride);
+            }
+
+            var source = new Mesh { name = mirrored ? "ZeroRimMirrored" : "ZeroRim", vertices = verts, uv = uvs, triangles = tris.ToArray() };
+            source.RecalculateNormals();
+            source.RecalculateTangents();
+            var output = new Mesh();
+            try
+            {
+                // Verify fixture preconditions: exactly 72 consistently-oriented textured tris and 48 exact zero-area rim tris.
+                var expectedSign = mirrored ? 1 : -1;
+                var srcTextured = 0;
+                var srcExactZero = 0;
+                for (var t = 0; t < tris.Count; t += 3)
+                {
+                    var a = uvs[tris[t]]; var b = uvs[tris[t + 1]]; var c = uvs[tris[t + 2]];
+                    var area = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                    if (area == 0d) srcExactZero++;
+                    else
+                    {
+                        Assert.IsTrue(expectedSign > 0 ? area > 0d : area < 0d,
+                            $"Source textured face must match expected sign (mirrored={mirrored}, area={area:E3}).");
+                        srcTextured++;
+                    }
+                }
+                Assert.AreEqual(72, srcTextured);
+                Assert.AreEqual(48, srcExactZero);
+
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.ExperimentalUvEnabled = true;
+                options.FaQem.ExperimentalJointUv = false;
+                options.FaQem.MaxSurfaceDeviation = 0.02f;
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 40 };
+                MeshSimplifier.Simplify(source, target, options, output);
+
+                var outUv = output.uv;
+                var outTris = output.triangles;
+                Assert.Less(outTris.Length / 3, source.triangles.Length / 3);
+
+                // Verify every surviving nonzero UV triangle keeps the exact expected winding (catching both
+                // foldover edges AND isolated backwards-unfolded rim triangles) and that textured faces survive.
+                var survivingTextured = 0;
+                var wrongSign = 0;
+                for (var t = 0; t < outTris.Length; t += 3)
+                {
+                    var a = outUv[outTris[t]]; var b = outUv[outTris[t + 1]]; var c = outUv[outTris[t + 2]];
+                    var area = ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
+                    if (area == 0d) continue;
+                    if (expectedSign > 0 ? area > 0d : area < 0d) survivingTextured++;
+                    else wrongSign++;
+                }
+                Assert.Greater(survivingTextured, 0, "Textured panel triangles must survive simplification.");
+                Assert.AreEqual(0, wrongSign, $"Zero-area UV rim (mirrored={mirrored}) must not unfold opposite to the clean UV star.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(output);
+            }
+        }
     }
 }

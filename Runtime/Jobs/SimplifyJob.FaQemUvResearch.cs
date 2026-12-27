@@ -12,21 +12,28 @@ namespace MeshiaKai.MeshSimplification
             public readonly bool RequireSameTile;
             public readonly bool RequireStarBounds;
             public readonly bool CheckOnlyMoveVertex;
+            public readonly bool PreserveDegenerateMapping;
             public readonly double MinAreaRatio;
 
-            public FaQemUvValidationPolicy(bool requireSameTile, bool requireStarBounds, bool checkOnlyMoveVertex, double minAreaRatio)
+            public FaQemUvValidationPolicy(
+                bool requireSameTile,
+                bool requireStarBounds,
+                bool checkOnlyMoveVertex,
+                bool preserveDegenerateMapping,
+                double minAreaRatio)
             {
                 RequireSameTile = requireSameTile;
                 RequireStarBounds = requireStarBounds;
                 CheckOnlyMoveVertex = checkOnlyMoveVertex;
+                PreserveDegenerateMapping = preserveDegenerateMapping;
                 MinAreaRatio = minAreaRatio;
             }
 
-            public static FaQemUvValidationPolicy JointUv => new(requireSameTile: true, requireStarBounds: true, checkOnlyMoveVertex: false, minAreaRatio: 0.05d);
-            public static FaQemUvValidationPolicy Interpolated => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, minAreaRatio: 0.005d);
-            public static FaQemUvValidationPolicy SeamStayStrict => new(requireSameTile: true, requireStarBounds: false, checkOnlyMoveVertex: true, minAreaRatio: 0.05d);
-            public static FaQemUvValidationPolicy SeamStayRelaxed => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: true, minAreaRatio: 0.005d);
-            public static FaQemUvValidationPolicy SeamMove => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, minAreaRatio: 0.005d);
+            public static FaQemUvValidationPolicy JointUv => new(requireSameTile: true, requireStarBounds: true, checkOnlyMoveVertex: false, preserveDegenerateMapping: true, minAreaRatio: 0.05d);
+            public static FaQemUvValidationPolicy Interpolated => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, preserveDegenerateMapping: false, minAreaRatio: 0.005d);
+            public static FaQemUvValidationPolicy SeamStayStrict => new(requireSameTile: true, requireStarBounds: false, checkOnlyMoveVertex: true, preserveDegenerateMapping: true, minAreaRatio: 0.05d);
+            public static FaQemUvValidationPolicy SeamStayRelaxed => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: true, preserveDegenerateMapping: true, minAreaRatio: 0.005d);
+            public static FaQemUvValidationPolicy SeamMove => new(requireSameTile: false, requireStarBounds: false, checkOnlyMoveVertex: false, preserveDegenerateMapping: true, minAreaRatio: 0.005d);
         }
 
         readonly bool IsFaQemJointUvValid(int2 edge, float2 uv)
@@ -47,12 +54,17 @@ namespace MeshiaKai.MeshSimplification
 
             var min = math.min(a, b);
             var max = math.max(a, b);
+            var hasPos = false;
+            var hasNeg = false;
+            var unfoldedPos = false;
+            var unfoldedNeg = false;
             var startSide = policy.CheckOnlyMoveVertex ? 1 : 0;
             for (var side = startSide; side < 2; side++)
             {
                 var vertex = side == 0 ? stayOrA : moveOrB;
                 var other = side == 0 ? moveOrB : stayOrA;
-                if (!policy.RequireStarBounds && math.all(newUv == VertexTexCoord0Buffer[vertex].xy))
+                var uvUnchanged = math.all(newUv == VertexTexCoord0Buffer[vertex].xy);
+                if (!policy.RequireStarBounds && policy.PreserveDegenerateMapping && uvUnchanged)
                     continue;
 
                 foreach (var ti in VertexContainingTriangles.GetValuesForKey(vertex))
@@ -69,23 +81,52 @@ namespace MeshiaKai.MeshSimplification
                     }
                     if (math.any(t == other)) continue;
                     var before = UvSignedArea(u0, u1, u2);
+                    if (!math.isfinite(before)) return false;
+                    if (uvUnchanged)
+                    {
+                        if (before > 0d) hasPos = true;
+                        else if (before < 0d) hasNeg = true;
+                        continue;
+                    }
                     var after = UvSignedArea(
                         t.x == vertex ? newUv : u0,
                         t.y == vertex ? newUv : u1,
                         t.z == vertex ? newUv : u2);
-                    if (!math.isfinite(before) || !math.isfinite(after)) return false;
+                    if (!math.isfinite(after)) return false;
                     var absBefore = math.abs(before);
                     var absAfter = math.abs(after);
                     if (before != 0d)
                     {
                         // Preserve each face's original UV orientation (including mirrored and near-degenerate islands)
                         // and prevent zero-area collapse.
-                        if (before > 0d ? after <= 0d : after >= 0d) return false;
-                        if (absAfter < absBefore * policy.MinAreaRatio) return false;
+                        if (before > 0d)
+                        {
+                            if (after <= 0d || absAfter < absBefore * policy.MinAreaRatio) return false;
+                            hasPos = true;
+                        }
+                        else
+                        {
+                            if (after >= 0d || absAfter < absBefore * policy.MinAreaRatio) return false;
+                            hasNeg = true;
+                        }
                     }
-                    // Leave degenerate UV faces degenerate rather than introducing a new mapping.
-                    if (absBefore < 1e-14d && absAfter > 1e-14d) return false;
+                    else if (!policy.PreserveDegenerateMapping)
+                    {
+                        if (after > 0d) unfoldedPos = true;
+                        else if (after < 0d) unfoldedNeg = true;
+                    }
+                    // Preserve degenerate mappings for joint UV and seam operations.
+                    // Interpolated merges may unfold exactly zero-area faces provided they agree
+                    // with a consistently oriented surviving star; mixed stars retain per-face
+                    // orientation and area checks for all nonzero faces.
+                    if (policy.PreserveDegenerateMapping && absBefore < 1e-14d && absAfter > 1e-14d) return false;
                 }
+            }
+            if (!policy.PreserveDegenerateMapping)
+            {
+                if (hasPos && !hasNeg && unfoldedNeg) return false;
+                if (hasNeg && !hasPos && unfoldedPos) return false;
+                if (!hasPos && !hasNeg && unfoldedPos && unfoldedNeg) return false;
             }
             return !policy.RequireStarBounds || (math.all(newUv >= min) && math.all(newUv <= max));
         }
