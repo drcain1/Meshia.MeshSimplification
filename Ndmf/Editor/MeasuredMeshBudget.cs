@@ -398,6 +398,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
     internal sealed class MeasuredMeshSet : IDisposable
     {
         internal string Settings = string.Empty;
+        internal string AvatarState = string.Empty;
         internal int InputRevision;
         internal int ExternalInputRevision;
         internal bool HasStaleSourceContent;
@@ -505,13 +506,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal static async Task<int> FindReductionAsync(MeasuredMeshResponse mesh,
             int current, int reduction, Func<bool> stillCurrent)
         {
-            if (reduction <= 0 || current <= 1) return current;
+            var effectiveCurrent = Math.Min(current, mesh.SourceCount);
+            if (reduction <= 0 || effectiveCurrent <= 1) return current;
             var produced = await mesh.MeasureAsync(current);
             var best = current;
             var bestSaving = 0;
-            var high = current;
+            var high = effectiveCurrent;
             var low = 1;
-            var trial = Math.Max(low, current - reduction);
+            var trial = Math.Max(low, effectiveCurrent - reduction);
             var maxAttempts = mesh.HasCountProfile ? 20 : 8;
             for (var attempt = 0; attempt < maxAttempts && low < high; attempt++)
             {
@@ -646,9 +648,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 var current = targets[meshes[i].Index];
                 var start = startingTargets?[meshes[i].Index] ?? current;
+                var effectiveStart = Math.Min(start, meshes[i].SourceCount);
                 probeFloors[i] = (meshes[i].AllowsProtectedFloorFitting || meshes[i].EnforcesProtectionFloor)
                     ? 0
-                    : Math.Max(1, (int)Math.Ceiling(start * .75));
+                    : Math.Max(1, (int)Math.Ceiling(effectiveStart * .75));
             }
             PrewarmMissingProfiles(meshes, probeFloors, cancel);
 
@@ -661,7 +664,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var mesh = meshes[i];
                 if (cancel?.Invoke() == true) throw new OperationCanceledException();
                 var current = targets[mesh.Index];
+                var effectiveCurrent = Math.Min(current, mesh.SourceCount);
                 var start = startingTargets?[mesh.Index] ?? current;
+                var effectiveStart = Math.Min(start, mesh.SourceCount);
                 var scale = finalScales != null && finalScales.TryGetValue(mesh.Index, out var observed) &&
                     observed >= .125 && observed <= 8 ? observed : 1;
                 var produced = mesh.Measure(current);
@@ -686,11 +691,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var startOutput = startingOutputs != null && startingOutputs[mesh.Index] >= 0
                     ? startingOutputs[mesh.Index] : produced;
                 var minProtectedTarget = mesh.EnforcesProtectionFloor && fullProfile != null ? Math.Max(1, protectedFloor) : 1;
-                var floor25 = Math.Max(minProtectedTarget, (int)Math.Ceiling(start * .75));
+                var floor25 = Math.Max(minProtectedTarget, (int)Math.Ceiling(effectiveStart * .75));
                 var minProtectedOutput = mesh.EnforcesProtectionFloor && fullProfile != null ? protectedFloor : 0;
                 var outputRoom25 = Math.Max(0, produced - Math.Max(minProtectedOutput, (int)Math.Ceiling(startOutput * .75)));
-                var floorOutput25 = current > floor25 && outputRoom25 > 0 ? mesh.Measure(floor25) : produced;
-                var cap25 = current > floor25 && outputRoom25 > 0
+                var floorOutput25 = effectiveCurrent > floor25 && outputRoom25 > 0 ? mesh.Measure(floor25) : produced;
+                var cap25 = effectiveCurrent > floor25 && outputRoom25 > 0
                     ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom25, Math.Max(0, produced - floorOutput25)) * scale))
                     : 0;
 
@@ -705,12 +710,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (mesh.AllowsProtectedFloorFitting && fullProfile != null)
                 {
                     var protFloor = Math.Max(1, protectedFloor);
-                    if (current > protFloor && produced > protectedFloor)
+                    if (effectiveCurrent > protFloor && produced > protectedFloor)
                     {
-                        floor50 = Math.Max(protFloor, (int)Math.Ceiling(start * .50));
+                        floor50 = Math.Max(protFloor, (int)Math.Ceiling(effectiveStart * .50));
                         var outputRoom50 = Math.Max(0, produced - Math.Max(protectedFloor, (int)Math.Ceiling(startOutput * .50)));
-                        var floorOutput50 = current > floor50 && outputRoom50 > 0 ? mesh.Measure(floor50) : produced;
-                        cap50 = Math.Max(cap25, current > floor50 && outputRoom50 > 0
+                        var floorOutput50 = effectiveCurrent > floor50 && outputRoom50 > 0 ? mesh.Measure(floor50) : produced;
+                        cap50 = Math.Max(cap25, effectiveCurrent > floor50 && outputRoom50 > 0
                             ? (int)Math.Min(int.MaxValue, Math.Floor(Math.Min(outputRoom50, Math.Max(0, produced - floorOutput50)) * scale))
                             : 0);
 
@@ -728,7 +733,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 candidates.Add(new ReductionCandidate
                 {
                     Mesh = mesh,
-                    Current = current,
+                    Current = effectiveCurrent,
                     Produced = produced,
                     Floor = floor25,
                     FloorOutput = floorOutput25,
@@ -739,7 +744,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     Cap25 = cap25,
                     Cap50 = cap50,
                     CapFull = capFull,
-                    Weight = Math.Max(1L, (long)Math.Round(Math.Max(1, start) * reductionMult * 100.0d)),
+                    Weight = Math.Max(1L, (long)Math.Round(Math.Max(1, effectiveStart) * reductionMult * 100.0d)),
                     Scale = scale,
                 });
             }

@@ -4684,6 +4684,261 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             });
         }
 
+        [Test]
+        public void PlanReductionsDetailedAndFindReductionClampOverSourceTargets()
+        {
+            // Simulate a heavily cut mesh (e.g. Luchika_Body: raw 22160, post-cut 9455, Tgt 15553)
+            // whose startingTarget was never rebased below SourceCount.
+            var bodyCounts = new List<int>();
+            for (var c = 9455; c >= 5825; c -= 5) bodyCounts.Add(c);
+            var bodyProfile = new FaQemCountProfile(0, bodyCounts.ToArray(), protectedFloorCount: 5825);
+            var siblingCounts = new List<int>();
+            for (var c = 10000; c >= 4000; c -= 5) siblingCounts.Add(c);
+            var siblingProfile = new FaQemCountProfile(0, siblingCounts.ToArray(), protectedFloorCount: 4000);
+
+            using var body = new MeasuredMeshResponse(
+                0, 9455, 15553, 9455,
+                n => bodyProfile.TryGetOutput(n, out var o) ? o : 9455,
+                evaluateAsync: n => Task.FromResult(bodyProfile.TryGetOutput(n, out var o) ? o : 9455),
+                countProfile: bodyProfile,
+                allowsProtectedFloorFitting: true,
+                enforcesProtectionFloor: true);
+            using var sibling = new MeasuredMeshResponse(
+                1, 10000, 10000, 10000,
+                n => siblingProfile.TryGetOutput(n, out var o) ? o : 10000,
+                countProfile: siblingProfile,
+                allowsProtectedFloorFitting: true,
+                enforcesProtectionFloor: true);
+
+            var plan = MeasuredMeshBudget.PlanDetailed(
+                new[] { body, sibling },
+                new[] { 15553, 10000 },
+                -3000,
+                startingTargets: new[] { 15553, 10000 },
+                startingOutputs: new[] { 9455, 10000 });
+
+            Assert.IsTrue(plan.Targets.TryGetValue(0, out var bodyPlanned),
+                "An over-source cut mesh must participate in Tier 1 reduction instead of yielding cap25 = 0.");
+            Assert.Less(bodyPlanned, 9455, "Cut mesh target must be reduced below its actual post-cut SourceCount.");
+            Assert.GreaterOrEqual(bodyPlanned, (int)Math.Ceiling(9455 * 0.75) - 5,
+                "Tier 1 floor must be 75% of effective SourceCount (9455), not 75% of phantom target (15553).");
+            Assert.IsTrue(plan.Targets.TryGetValue(1, out var siblingPlanned));
+            Assert.Greater(siblingPlanned, 7500, "Sibling must not absorb the cut mesh's share of Tier 1 reduction.");
+
+            // FindReductionAsync on an over-source target must search below SourceCount cleanly.
+            var found = MeasuredMeshBudget.FindReductionAsync(body, 15553, 2000, () => true).GetAwaiter().GetResult();
+            Assert.Less(found, 9455);
+            Assert.GreaterOrEqual(body.Measure(found), 7455);
+
+            // FindReductionAsync on a completely flat/locked over-source mesh must return current (no fake saving).
+            using var lockedBody = new MeasuredMeshResponse(
+                0, 9455, 15553, 9455,
+                _ => 9455,
+                evaluateAsync: _ => Task.FromResult(9455));
+            var noOp = MeasuredMeshBudget.FindReductionAsync(lockedBody, 15553, 2000, () => true).GetAwaiter().GetResult();
+            Assert.AreEqual(15553, noOp, "Zero-saving FindReductionAsync must return current unchanged.");
+        }
+
+        [Test]
+        public void AdjustQualityAndAnalyzedCorrectionUseEffectivePostCutCountsWithoutPoisoningReserve()
+        {
+            var preview = Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview.PreviewControlNode.IsEnabled;
+            var previewEnabled = preview.Value;
+            preview.SetWithoutNotify(false);
+            var locale = LocalizationProvider.CurrentLocale;
+            LocalizationProvider.CurrentLocale = "en";
+
+            var avatar = new GameObject("CutBudgetAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var meshA = CutMeshPreparationTests.Grid(); // 338 tris raw
+            var meshB = CutMeshPreparationTests.Grid(); // 338 tris raw
+            var goA = new GameObject("CutBody");
+            goA.transform.SetParent(avatar.transform);
+            goA.AddComponent<MeshFilter>().sharedMesh = meshA;
+            var rendererA = goA.AddComponent<MeshRenderer>();
+
+            var goB = new GameObject("SiblingCloth");
+            goB.transform.SetParent(avatar.transform);
+            goB.AddComponent<MeshFilter>().sharedMesh = meshB;
+            var rendererB = goB.AddComponent<MeshRenderer>();
+
+            var settingsGo = new GameObject("Settings");
+            settingsGo.transform.SetParent(avatar.transform);
+            var component = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = true;
+            component.TargetTriangleCount = 350;
+            component.RefreshEntries();
+            Assert.AreEqual(2, component.Entries.Count);
+
+            var inspector = UnityEditor.Editor.CreateEditor(component);
+            var type = inspector.GetType();
+            var key = (string)type.GetMethod("GetBuildAnalysisResultKey", Stat).Invoke(null, new object[] { component });
+            var captureAllocations = type.GetMethod("CaptureAllocations", Inst);
+            var adjustQuality = type.GetMethod("AdjustQuality", Inst);
+            var applyCorrection = type.GetMethod("ApplyAnalyzedBudgetCorrection", Inst);
+            var tryGetEffective = type.GetMethod("TryGetEffectiveSourceTriangleCount", Inst);
+
+            var prepareField = typeof(CutMeshPreparation).GetField("prepare", BindingFlags.Static | BindingFlags.NonPublic);
+            var checkField = typeof(CutMeshPreparation).GetField("checkCuts", BindingFlags.Static | BindingFlags.NonPublic);
+            var savedPrepare = (CutMeshPreparation.PrepareCuts)prepareField.GetValue(null);
+            var savedCheck = (CutMeshPreparation.CheckCuts)checkField.GetValue(null);
+            try
+            {
+                void SeedCutBuild(int targetA, int outputA, int targetB, int outputB, int totalMeasured)
+                {
+                    component.Entries[0].TargetTriangleCount = targetA;
+                    component.Entries[1].TargetTriangleCount = targetB;
+                    Undo.FlushUndoRecordObjects();
+                    var snap = captureAllocations.Invoke(inspector, null);
+                    var entrySettings = (string[])snap.GetType().GetField("EntrySettings").GetValue(snap);
+                    var avatarState = (string)snap.GetType().GetField("AvatarState", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(snap);
+                    snap.GetType().GetField("Outputs").SetValue(snap, new[] { outputA, outputB });
+                    var set = new MeasuredMeshSet
+                    {
+                        Settings = (string)snap.GetType().GetField("Settings").GetValue(snap),
+                        AvatarState = avatarState,
+                        InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                        ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                        EntrySettings = entrySettings,
+                        EntryRendererIds = new[] { rendererA.GetInstanceID(), rendererB.GetInstanceID() },
+                        EntryRendererPaths = new[]
+                        {
+                            component.Entries[0].RendererObjectReference.referencePath ?? string.Empty,
+                            component.Entries[1].RendererObjectReference.referencePath ?? string.Empty,
+                        },
+                    };
+                    var respA = new MeasuredMeshResponse(
+                        0, 120, targetA, outputA,
+                        n => Math.Min(120, Math.Max(0, n)),
+                        cutPrepared: true,
+                        rendererInstanceId: rendererA.GetInstanceID(),
+                        sourceMeshInstanceId: meshA.GetInstanceID(),
+                        rendererReferencePath: component.Entries[0].RendererObjectReference.referencePath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(meshA),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(meshA));
+                    var respB = new MeasuredMeshResponse(
+                        1, 338, targetB, outputB,
+                        n => Math.Min(338, Math.Max(0, n)),
+                        cutPrepared: true,
+                        rendererInstanceId: rendererB.GetInstanceID(),
+                        sourceMeshInstanceId: meshB.GetInstanceID(),
+                        rendererReferencePath: component.Entries[1].RendererObjectReference.referencePath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(meshB),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(meshB));
+                    set.Meshes[0] = respA;
+                    set.Meshes[1] = respB;
+                    set.ByRendererId[rendererA.GetInstanceID()] = (respA, entrySettings[0]);
+                    set.ByRendererId[rendererB.GetInstanceID()] = (respB, entrySettings[1]);
+                    ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                    type.GetField("measuredMeshes", Inst).SetValue(inspector, set);
+                    var revision = (int)type.GetProperty("CurrentAnalysisRevision", Stat).GetValue(null);
+                    var result = Activator.CreateInstance(type.GetNestedType("BuildAnalysisResult", BindingFlags.NonPublic),
+                        Inst, null, new[] { (object)totalMeasured, totalMeasured, revision, null, snap }, null);
+                    type.GetMethod("StoreBuildAnalysisResult", Stat).Invoke(null, new object[] { component, result });
+                }
+
+                // 1. AdjustQuality reduction: CutBody (raw 338, cut 120) must NOT stay > 120 and starve SiblingCloth.
+                component.BuildTriangleReserve = 0;
+                component.TargetTriangleCount = 350;
+                inspector.serializedObject.Update();
+                SeedCutBuild(338, 120, 338, 338, 458);
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.Less(component.Entries[0].TargetTriangleCount, 120,
+                    "AdjustQuality must reduce CutBody relative to its 120 post-cut triangles, not raw 338.");
+                Assert.AreEqual(350, component.Entries[0].TargetTriangleCount + component.Entries[1].TargetTriangleCount);
+
+                // 2. AdjustQuality increase: CutBody at 90 / 120 must NOT shoot past 120 via phantom raw headroom.
+                component.TargetTriangleCount = 400;
+                SeedCutBuild(90, 90, 150, 150, 240);
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.LessOrEqual(component.Entries[0].TargetTriangleCount, 120,
+                    "AdjustQuality increase must cap CutBody at its 120 post-cut SourceCount.");
+                Assert.AreEqual(400, component.Entries[0].TargetTriangleCount + component.Entries[1].TargetTriangleCount);
+
+                // 3. Changing FA-QEM options (like Extreme preset) keeps build SourceCount 120 without flickering to uncut/partial,
+                //    while toggling sibling visibility (changing AvatarState) invalidates that cached SourceCount.
+                var opts = component.Entries[0].Options;
+                var fa = opts.FaQem.Effective;
+                fa.MaxSurfaceDeviation = 0.0025f;
+                opts.FaQem = fa;
+                component.Entries[0].Options = opts;
+                inspector.serializedObject.Update();
+                var snapAfterPreset = captureAllocations.Invoke(inspector, null);
+                var effArgs = new object[] { 0, snapAfterPreset, 0, null };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, effArgs));
+                Assert.AreEqual(120, (int)effArgs[2],
+                    "Option-only changes (e.g. Extreme preset) must retain validated build SourceCount when AvatarState and CutPrepared match.");
+
+                goB.SetActive(false);
+                var snapAfterToggle = captureAllocations.Invoke(inspector, null);
+                var toggleArgs = new object[] { 0, snapAfterToggle, 0, null };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, toggleArgs));
+                Assert.AreEqual(338, (int)toggleArgs[2],
+                    "Visibility changes that alter AvatarState must not reuse stale build SourceCount.");
+                goB.SetActive(true);
+
+                // 4. ApplyAnalyzedBudgetCorrection in Increase mode (under budget) must clamp over-source CutBody (240 -> 120)
+                //    instead of keeping 240 and writing BuildTriangleReserve = -120.
+                component.TargetTriangleCount = 360;
+                component.BuildTriangleReserve = 0;
+                SeedCutBuild(240, 120, 180, 180, 300);
+                inspector.serializedObject.Update();
+                var allocatedBefore = (int)type.GetMethod("GetTotalSimplifiedTriangleCount", Inst).Invoke(inspector, new object[] { false });
+                Assert.AreEqual(420, allocatedBefore);
+                var corrected = (bool)applyCorrection.Invoke(inspector, new object[] { allocatedBefore, null });
+                Assert.IsTrue(corrected);
+                Assert.AreEqual(120, component.Entries[0].TargetTriangleCount,
+                    "ApplyAnalyzedBudgetCorrection must clamp over-source unlocked targets to SourceCount.");
+                Assert.Greater(component.Entries[1].TargetTriangleCount, 180);
+                Assert.GreaterOrEqual(component.BuildTriangleReserve, -2,
+                    "BuildTriangleReserve must not absorb 120 phantom cut triangles as negative boost.");
+
+                // 5. Without measuredMeshes (Preview OFF, fresh component), AdjustQuality uses CutMeshPreparation count (160).
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, null);
+                CutMeshPreparation.Register((r, input, _) =>
+                {
+                    if (r != rendererA) return null;
+                    var cut = Object.Instantiate(input);
+                    cut.hideFlags = HideFlags.HideAndDontSave;
+                    cut.SetTriangles(input.triangles.Take(160 * 3).ToArray(), 0);
+                    return cut;
+                }, (r, _, __) => r == rendererA);
+
+                component.BuildTriangleReserve = 0;
+                component.TargetTriangleCount = 350;
+                component.Entries[0].TargetTriangleCount = 338;
+                component.Entries[1].TargetTriangleCount = 338;
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.Less(component.Entries[0].TargetTriangleCount, 160,
+                    "Without build/preview measurements, AdjustQuality must use CutMeshPreparation count (160), not raw 338.");
+                Assert.AreEqual(350, component.Entries[0].TargetTriangleCount + component.Entries[1].TargetTriangleCount);
+
+                // 6. Reset button also uses CutMeshPreparation count (160) instead of raw 338.
+                var resetButton = inspector.CreateInspectorGUI().Q<Button>("ResetButton");
+                typeof(Clickable).GetMethod("SimulateSingleClick", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(resetButton.clickable, new object[] { null, 0 });
+                Assert.Less(component.Entries[0].TargetTriangleCount, 160,
+                    "Reset must allocate CutBody from its 160 cut-prepared triangles, not raw 338.");
+                Assert.AreEqual(0, component.BuildTriangleReserve);
+            }
+            finally
+            {
+                CutMeshPreparation.Register(savedPrepare, savedCheck);
+                ((System.Collections.IDictionary)type.GetField("BuildAnalysisCache", Stat).GetValue(null)).Remove(key);
+                SessionState.EraseString(key);
+                Undo.ClearUndo(component);
+                Object.DestroyImmediate(inspector);
+                Object.DestroyImmediate(avatar);
+                Object.DestroyImmediate(meshA);
+                Object.DestroyImmediate(meshB);
+                LocalizationProvider.CurrentLocale = locale;
+                preview.SetWithoutNotify(previewEnabled);
+            }
+        }
+
         internal static void Seed(UnityEditor.Editor inspector, int total, Func<int, int> response)
         {
             var type = inspector.GetType();

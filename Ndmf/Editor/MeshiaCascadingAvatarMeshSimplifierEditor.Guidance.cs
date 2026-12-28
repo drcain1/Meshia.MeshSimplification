@@ -1294,6 +1294,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 Counts = counts,
                 Settings = settings,
                 EntrySettings = entrySettings,
+                AvatarState = avatarState,
             };
         }
 

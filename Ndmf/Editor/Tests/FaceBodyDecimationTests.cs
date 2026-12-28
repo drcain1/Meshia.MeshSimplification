@@ -265,7 +265,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 var configuredMixed = AvatarProtectionPreset.ApplyInitialFaceConfiguration(ctx, component, entry);
                 Assert.IsTrue(configuredMixed);
                 Assert.IsTrue(entry.Enabled, "Mixed Body should auto-enable after face slot masking.");
-                Assert.IsTrue(entry.Options.FaQem.Effective.PreserveFacialBlendShapes);
+                Assert.IsFalse(entry.Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "Mixed Body with all face slots locked by MaterialSlots does not need experimental PreserveFacialBlendShapes.");
                 Assert.AreEqual(1, entry.ProtectedAreas.Count);
                 Assert.AreEqual(DecimationMaskKind.MaterialSlots, entry.ProtectedAreas[0].Kind);
                 CollectionAssert.AreEqual(new[] { 0 }, entry.ProtectedAreas[0].MaterialSlotIndices);
@@ -278,13 +279,17 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(1, entry.ProtectedAreas.Count);
                 CollectionAssert.AreEqual(new[] { 0, 1 }, entry.ProtectedAreas[0].MaterialSlotIndices);
                 Assert.IsTrue(entry.Enabled, "Mixed Body with all face slots still covered remains enabled.");
+                Assert.IsFalse(entry.Options.FaQem.Effective.PreserveFacialBlendShapes);
 
-                // Existing non-covering mask (e.g. disabled mask) must never be clobbered AND must fail closed (not auto-enable).
+                // Existing non-covering mask (e.g. disabled mask) must never be clobbered AND must fail closed (not auto-enable),
+                // enabling PreserveFacialBlendShapes because face slots are now exposed.
                 entry.ProtectedAreas[0].Enabled = false;
                 entry.Enabled = true;
                 var configuredExposed = AvatarProtectionPreset.ApplyInitialFaceConfiguration(ctx, component, entry);
                 Assert.IsFalse(configuredExposed, "Mixed Body with exposed face slots must not report auto-configured.");
                 Assert.IsFalse(entry.Enabled, "Mixed Body with exposed face slots must fail closed to disabled.");
+                Assert.IsTrue(entry.Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "Mixed Body with exposed face slots should enable PreserveFacialBlendShapes.");
                 Assert.AreEqual(1, entry.ProtectedAreas.Count, "Disabled user mask must not be clobbered.");
 
                 // AdjustQuality must respect MaterialSlots masked floor on a face-masked mixed Body.
@@ -345,12 +350,37 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 {
                     AvatarProtectionPreset.Apply(component, level);
                     Assert.IsTrue(component.Entries[0].Options.FaQem.Effective.PreserveFacialBlendShapes,
-                        $"Preset {level} must enable PreserveFacialBlendShapes on face meshes with blendshapes.");
+                        $"Preset {level} must enable PreserveFacialBlendShapes on unmasked face meshes with blendshapes.");
                     Assert.IsFalse(component.Entries[1].Options.FaQem.Effective.PreserveFacialBlendShapes,
                         $"Preset {level} must not enable PreserveFacialBlendShapes on non-face meshes.");
                     Assert.AreEqual(level, AvatarProtectionPreset.DetectActiveLevel(component),
                         $"DetectActiveLevel must round-trip {level} with PreserveFacialBlendShapes enabled.");
                 }
+
+                // When all detected face slots are already protected by MaterialSlots, presets must keep
+                // PreserveFacialBlendShapes OFF (clearing it if previously enabled) and still round-trip DetectActiveLevel.
+                component.Entries[0].ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+                foreach (var level in new[] { AvatarProtectionLevel.Conservative, AvatarProtectionLevel.Aggressive, AvatarProtectionLevel.Extreme })
+                {
+                    component.Entries[0].Options.FaQem.PreserveFacialBlendShapes = true;
+                    AvatarProtectionPreset.Apply(component, level);
+                    Assert.IsFalse(component.Entries[0].Options.FaQem.Effective.PreserveFacialBlendShapes,
+                        $"Preset {level} must not re-enable PreserveFacialBlendShapes when all face slots are already protected.");
+                    Assert.AreEqual(level, AvatarProtectionPreset.DetectActiveLevel(component),
+                        $"DetectActiveLevel must round-trip {level} on face-masked meshes without PreserveFacialBlendShapes.");
+                }
+
+                // Disabling the face MaterialSlots mask exposes the face again, so presets re-enable PreserveFacialBlendShapes.
+                component.Entries[0].ProtectedAreas[0].Enabled = false;
+                AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Extreme);
+                Assert.IsTrue(component.Entries[0].Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "Extreme preset must re-enable PreserveFacialBlendShapes once face MaterialSlots mask is disabled.");
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component));
             }
             finally
             {
@@ -603,7 +633,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(beforeJson, EditorJsonUtility.ToJson(component),
                     "Switching locale must never mutate serialized component settings.");
 
-                // Click Protect Face Slots -> adds MaterialSlots mask and hides both prompts, with Undo.
+                // Click Protect Face Slots -> adds MaterialSlots mask, clears redundant PreserveFacialBlendShapes,
+                // and hides both prompts, with single-step Undo.
+                var initialFq = component.Entries[0].Options.FaQem.Effective;
+                initialFq.PreserveFacialBlendShapes = true;
+                component.Entries[0].Options.FaQem = initialFq;
+                EditorUtility.SetDirty(component);
+                inspector.serializedObject.Update();
                 var protectBtn = row.Q<Button>("ProtectFaceSlotsButton");
                 typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
                     .Invoke(protectBtn.clickable, new object?[] { null, 0 });
@@ -612,12 +648,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.AreEqual(1, component.Entries[0].ProtectedAreas.Count);
                 Assert.AreEqual(DecimationMaskKind.MaterialSlots, component.Entries[0].ProtectedAreas[0].Kind);
                 CollectionAssert.AreEqual(new[] { 0 }, component.Entries[0].ProtectedAreas[0].MaterialSlotIndices);
+                Assert.IsFalse(component.Entries[0].Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "Protect Face Slots must clear redundant PreserveFacialBlendShapes once all face slots are masked.");
                 Assert.AreEqual(DisplayStyle.None, protectRow.style.display.value);
                 Assert.AreEqual(DisplayStyle.None, expHelp.style.display.value);
 
                 Undo.PerformUndo();
                 for (var i = 0; i < 4; i++) yield return null;
                 Assert.AreEqual(0, component.Entries[0].ProtectedAreas.Count);
+                Assert.IsTrue(component.Entries[0].Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "Single-step Undo of Protect Face Slots must restore prior PreserveFacialBlendShapes state.");
 
                 // Re-apply, disable the existing MaterialSlots entry, then click Protect Face Slots again:
                 // it must re-enable the existing entry in place instead of appending a duplicate, with single-step Undo.

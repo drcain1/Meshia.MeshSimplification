@@ -238,6 +238,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var renderer = entry.GetTargetRenderer(component);
             var role = ClassifyRenderer(context, renderer);
             var isAnatomicalBody = role == AvatarMeshRole.Face && IsAnatomicalBodyRenderer(context, renderer);
+            var allFaceProtected = AreAllFaceSubmeshesProtected(context, renderer, role, entry);
             if (level == AvatarProtectionLevel.Extreme &&
                 role == AvatarMeshRole.Face &&
                 !entry.Enabled &&
@@ -248,13 +249,24 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 entry.Enabled = true;
             }
-            ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody, out var options, out var jointBones);
+            ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody, allFaceProtected, out var options, out var jointBones);
             entry.DisableProtections = false;
             entry.AllowBelowProtectionFloor = false;
             entry.ProtectionCycleBackup = default;
             entry.Options = options;
             entry.PreserveJointTransitionsBones = jointBones;
             return role;
+        }
+
+        private static bool AreAllFaceSubmeshesProtected(
+            PresetContext context,
+            Renderer? renderer,
+            AvatarMeshRole role,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry)
+        {
+            if (role != AvatarMeshRole.Face || renderer == null) return false;
+            var analysis = FaceSubmeshDetector.Analyze(context, renderer);
+            return FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis);
         }
 
         internal static int DetectActiveLevelCallCount;
@@ -275,14 +287,19 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             if (component == null || component.Entries == null || component.Entries.Count == 0) return null;
             DetectActiveLevelCallCount++;
-            var validEntries = new List<(MeshiaCascadingAvatarMeshSimplifierRendererEntry Entry, Renderer? Renderer, AvatarMeshRole Role, bool IsAnatomicalBody)>();
+            var validEntries = new List<(MeshiaCascadingAvatarMeshSimplifierRendererEntry Entry, Renderer? Renderer, AvatarMeshRole Role, bool IsAnatomicalBody, bool AllFaceProtected)>();
             foreach (var entry in component.Entries)
             {
                 if (!entry.IsValid(component)) continue;
                 if (entry.DisableProtections || entry.AllowBelowProtectionFloor) return null;
                 var renderer = entry.GetTargetRenderer(component);
                 var role = ClassifyRenderer(context, renderer);
-                validEntries.Add((entry, renderer, role, role == AvatarMeshRole.Face && IsAnatomicalBodyRenderer(context, renderer)));
+                validEntries.Add((
+                    entry,
+                    renderer,
+                    role,
+                    role == AvatarMeshRole.Face && IsAnatomicalBodyRenderer(context, renderer),
+                    AreAllFaceSubmeshesProtected(context, renderer, role, entry)));
             }
             if (validEntries.Count == 0) return null;
 
@@ -291,7 +308,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 for (var i = 0; i < validEntries.Count; i++)
                 {
                     var item = validEntries[i];
-                    ComputeEntryPreset(item.Entry, item.Renderer, item.Role, level, item.IsAnatomicalBody, out var expectedOptions, out var expectedJoints);
+                    ComputeEntryPreset(item.Entry, item.Renderer, item.Role, level, item.IsAnatomicalBody, item.AllFaceProtected, out var expectedOptions, out var expectedJoints);
                     if (!item.Entry.Options.Equals(expectedOptions) || item.Entry.PreserveJointTransitionsBones != expectedJoints)
                         return false;
                 }
@@ -316,7 +333,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AvatarProtectionLevel level,
             out MeshSimplifierOptions options,
             out ulong jointBones)
-            => ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody: false, out options, out jointBones);
+            => ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody: false, allFaceSubmeshesProtected: false, out options, out jointBones);
 
         internal static void ComputeEntryPreset(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
@@ -324,15 +341,20 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             AvatarMeshRole role,
             AvatarProtectionLevel level,
             bool isAnatomicalBody,
+            bool allFaceSubmeshesProtected,
             out MeshSimplifierOptions options,
             out ulong jointBones)
         {
+            var enableFacialBlendShapeProtection = role == AvatarMeshRole.Face &&
+                !allFaceSubmeshesProtected &&
+                RendererUtility.GetMesh(renderer)?.blendShapeCount > 0;
+
             if (level == AvatarProtectionLevel.Conservative)
             {
                 options = MeshSimplifierOptions.ConservativeAvatar;
                 if (role == AvatarMeshRole.Hair)
                     options.FaQem.PreserveHairStrands = true;
-                if (role == AvatarMeshRole.Face && RendererUtility.GetMesh(renderer)?.blendShapeCount > 0)
+                if (enableFacialBlendShapeProtection)
                     options.FaQem.PreserveFacialBlendShapes = true;
                 jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
                 return;
@@ -341,7 +363,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             options = MeshSimplifierOptions.ExtremeAvatar;
             if (role == AvatarMeshRole.Hair)
                 options.FaQem.PreserveHairStrands = true;
-            if (role == AvatarMeshRole.Face && RendererUtility.GetMesh(renderer)?.blendShapeCount > 0)
+            if (enableFacialBlendShapeProtection)
                 options.FaQem.PreserveFacialBlendShapes = true;
             jointBones = MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones;
 
@@ -681,7 +703,29 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var role = ClassifyRenderer(context, renderer);
             if (role != AvatarMeshRole.Face) return false;
 
-            if (mesh.blendShapeCount > 0)
+            var analysis = FaceSubmeshDetector.Analyze(context, renderer);
+            if (analysis.IsMixedMesh)
+            {
+                entry.ProtectedAreas ??= new List<DecimationMask>();
+                if (entry.ProtectedAreas.Count == 0)
+                {
+                    entry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new List<int>(analysis.FaceSubmeshIndices),
+                    });
+                }
+                if (FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
+                {
+                    entry.Enabled = true;
+                    return true;
+                }
+            }
+
+            // Enable experimental facial blendshape protection only when detected face submeshes
+            // are not already fully locked by MaterialSlots ProtectedAreas.
+            if (mesh.blendShapeCount > 0 && !FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
             {
                 var faQem = entry.Options.FaQem.Effective;
                 if (!faQem.PreserveFacialBlendShapes)
@@ -691,27 +735,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
             }
 
-            var analysis = FaceSubmeshDetector.Analyze(context, renderer);
-            if (!analysis.IsMixedMesh) return false;
-
-            entry.ProtectedAreas ??= new List<DecimationMask>();
-            if (entry.ProtectedAreas.Count == 0)
+            if (analysis.IsMixedMesh)
             {
-                entry.ProtectedAreas.Add(new DecimationMask
-                {
-                    Enabled = true,
-                    Kind = DecimationMaskKind.MaterialSlots,
-                    MaterialSlotIndices = new List<int>(analysis.FaceSubmeshIndices),
-                });
+                // Fail closed: never leave a mixed face mesh auto-enabled on initial setup/Reset
+                // while existing user ProtectedAreas leave detected face slots exposed.
+                entry.Enabled = false;
             }
-            if (FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
-            {
-                entry.Enabled = true;
-                return true;
-            }
-            // Fail closed: never leave a mixed face mesh auto-enabled on initial setup/Reset
-            // while existing user ProtectedAreas leave detected face slots exposed.
-            entry.Enabled = false;
             return false;
         }
 

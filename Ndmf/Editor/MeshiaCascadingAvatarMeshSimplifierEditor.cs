@@ -37,6 +37,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             public UnmappedBuildRenderer[] UnmappedRenderers = Array.Empty<UnmappedBuildRenderer>();
             public bool HasPreDownstreamTriangleCount;
             public int PreDownstreamTriangleCount;
+            [NonSerialized] internal string AvatarState = string.Empty;
             [NonSerialized] private Dictionary<string, int>? firstValidIndexByPath;
 
             internal bool TryGetFirstValidBaselineIndex(string referencePath, out int index)
@@ -853,6 +854,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                             AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, component, component.Entries[i]);
                         }
                         AvatarProtectionPreset.Apply(component, AvatarProtectionLevel.Aggressive);
+                        for (var i = 0; i < component.Entries.Count; i++)
+                        {
+                            var entry = component.Entries[i];
+                            if (TryGetAvailableTriangleCount(component, entry, out var available))
+                                entry.TargetTriangleCount = Math.Min(entry.TargetTriangleCount, available);
+                        }
                     }
                 }
                 catch (InvalidOperationException e)
@@ -904,8 +911,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     context ??= AvatarProtectionPreset.CreateContext(Target);
                     for (var i = beforeCount; i < Target.Entries.Count; i++)
                     {
-                        AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, Target, Target.Entries[i]);
-                        AvatarProtectionPreset.ApplyToEntry(context, Target, Target.Entries[i], presetToApply);
+                        var entry = Target.Entries[i];
+                        AvatarProtectionPreset.ApplyInitialFaceConfiguration(context, Target, entry);
+                        AvatarProtectionPreset.ApplyToEntry(context, Target, entry, presetToApply);
+                        if (TryGetAvailableTriangleCount(Target, entry, out var available))
+                            entry.TargetTriangleCount = Math.Min(entry.TargetTriangleCount, available);
                     }
                     cachedPresetDetectSettings = string.Empty;
                     EditorUtility.SetDirty(Target);
@@ -1282,7 +1292,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 CancelPendingOutputEdit();
                 serializedObject.ApplyModifiedProperties();
                 var resetContext = AvatarProtectionPreset.CreateContext(Target);
-                var originalTriangleCount = GetTotalOriginalTriangleCount();
                 var resetTargetTriangleCount = Target.TargetTriangleCount;
 
                 Undo.IncrementCurrentGroup();
@@ -1304,20 +1313,34 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 AvatarProtectionPreset.Apply(Target, AvatarProtectionLevel.Aggressive);
 
+                var resetSnapshot = CaptureAllocations();
+                var originalTriangleCount = 0;
                 var excludedTriangleCount = 0;
+                var availableByEntry = new int[Target.Entries.Count];
+                var validByEntry = new bool[Target.Entries.Count];
                 var protectedFloorByEntry = new int[Target.Entries.Count];
                 for (var i = 0; i < Target.Entries.Count; i++)
                 {
                     var entry = Target.Entries[i];
-                    if (!entry.IsValid(Target) || !TryGetOriginalTriangleCount(entry, false, out var triangles))
-                        continue;
+                    if (!entry.IsValid(Target)) continue;
                     if (!entry.Enabled)
                     {
-                        excludedTriangleCount += triangles;
+                        if (!TryGetOriginalTriangleCount(entry, false, out var rawTriangles))
+                            continue;
+                        validByEntry[i] = true;
+                        availableByEntry[i] = rawTriangles;
+                        originalTriangleCount += rawTriangles;
+                        excludedTriangleCount += rawTriangles;
                     }
                     else
                     {
-                        var maskedFloor = EstimateMaterialSlotMaskedTriangles(entry, entry.GetTargetRenderer(Target), triangles);
+                        if (!TryGetEffectiveSourceTriangleCount(i, resetSnapshot, out var triangles, out var effectiveSourceMesh))
+                            continue;
+                        validByEntry[i] = true;
+                        availableByEntry[i] = triangles;
+                        originalTriangleCount += triangles;
+                        var maskedFloor = EstimateMaterialSlotMaskedTriangles(
+                            entry, entry.GetTargetRenderer(Target), triangles, effectiveSourceMesh);
                         protectedFloorByEntry[i] = maskedFloor;
                         excludedTriangleCount += maskedFloor;
                     }
@@ -1328,9 +1351,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     : 1f;
                 for (var i = 0; i < Target.Entries.Count; i++)
                 {
+                    if (!validByEntry[i]) continue;
                     var entry = Target.Entries[i];
-                    if (!entry.IsValid(Target) || !TryGetOriginalTriangleCount(entry, false, out var entryOriginal))
-                        continue;
+                    var entryOriginal = availableByEntry[i];
                     if (entry.Enabled)
                     {
                         var floor = protectedFloorByEntry[i];

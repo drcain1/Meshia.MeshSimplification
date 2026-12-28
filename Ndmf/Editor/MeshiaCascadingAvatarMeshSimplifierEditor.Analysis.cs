@@ -223,12 +223,84 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     RestoreStartingAllocations, prepared?.TriangleCount);
                 if (stop != BuildFitStop.WithinBudget && stop != BuildFitStop.Measured)
                     failedEstimate = string.Empty;
-                if (stop == BuildFitStop.WithinBudget && fitCutBudgetReferences.Count != 0)
+                if (stop == BuildFitStop.WithinBudget)
                 {
-                    Undo.RecordObject(Target, Tr("Correct allocations from build"));
-                    foreach (var index in fitCutBudgetReferences.Keys) Target.Entries[index].CutBudgetVersion = 1;
-                    EditorUtility.SetDirty(Target);
-                    serializedObject.Update();
+                    var hasOverSourceTargets = false;
+                    if (autoAdjust)
+                    {
+                        for (var i = 0; i < Target.Entries.Count; i++)
+                        {
+                            var entry = Target.Entries[i];
+                            if (!entry.Enabled || entry.Fixed) continue;
+                            if (TryGetOriginalIndexBuildMesh(i, out var buildMesh) &&
+                                entry.TargetTriangleCount > buildMesh.SourceCount)
+                            {
+                                hasOverSourceTargets = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (fitCutBudgetReferences.Count != 0 || hasOverSourceTargets)
+                    {
+                        Undo.RecordObject(Target, Tr("Correct allocations from build"));
+                        foreach (var index in fitCutBudgetReferences.Keys) Target.Entries[index].CutBudgetVersion = 1;
+                        if (hasOverSourceTargets)
+                        {
+                            long clampedExcess = 0L;
+                            for (var i = 0; i < Target.Entries.Count; i++)
+                            {
+                                var entry = Target.Entries[i];
+                                if (!entry.Enabled || entry.Fixed) continue;
+                                if (TryGetOriginalIndexBuildMesh(i, out var buildMesh) &&
+                                    entry.TargetTriangleCount > buildMesh.SourceCount)
+                                {
+                                    var previousTarget = entry.TargetTriangleCount;
+                                    var clampedTarget = buildMesh.SourceCount;
+                                    clampedExcess += previousTarget - clampedTarget;
+                                    entry.TargetTriangleCount = clampedTarget;
+                                    if (buildMesh.TryGetOutput(previousTarget, out var previousOutput) &&
+                                        !buildMesh.Outputs.ContainsKey(clampedTarget))
+                                    {
+                                        buildMesh.Outputs[clampedTarget] = previousOutput;
+                                    }
+                                }
+                            }
+                            if (clampedExcess > 0L && Target.BuildTriangleReserve < 0)
+                            {
+                                Target.BuildTriangleReserve = (int)Math.Min(0L, (long)Target.BuildTriangleReserve + clampedExcess);
+                            }
+                            if (TryGetBuildAnalysisResult(Target, out var latestAnalysis) &&
+                                string.IsNullOrEmpty(latestAnalysis.Error) &&
+                                latestAnalysis.Allocations is { } latestAllocations)
+                            {
+                                var updatedCounts = latestAllocations.Counts.ToArray();
+                                for (var i = 0; i < updatedCounts.Length && i < Target.Entries.Count; i++)
+                                {
+                                    if (TryGetSimplifiedTriangleCount(Target.Entries[i], false, out var refreshedCount))
+                                        updatedCounts[i] = refreshedCount;
+                                }
+                                var updatedAllocations = new AllocationSnapshot
+                                {
+                                    Counts = updatedCounts,
+                                    Outputs = latestAllocations.Outputs.ToArray(),
+                                    Settings = latestAllocations.Settings,
+                                    EntrySettings = latestAllocations.EntrySettings.ToArray(),
+                                    UnmappedRenderers = latestAllocations.UnmappedRenderers,
+                                    HasPreDownstreamTriangleCount = latestAllocations.HasPreDownstreamTriangleCount,
+                                    PreDownstreamTriangleCount = latestAllocations.PreDownstreamTriangleCount,
+                                    AvatarState = latestAllocations.AvatarState,
+                                };
+                                StoreBuildAnalysisResult(Target, new BuildAnalysisResult(
+                                    latestAnalysis.TriangleCount,
+                                    latestAnalysis.EstimatedBeforeDownstreamTriangleCount,
+                                    latestAnalysis.Revision,
+                                    latestAnalysis.Error,
+                                    updatedAllocations));
+                            }
+                        }
+                        EditorUtility.SetDirty(Target);
+                        serializedObject.Update();
+                    }
                 }
                 var reason = stop switch
                 {
@@ -292,6 +364,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var captured = new MeasuredMeshSet
             {
                 Settings = allocations.Settings,
+                AvatarState = allocations.AvatarState,
                 InputRevision = meshInputRevision,
                 ExternalInputRevision = externalInputRevision,
                 EntrySettings = allocations.EntrySettings,
@@ -925,6 +998,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             Undo.RecordObject(Target, Tr("Correct allocations from build"));
+            // Clamp any unlocked candidate whose TargetTriangleCount exceeds its measured
+            // post-cut SourceCount so phantom cut triangles never inflate `allocated` or
+            // poison `BuildTriangleReserve`.
+            for (var i = 0; i < candidates.Length; i++)
+            {
+                var candidateMesh = candidates[i];
+                var candidateEntry = Target.Entries[candidateMesh.Index];
+                if (candidateEntry.TargetTriangleCount > candidateMesh.SourceCount)
+                {
+                    candidateEntry.TargetTriangleCount = candidateMesh.SourceCount;
+                }
+            }
             foreach (var item in planResult.Targets)
             {
                 Target.Entries[item.Key].TargetTriangleCount = item.Value;
