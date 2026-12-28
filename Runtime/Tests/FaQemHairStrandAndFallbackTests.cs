@@ -1683,6 +1683,323 @@ namespace MeshiaKai.MeshSimplification.Tests
             }
         }
 
+        [Test]
+        public void OpenBorderGuardProtectsObtuseCornersSimplifiesAnisotropicHemsAndPreservesDualAnchors()
+        {
+            static float MinOpenBoundaryVertexDistance(Mesh mesh, Vector3 target)
+            {
+                var verts = mesh.vertices;
+                var tris = mesh.triangles;
+                var edgeCounts = new Dictionary<(int, int), int>();
+                for (var i = 0; i < tris.Length; i += 3)
+                {
+                    for (var k = 0; k < 3; k++)
+                    {
+                        var u = tris[i + k];
+                        var v = tris[i + (k + 1) % 3];
+                        var key = u < v ? (u, v) : (v, u);
+                        edgeCounts.TryGetValue(key, out var c);
+                        edgeCounts[key] = c + 1;
+                    }
+                }
+                var boundaryVerts = new HashSet<int>();
+                foreach (var kv in edgeCounts)
+                {
+                    if (kv.Value != 1) continue;
+                    boundaryVerts.Add(kv.Key.Item1);
+                    boundaryVerts.Add(kv.Key.Item2);
+                }
+                var best = float.PositiveInfinity;
+                foreach (var vi in boundaryVerts)
+                {
+                    var d = Vector3.Distance(verts[vi], target);
+                    if (d < best) best = d;
+                }
+                return best;
+            }
+
+            static int CountOpenBoundaryVerticesInBox(Mesh mesh, float maxX, float maxY)
+            {
+                var verts = mesh.vertices;
+                var tris = mesh.triangles;
+                var edgeCounts = new Dictionary<(int, int), int>();
+                for (var i = 0; i < tris.Length; i += 3)
+                {
+                    for (var k = 0; k < 3; k++)
+                    {
+                        var u = tris[i + k];
+                        var v = tris[i + (k + 1) % 3];
+                        var key = u < v ? (u, v) : (v, u);
+                        edgeCounts.TryGetValue(key, out var c);
+                        edgeCounts[key] = c + 1;
+                    }
+                }
+                var boundaryVerts = new HashSet<int>();
+                foreach (var kv in edgeCounts)
+                {
+                    if (kv.Value != 1) continue;
+                    boundaryVerts.Add(kv.Key.Item1);
+                    boundaryVerts.Add(kv.Key.Item2);
+                }
+                var count = 0;
+                foreach (var vi in boundaryVerts)
+                {
+                    var p = verts[vi];
+                    if (p.x <= maxX && p.y <= maxY) count++;
+                }
+                return count;
+            }
+
+            static float TotalArea(Mesh mesh)
+            {
+                var v = mesh.vertices;
+                var t = mesh.triangles;
+                var area = 0f;
+                for (var i = 0; i < t.Length; i += 3)
+                    area += 0.5f * Vector3.Cross(v[t[i + 1]] - v[t[i]], v[t[i + 2]] - v[t[i]]).magnitude;
+                return area;
+            }
+
+            var opts = MeshSimplifierOptions.ExtremeAvatar;
+            opts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+            opts.SkinningProtection.Enabled = false;
+            opts.SkinningProtection.PreserveJointTransitions = false;
+            opts.PreserveBorderEdges = false;
+            opts.FaQem.PreserveHairStrands = false;
+            opts.FaQem.AllowRelaxedFallback = false;
+            opts.FaQem.MaxSurfaceDeviation = 0.002f;
+            var drainTarget = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+
+            // 1. Flat trapezoid with ~119-degree obtuse top corners and heavily subdivided (30-seg) straight hems.
+            var trapVerts = new List<Vector3>();
+            var trapUvs = new List<Vector2>();
+            var trapTris = new List<int>();
+            const int trapCols = 30, trapRows = 6;
+            for (var r = 0; r <= trapRows; r++)
+            {
+                var v = (float)r / trapRows;
+                var halfW = Mathf.Lerp(0.30f, 0.16f, v); // slope dx/dy = 0.14 / 0.25 -> top interior angle ~119.2 deg
+                var y = 0.25f * v;
+                for (var c = 0; c <= trapCols; c++)
+                {
+                    var u = (float)c / trapCols;
+                    var x = Mathf.Lerp(-halfW, halfW, u);
+                    trapVerts.Add(new Vector3(x, y, 0f));
+                    trapUvs.Add(new Vector2((x + 0.30f) / 0.60f, v));
+                }
+            }
+            for (var r = 0; r < trapRows; r++)
+            {
+                for (var c = 0; c < trapCols; c++)
+                {
+                    var a = r * (trapCols + 1) + c;
+                    var b = a + 1;
+                    var d = a + (trapCols + 1);
+                    var e = d + 1;
+                    trapTris.Add(a); trapTris.Add(d); trapTris.Add(b);
+                    trapTris.Add(b); trapTris.Add(d); trapTris.Add(e);
+                }
+            }
+            var trapSrc = new Mesh { name = "ObtuseTrapezoid" };
+            trapSrc.SetVertices(trapVerts);
+            trapSrc.SetUVs(0, trapUvs);
+            trapSrc.SetTriangles(trapTris, 0);
+            trapSrc.RecalculateNormals();
+            trapSrc.RecalculateBounds();
+            var trapOut = new Mesh();
+
+            // 2. 4:1 anisotropic rectangular cloth grid (dx = 0.01 m, dy = 0.04 m -> diagonal = 4.12x hem edge).
+            var anisoVerts = new List<Vector3>();
+            var anisoUvs = new List<Vector2>();
+            var anisoTris = new List<int>();
+            const int anisoCols = 40, anisoRows = 10;
+            for (var r = 0; r <= anisoRows; r++)
+            {
+                var v = (float)r / anisoRows;
+                for (var c = 0; c <= anisoCols; c++)
+                {
+                    var u = (float)c / anisoCols;
+                    anisoVerts.Add(new Vector3(-0.20f + 0.40f * u, 0.40f * v, 0f));
+                    anisoUvs.Add(new Vector2(u, v));
+                }
+            }
+            for (var r = 0; r < anisoRows; r++)
+            {
+                for (var c = 0; c < anisoCols; c++)
+                {
+                    var a = r * (anisoCols + 1) + c;
+                    var b = a + 1;
+                    var d = a + (anisoCols + 1);
+                    var e = d + 1;
+                    anisoTris.Add(a); anisoTris.Add(d); anisoTris.Add(b);
+                    anisoTris.Add(b); anisoTris.Add(d); anisoTris.Add(e);
+                }
+            }
+            var anisoSrc = new Mesh { name = "AnisotropicClothGrid" };
+            anisoSrc.SetVertices(anisoVerts);
+            anisoSrc.SetUVs(0, anisoUvs);
+            anisoSrc.SetTriangles(anisoTris, 0);
+            anisoSrc.RecalculateNormals();
+            anisoSrc.RecalculateBounds();
+            var anisoOut = new Mesh();
+            var anisoBorderOnOut = new Mesh();
+
+            // 3. Stepped open hem with chained closely spaced 90-degree corners (spacing ~0.9x maxDev -> chain could drift without enclosing-ball merge).
+            //    Mesh diagonal ~0.50 m -> maxDev = 0.002 * 0.50 = 1.0 mm. Build 5 small 0.8 mm steps at the bottom-left corner.
+            var stepVerts = new List<Vector3>();
+            var stepUvs = new List<Vector2>();
+            var stepTris = new List<int>();
+            // Build a 10x10 base sheet [0, 0.40] x [0, 0.30] plus a 5-step staircase extending left in 0.0008 m steps.
+            var stairXs = new[] { -0.0040f, -0.0032f, -0.0024f, -0.0016f, -0.0008f, 0.0f, 0.10f, 0.20f, 0.30f, 0.40f };
+            var stairYs = new[] { 0.0f, 0.0008f, 0.0016f, 0.0024f, 0.0032f, 0.0040f, 0.08f, 0.16f, 0.24f, 0.30f };
+            var sCols = stairXs.Length - 1;
+            var sRows = stairYs.Length - 1;
+            for (var r = 0; r <= sRows; r++)
+            {
+                for (var c = 0; c <= sCols; c++)
+                {
+                    stepVerts.Add(new Vector3(stairXs[c], stairYs[r], 0f));
+                    stepUvs.Add(new Vector2((stairXs[c] + 0.004f) / 0.404f, stairYs[r] / 0.30f));
+                }
+            }
+            for (var r = 0; r < sRows; r++)
+            {
+                for (var c = 0; c < sCols; c++)
+                {
+                    // Carve out cells where r < 5 && c < 5 - r to form a 5-step 90-degree staircase of 0.8 mm corners!
+                    if (r < 5 && c < 4 - r) continue;
+                    var a = r * (sCols + 1) + c;
+                    var b = a + 1;
+                    var d = a + (sCols + 1);
+                    var e = d + 1;
+                    stepTris.Add(a); stepTris.Add(d); stepTris.Add(b);
+                    stepTris.Add(b); stepTris.Add(d); stepTris.Add(e);
+                }
+            }
+            var stepSrc = new Mesh { name = "SteppedDualAnchorHem" };
+            stepSrc.SetVertices(stepVerts);
+            stepSrc.SetUVs(0, stepUvs);
+            stepSrc.SetTriangles(stepTris, 0);
+            stepSrc.RecalculateNormals();
+            stepSrc.RecalculateBounds();
+            var stepOut = new Mesh();
+
+            try
+            {
+                // Assert 1: Obtuse ~119 deg corners stay strictly within MaxSurfaceDeviation despite 30 collinear hem segments.
+                MeshSimplifier.Simplify(trapSrc, drainTarget, opts, trapOut);
+                var trapLimit = opts.FaQem.MaxSurfaceDeviation * trapSrc.bounds.size.magnitude + 1e-5f;
+                foreach (var corner in new[]
+                {
+                    new Vector3(-0.30f, 0f, 0f),
+                    new Vector3(0.30f, 0f, 0f),
+                    new Vector3(-0.16f, 0.25f, 0f),
+                    new Vector3(0.16f, 0.25f, 0f),
+                })
+                {
+                    Assert.LessOrEqual(MinOpenBoundaryVertexDistance(trapOut, corner), trapLimit,
+                        $"Obtuse trapezoid corner {corner} retracted beyond MaxSurfaceDeviation ({trapLimit:F5} m).");
+                }
+                Assert.LessOrEqual(trapOut.triangles.Length / 3, 12,
+                    $"Flat trapezoid with straight hems should still simplify cleanly (got {trapOut.triangles.Length / 3} tris).");
+                Assert.That(TotalArea(trapOut), Is.EqualTo(TotalArea(trapSrc)).Within(TotalArea(trapSrc) * 0.02f));
+
+                // Assert 2: 4:1 anisotropic straight hems must NOT be pinned by interior spoke ratios.
+                MeshSimplifier.Simplify(anisoSrc, drainTarget, opts, anisoOut);
+                var borderOnOpts = opts;
+                borderOnOpts.PreserveBorderEdges = true;
+                MeshSimplifier.Simplify(anisoSrc, drainTarget, borderOnOpts, anisoBorderOnOut);
+                Assert.LessOrEqual(anisoOut.triangles.Length / 3, 12,
+                    $"4:1 anisotropic straight cloth hems must simplify without pinning (got {anisoOut.triangles.Length / 3} tris).");
+                Assert.Less(anisoOut.triangles.Length, anisoBorderOnOut.triangles.Length);
+                Assert.That(TotalArea(anisoOut), Is.EqualTo(TotalArea(anisoSrc)).Within(TotalArea(anisoSrc) * 0.01f));
+
+                // Assert 3: Chained nearby corners actually merge anchored pairs while every original
+                // convex and concave staircase turn stays strictly within MaxSurfaceDeviation (no 1.15x slack).
+                const int originalAnchoredTurns = 9; // 5 convex + 4 concave turns in the staircase region
+                MeshSimplifier.Simplify(stepSrc, drainTarget, opts, stepOut);
+                var survivingStairVerts = CountOpenBoundaryVerticesInBox(stepOut, 0.001f, 0.005f);
+                Assert.Less(survivingStairVerts, originalAnchoredTurns,
+                    $"Expected at least one pair of anchored staircase turns to merge (anchoredTurns={originalAnchoredTurns}, surviving={survivingStairVerts}).");
+                var stepLimit = opts.FaQem.MaxSurfaceDeviation * stepSrc.bounds.size.magnitude + 1e-6f;
+                for (var k = 0; k < 5; k++)
+                {
+                    var convexCorner = new Vector3(stairXs[4 - k], stairYs[k], 0f);
+                    Assert.LessOrEqual(MinOpenBoundaryVertexDistance(stepOut, convexCorner), stepLimit,
+                        $"Chained convex corner {k} at {convexCorner} drifted past enclosing-ball deviation bound ({stepLimit:F6} m).");
+                }
+                for (var k = 0; k < 4; k++)
+                {
+                    var concaveCorner = new Vector3(stairXs[4 - k], stairYs[k + 1], 0f);
+                    Assert.LessOrEqual(MinOpenBoundaryVertexDistance(stepOut, concaveCorner), stepLimit,
+                        $"Chained concave corner {k} at {concaveCorner} drifted past enclosing-ball deviation bound ({stepLimit:F6} m).");
+                }
+                AssertEverySurvivingVertexIsManifoldSingleFan(trapOut);
+                AssertEverySurvivingVertexIsManifoldSingleFan(anisoOut);
+                AssertEverySurvivingVertexIsManifoldSingleFan(stepOut);
+
+                // Assert 4: Three-anchor disappearing-third merge-order parity (A=(0,0), B=(d,0), T=(0.5d,0.5d)
+                // on an open-border tab where (A+B)+T yields r=0.5d <= 0.6d, whereas (A+T)+B would overconstrain to 0.758d).
+                const float tabD = 0.001f;
+                var tabVerts = new[]
+                {
+                    new Vector3(0.0f, 0.0f, 0f),         // 0: A (anchored open-border corner)
+                    new Vector3(tabD, 0.0f, 0f),         // 1: B (anchored open-border corner)
+                    new Vector3(0.5f * tabD, -0.5f * tabD, 0f), // 2: T (disappearing open-border tip corner)
+                    new Vector3(0.0f, 0.40f, 0f),        // 3: top-left sheet corner
+                    new Vector3(0.30f, 0.0f, 0f),        // 4: bottom-right sheet corner (diag = 0.50 m)
+                    new Vector3(0.30f, 0.40f, 0f),       // 5: top-right sheet corner
+                };
+                var tabUvs = new Vector2[tabVerts.Length];
+                for (var i = 0; i < tabVerts.Length; i++)
+                    tabUvs[i] = new Vector2(tabVerts[i].x / 0.30f, (tabVerts[i].y + 0.5f * tabD) / 0.401f);
+                var tabTris = new[]
+                {
+                    0, 2, 1, // protruding tab (A, T, B) -> collapsing (A, B) discards T
+                    0, 1, 3,
+                    1, 4, 3,
+                    4, 5, 3,
+                };
+                var tabSrc = new Mesh { name = "ThreeAnchorTab" };
+                var tabOut = new Mesh();
+                try
+                {
+                    tabSrc.SetVertices(tabVerts);
+                    tabSrc.SetUVs(0, tabUvs);
+                    tabSrc.SetTriangles(tabTris, 0);
+                    tabSrc.RecalculateNormals();
+                    tabSrc.RecalculateBounds();
+                    var tabOpts = opts;
+                    tabOpts.FaQem.MaxSurfaceDeviation = 0.0012f; // 0.0012 * 0.50 m = 0.60 mm (= 0.6 * tabD)
+                    MeshSimplifier.Simplify(tabSrc, drainTarget, tabOpts, tabOut);
+                    var tabLimit = tabOpts.FaQem.MaxSurfaceDeviation * tabSrc.bounds.size.magnitude + 1e-6f;
+                    Assert.Less(tabOut.triangles.Length / 3, 4,
+                        "Protruding 3-anchor tab within 0.6*d tolerance should collapse cleanly.");
+                    for (var i = 0; i < 3; i++)
+                    {
+                        Assert.LessOrEqual(MinOpenBoundaryVertexDistance(tabOut, tabVerts[i]), tabLimit,
+                            $"3-anchor tab vertex {i} drifted past {tabLimit:F6} m.");
+                    }
+                    AssertEverySurvivingVertexIsManifoldSingleFan(tabOut);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(tabSrc);
+                    Object.DestroyImmediate(tabOut);
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(trapSrc);
+                Object.DestroyImmediate(trapOut);
+                Object.DestroyImmediate(anisoSrc);
+                Object.DestroyImmediate(anisoOut);
+                Object.DestroyImmediate(anisoBorderOnOut);
+                Object.DestroyImmediate(stepSrc);
+                Object.DestroyImmediate(stepOut);
+            }
+        }
+
         private static int CountWeldedOpenBoundaryEdges(Mesh mesh)
             => AnalyzeWeldedBoundaryTopology(mesh).OpenEdgeCount;
 

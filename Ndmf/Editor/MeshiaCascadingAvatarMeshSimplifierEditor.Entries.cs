@@ -210,13 +210,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         Undo.IncrementCurrentGroup();
                         var undoGroup = Undo.GetCurrentGroup();
                         Undo.RecordObject(Target, Tr("Protect face material slots"));
-                        entry.ProtectedAreas ??= new List<DecimationMask>();
-                        entry.ProtectedAreas.Add(new DecimationMask
-                        {
-                            Enabled = true,
-                            Kind = DecimationMaskKind.MaterialSlots,
-                            MaterialSlotIndices = new List<int>(analysis.FaceSubmeshIndices),
-                        });
+                        FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(entry, analysis.FaceSubmeshIndices);
                         EditorUtility.SetDirty(Target);
                         Undo.FlushUndoRecordObjects();
                         Undo.CollapseUndoOperations(undoGroup);

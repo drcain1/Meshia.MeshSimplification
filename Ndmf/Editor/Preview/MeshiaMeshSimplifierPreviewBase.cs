@@ -256,7 +256,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                         if (!setting.Options.AllowUnsafeGeometry && FaceBlendShapeProtection.ShouldApply(setting.Options))
                         {
                             var faceResult = FaceBlendShapeProtection.Calculate(
-                                fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options, activeShapes, context, setting.Protection);
+                                fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options,
+                                activeShapes, context, setting.Protection, boneSourceRenderer: pairs[i].Item2);
                             FaceBlendShapeProtection.ApplyResolved(ref setting.Options, ref setting.FaQemInputs, in faceResult);
                         }
                     }

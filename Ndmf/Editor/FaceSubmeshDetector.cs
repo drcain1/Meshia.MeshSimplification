@@ -71,6 +71,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             internal int MaterialKey;
             internal int BoneKey;
             internal int ContextKey;
+            internal int[] DescriptorFaceShapeIndices = Array.Empty<int>();
             internal FaceSubmeshAnalysis Analysis;
         }
 
@@ -93,27 +94,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static readonly HashSet<string> ExplicitNonFaceMaterialWordTokens = new(StringComparer.Ordinal)
         {
             "ear", "ears", "hat", "hats", "body", "torso", "pin", "pins",
-        };
-
-        private static readonly string[] FacialBoneTokens =
-        {
-            "head", "eye", "eyelid", "brow", "cheek", "lip", "mouth", "tongue", "jaw",
-            "nose", "lash", "manpu", "tear", "face",
-            "頭", "目", "眉", "頬", "口", "舌", "鼻", "涙", "顔",
-        };
-
-        private static readonly string[] FacialShapeTokens =
-        {
-            "vrcv", "viseme", "blink", "wink", "eyelid", "eyeclose", "eyejoy", "eyesmile",
-            "mouth", "lip", "jaw", "cheek", "brow", "tongue", "teeth", "smile", "angry",
-            "sad", "sorrow", "fun", "joy", "surprised", "blush", "tear",
-            "まばたき", "ウィンク", "笑い", "にっこり", "にやり", "びっくり", "じと目",
-            "困る", "怒り", "悲しむ", "照れ", "涙", "瞳",
-        };
-
-        private static readonly HashSet<string> ExactJapaneseFacialShapeNames = new(StringComparer.Ordinal)
-        {
-            "あ", "い", "う", "え", "お", "ワ", "ω", "▲", "∧", "□", "上", "下", "前",
         };
 
         static FaceSubmeshDetector()
@@ -144,7 +124,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var rootId = context.Root != null ? context.Root.GetInstanceID() : 0;
             var rendererId = renderer.GetInstanceID();
             var materialKey = ComputeMaterialKey(renderer);
-            var boneKey = ComputeBoneKey(renderer);
+            var boneKey = ComputeBoneKey(context, renderer);
+            var descriptorFaceShapes = CollectVrcDescriptorFaceShapes(context.Root, renderer, mesh);
+            var descriptorShapeIndices = ToSortedArray(descriptorFaceShapes);
             var contextKey = ComputeContextKey(context);
 
             for (var i = Cache.Count - 1; i >= 0; i--)
@@ -155,13 +137,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     c.RootInstanceId == rootId &&
                     c.MaterialKey == materialKey &&
                     c.BoneKey == boneKey &&
-                    c.ContextKey == contextKey)
+                    c.ContextKey == contextKey &&
+                    IntArrayEquals(c.DescriptorFaceShapeIndices, descriptorShapeIndices))
                 {
                     return c.Analysis;
                 }
             }
 
-            var analysis = ComputeAnalysis(context, renderer, mesh);
+            var analysis = ComputeAnalysis(context, renderer, mesh, descriptorFaceShapes);
             if (Cache.Count >= MaxCacheEntries) Cache.RemoveAt(0);
             Cache.Add(new CacheEntry
             {
@@ -171,6 +154,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 MaterialKey = materialKey,
                 BoneKey = boneKey,
                 ContextKey = contextKey,
+                DescriptorFaceShapeIndices = descriptorShapeIndices,
                 Analysis = analysis,
             });
             return analysis;
@@ -206,10 +190,136 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             return true;
         }
 
+        /// <summary>
+        /// Ensures every slot in <paramref name="faceSubmeshIndices"/> is protected by an enabled
+        /// <see cref="DecimationMaskKind.MaterialSlots"/> mask on <paramref name="entry"/>.
+        /// Re-enables an existing disabled face-only mask or merges missing slots into an existing
+        /// enabled MaterialSlots mask instead of appending duplicates, while never re-enabling a
+        /// disabled mask that contains non-face slots.
+        /// </summary>
+        internal static bool ApplyFaceMaterialSlotProtection(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry? entry,
+            int[]? faceSubmeshIndices)
+        {
+            if (entry == null || faceSubmeshIndices == null || faceSubmeshIndices.Length == 0)
+                return false;
+
+            entry.ProtectedAreas ??= new List<DecimationMask>();
+
+            var faceSet = new HashSet<int>(faceSubmeshIndices);
+            var coveredByEnabled = new HashSet<int>();
+            for (var i = 0; i < entry.ProtectedAreas.Count; i++)
+            {
+                var mask = entry.ProtectedAreas[i];
+                if (mask == null || !mask.Enabled || mask.Kind != DecimationMaskKind.MaterialSlots) continue;
+                if (mask.MaterialSlotIndices == null) continue;
+                for (var j = 0; j < mask.MaterialSlotIndices.Count; j++)
+                    coveredByEnabled.Add(mask.MaterialSlotIndices[j]);
+            }
+
+            var missing = new List<int>();
+            var missingSet = new HashSet<int>();
+            for (var i = 0; i < faceSubmeshIndices.Length; i++)
+            {
+                var slot = faceSubmeshIndices[i];
+                if (!coveredByEnabled.Contains(slot) && missingSet.Add(slot))
+                    missing.Add(slot);
+            }
+            if (missing.Count == 0) return false;
+
+            DecimationMask? bestDisabledFaceMask = null;
+            var bestDisabledOverlap = 0;
+            DecimationMask? firstEmptyDisabledMask = null;
+            DecimationMask? bestEnabledMask = null;
+            var bestEnabledFaceOverlap = -1;
+
+            for (var i = 0; i < entry.ProtectedAreas.Count; i++)
+            {
+                var mask = entry.ProtectedAreas[i];
+                if (mask == null || mask.Kind != DecimationMaskKind.MaterialSlots) continue;
+                var slots = mask.MaterialSlotIndices;
+                var count = slots?.Count ?? 0;
+
+                if (mask.Enabled)
+                {
+                    var faceOverlap = 0;
+                    if (slots != null)
+                    {
+                        var seen = new HashSet<int>();
+                        for (var j = 0; j < slots.Count; j++)
+                        {
+                            var s = slots[j];
+                            if (faceSet.Contains(s) && seen.Add(s)) faceOverlap++;
+                        }
+                    }
+                    if (faceOverlap > bestEnabledFaceOverlap)
+                    {
+                        bestEnabledFaceOverlap = faceOverlap;
+                        bestEnabledMask = mask;
+                    }
+                }
+                else if (count == 0)
+                {
+                    firstEmptyDisabledMask ??= mask;
+                }
+                else
+                {
+                    var allFaceSlots = true;
+                    var missingOverlap = 0;
+                    var seen = new HashSet<int>();
+                    for (var j = 0; j < slots!.Count; j++)
+                    {
+                        var s = slots[j];
+                        if (!faceSet.Contains(s))
+                        {
+                            allFaceSlots = false;
+                            break;
+                        }
+                        if (missingSet.Contains(s) && seen.Add(s)) missingOverlap++;
+                    }
+                    if (allFaceSlots && missingOverlap > bestDisabledOverlap)
+                    {
+                        bestDisabledOverlap = missingOverlap;
+                        bestDisabledFaceMask = mask;
+                    }
+                }
+            }
+
+            DecimationMask? target;
+            if (bestDisabledFaceMask != null && (bestEnabledMask == null || bestEnabledFaceOverlap == 0))
+                target = bestDisabledFaceMask;
+            else
+                target = bestEnabledMask ?? firstEmptyDisabledMask;
+
+            if (target != null)
+            {
+                target.Enabled = true;
+                target.MaterialSlotIndices ??= new List<int>();
+                var existing = new HashSet<int>(target.MaterialSlotIndices);
+                for (var i = 0; i < missing.Count; i++)
+                {
+                    if (existing.Add(missing[i]))
+                        target.MaterialSlotIndices.Add(missing[i]);
+                }
+                target.MaterialSlotIndices.Sort();
+                return true;
+            }
+
+            missing.Sort();
+            entry.ProtectedAreas.Add(new DecimationMask
+            {
+                Enabled = true,
+                Kind = DecimationMaskKind.MaterialSlots,
+                MaterialSlotIndices = missing,
+            });
+            return true;
+        }
+
         private static FaceSubmeshAnalysis ComputeAnalysis(
             AvatarProtectionPreset.PresetContext context,
             Renderer renderer,
-            Mesh mesh)
+            Mesh mesh,
+            HashSet<int> descriptorFaceShapes)
         {
             var subMeshCount = mesh.subMeshCount;
             var vertexCount = mesh.vertexCount;
@@ -274,7 +384,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             // 1. Inspect blendshape activity per submesh.
-            var descriptorFaceShapes = CollectVrcDescriptorFaceShapes(context.Root, renderer, mesh);
             var subTouchedByVrcShape = new bool[subMeshCount];
             var subFacialShapeCount = new int[subMeshCount];
             var subAnyShapeCount = new int[subMeshCount];
@@ -477,15 +586,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 return hb is HumanBodyBones.Head or HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye;
             }
-            var norm = AvatarProtectionPreset.Normalize(rawBone.name);
-            for (var i = 0; i < FacialBoneTokens.Length; i++)
-            {
-                if (norm.Contains(FacialBoneTokens[i])) return true;
-            }
-            return false;
+            return FaceBlendShapeProtection.IsFacialBoneName(rawBone.name);
         }
 
-        private static HashSet<int> CollectVrcDescriptorFaceShapes(GameObject root, Renderer renderer, Mesh mesh)
+        private static HashSet<int> CollectVrcDescriptorFaceShapes(GameObject? root, Renderer renderer, Mesh mesh)
         {
             var result = new HashSet<int>();
             if (root == null || renderer is not SkinnedMeshRenderer skinned) return result;
@@ -539,17 +643,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private static bool IsFacialShapeName(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return false;
-            if (ExactJapaneseFacialShapeNames.Contains(name.Trim())) return true;
-            var norm = AvatarProtectionPreset.Normalize(name);
-            if (norm.Length == 0) return false;
-            for (var i = 0; i < FacialShapeTokens.Length; i++)
-            {
-                if (norm.Contains(FacialShapeTokens[i])) return true;
-            }
-            return false;
-        }
+            => FaceBlendShapeProtection.IsFacialShapeName(name);
 
         private static bool HasFaceMaterialName(string name)
         {
@@ -628,7 +722,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
         }
 
-        private static int ComputeBoneKey(Renderer renderer)
+        private static int ComputeBoneKey(AvatarProtectionPreset.PresetContext context, Renderer renderer)
         {
             if (renderer is not SkinnedMeshRenderer skinned) return 0;
             unchecked
@@ -641,7 +735,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     for (var i = 0; i < bones.Length; i++)
                     {
                         var b = bones[i];
+                        var mapped = AutomaticJointProtection.ResolveMappedBone(b, context.ClothingBoneMap);
+                        var humanId = mapped != null && context.HumanoidByTransform.TryGetValue(mapped, out var hb)
+                            ? (int)hb
+                            : -1;
                         h = h * 31 + (b != null ? HashCode.Combine(b.GetInstanceID(), b.name) : 0);
+                        h = h * 31 + (mapped != null ? mapped.GetInstanceID() : 0);
+                        h = h * 31 + humanId;
                     }
                 }
                 return h;
@@ -649,10 +749,32 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private static int ComputeContextKey(AvatarProtectionPreset.PresetContext context)
-            => HashCode.Combine(
+        {
+            return HashCode.Combine(
                 context.HeadBone != null ? context.HeadBone.GetInstanceID() : 0,
                 context.VisemeRenderer != null ? context.VisemeRenderer.GetInstanceID() : 0,
                 context.EyelidsRenderer != null ? context.EyelidsRenderer.GetInstanceID() : 0);
+        }
+
+        private static int[] ToSortedArray(HashSet<int> values)
+        {
+            if (values.Count == 0) return Array.Empty<int>();
+            var arr = new int[values.Count];
+            values.CopyTo(arr);
+            Array.Sort(arr);
+            return arr;
+        }
+
+        private static bool IntArrayEquals(int[] a, int[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a.Length != b.Length) return false;
+            for (var i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i]) return false;
+            }
+            return true;
+        }
     }
 }
 #endif

@@ -28,6 +28,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             public bool mmdWorldCompatibility = true;
         }
 
+        private sealed class VRCAvatarDescriptor : MonoBehaviour
+        {
+            public SkinnedMeshRenderer? VisemeSkinnedMesh;
+            public string[] VisemeBlendShapes = Array.Empty<string>();
+        }
+
         private int previousDisablePreviewDepth;
 
         [SetUp]
@@ -612,6 +618,38 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Undo.PerformUndo();
                 for (var i = 0; i < 4; i++) yield return null;
                 Assert.AreEqual(0, component.Entries[0].ProtectedAreas.Count);
+
+                // Re-apply, disable the existing MaterialSlots entry, then click Protect Face Slots again:
+                // it must re-enable the existing entry in place instead of appending a duplicate, with single-step Undo.
+                component.Entries[0].ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = false,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+                EditorUtility.SetDirty(component);
+                inspector.serializedObject.Update();
+                typeof(MeshiaCascadingAvatarMeshSimplifierEditor)
+                    .GetMethod("UpdateAlgorithmOptionAvailability", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(inspector, new object[] { row });
+                for (var i = 0; i < 4; i++) yield return null;
+                Assert.AreEqual(DisplayStyle.Flex, protectRow.style.display.value,
+                    "Disabled MaterialSlots mask leaves face slots unprotected and should show Protect Face Slots.");
+
+                typeof(Clickable).GetMethod("SimulateSingleClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(protectBtn.clickable, new object?[] { null, 0 });
+                for (var i = 0; i < 4; i++) yield return null;
+
+                Assert.AreEqual(1, component.Entries[0].ProtectedAreas.Count,
+                    "Clicking Protect Face Slots with a disabled face MaterialSlots mask must not append a duplicate.");
+                Assert.IsTrue(component.Entries[0].ProtectedAreas[0].Enabled);
+                CollectionAssert.AreEqual(new[] { 0 }, component.Entries[0].ProtectedAreas[0].MaterialSlotIndices);
+                Assert.AreEqual(DisplayStyle.None, protectRow.style.display.value);
+
+                Undo.PerformUndo();
+                for (var i = 0; i < 4; i++) yield return null;
+                Assert.AreEqual(1, component.Entries[0].ProtectedAreas.Count);
+                Assert.IsFalse(component.Entries[0].ProtectedAreas[0].Enabled);
             }
             finally
             {
@@ -853,6 +891,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 FaceBlendShapeProtection.ApplyResolved(ref resolvedOptions, ref faQemInputs, bareProtected);
                 Assert.IsFalse(resolvedOptions.FaQem.PreserveFacialBlendShapes,
                     "ApplyResolved must clear transient PreserveFacialBlendShapes when no unprotected facial shapes remain.");
+                Assert.IsTrue(entry.Options.FaQem.Effective.PreserveFacialBlendShapes,
+                    "ApplyResolved must never mutate serialized entry options.");
                 Assert.IsNull(faQemInputs?.BlendShapeDeformation);
 
                 // 3. With FX/Animator clips animating both a facial shape (EyeSmile) and a clothing shape (SkirtHide),
@@ -1169,6 +1209,349 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(mmdMesh);
                 Object.DestroyImmediate(clip);
                 Object.DestroyImmediate(controller);
+            }
+        }
+
+        [Test]
+        public void FaceBlendShapeProtectionFailsClosedOnOpaqueBonesFiltersSubstringTrapsHandlesPermutedProxyBonesAndInPlaceEdits()
+        {
+            var opts = MeshSimplifierOptions.ExtremeAvatar;
+            opts.FaQem.PreserveFacialBlendShapes = true;
+
+            // 1. Generic face-only rig with opaque bone names ("Bone.001", "Joint_03") and nonstandard shape ("Fcl_ALL_A"):
+            //    must fail closed and retain both bare and clip-animated facial deformation protection.
+            var genericRoot = new GameObject("OpaqueBoneFaceAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var b0 = new GameObject("Bone.001"); b0.transform.SetParent(genericRoot.transform);
+            var b1 = new GameObject("Joint_03"); b1.transform.SetParent(b0.transform);
+            var genericMesh = BuildMultiSubmeshGrid(new[] { (6, 6, 1, Vector3.zero) }, out var gStarts, out var gCounts);
+            genericMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            AddPatchBlendShape(genericMesh, "Fcl_ALL_A", gStarts[0], gCounts[0], new Vector3(0f, -0.01f, 0f));
+            var genericGo = new GameObject("Body"); genericGo.transform.SetParent(genericRoot.transform);
+            var genericSmr = genericGo.AddComponent<SkinnedMeshRenderer>();
+            genericSmr.sharedMesh = genericMesh;
+            genericSmr.bones = new[] { b0.transform, b1.transform };
+            var genericClip = new AnimationClip { name = "GenericExprClip" };
+            genericClip.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.Fcl_ALL_A", AnimationCurve.Linear(0f, 0f, 1f, 100f));
+            var genericCtrl = new AnimatorController { name = "GenericExprCtrl" };
+            genericCtrl.AddLayer("Base");
+            genericCtrl.layers[0].stateMachine.AddState("Expr").motion = genericClip;
+
+            // 2. Substring traps ("SkirtFlip", "HairClip", "SlipDress") vs true word token ("LipPucker") on full-body mesh.
+            var (bodyRoot, bodySmr, bodyMesh, bodyBones, _, bodyStarts, bodyCounts) =
+                BuildAnatomicalSingleBodyAvatar("SubstringTrapAvatar", includeMmdViseme: false);
+            // Clear and build exact shapes: SkirtFlip, HairClip, SlipDress (on Hips/Sub[1]) + LipPucker (on Head/Sub[0]).
+            bodyMesh.ClearBlendShapes();
+            AddPatchBlendShape(bodyMesh, "SkirtFlip", bodyStarts[1], bodyCounts[1], new Vector3(0f, 0.02f, 0f));
+            AddPatchBlendShape(bodyMesh, "HairClip", bodyStarts[1], bodyCounts[1], new Vector3(0f, -0.02f, 0f));
+            AddPatchBlendShape(bodyMesh, "SlipDress", bodyStarts[1], bodyCounts[1], new Vector3(0f, -0.03f, 0f));
+            AddPatchBlendShape(bodyMesh, "LipPucker", bodyStarts[0], bodyCounts[0], new Vector3(0f, 0f, 0.01f));
+
+            // 3. Permuted proxy bone array: original has [Head, Hips, Chest], proxy has [Hips, Head, Chest].
+            //    Include a large Chest-weighted submesh (index 2, unchanged in both arrays) so BOTH
+            //    layouts exceed the 50% confirmed non-face threshold and trigger mixed-mesh filtering:
+            //    - Using original bones: Sub[0] (index 1) is misclassified as Hips -> CustomHeadExpr rejected!
+            //    - Using proxy bones: Sub[0] (index 1) resolves to Head -> CustomHeadExpr retained!
+            var proxyGo = new GameObject("Body_Proxy"); proxyGo.transform.SetParent(bodyRoot.transform);
+            var proxySmr = proxyGo.AddComponent<SkinnedMeshRenderer>();
+            var origBonesForPerm = new[] { bodyBones[4], bodyBones[0], bodyBones[2] }; // [Head, Hips, Chest]
+            var proxyBonesForPerm = new[] { bodyBones[0], bodyBones[4], bodyBones[2] }; // [Hips, Head, Chest]
+            var origPermGo = new GameObject("PermBody"); origPermGo.transform.SetParent(bodyRoot.transform);
+            var origPermSmr = origPermGo.AddComponent<SkinnedMeshRenderer>();
+            origPermSmr.bones = origBonesForPerm;
+            proxySmr.bones = proxyBonesForPerm;
+            // Sub[0] (36 verts) -> bone 1 (Head in proxy, Hips in orig), Sub[1] (36 verts) -> bone 0, Sub[2] (169 verts) -> bone 2 (Chest).
+            var proxyMesh = BuildMultiSubmeshGrid(new[]
+            {
+                (5, 5, 1, new Vector3(0f, 1.5f, 0f)),
+                (5, 5, 0, new Vector3(0f, 0.9f, 0f)),
+                (12, 12, 2, new Vector3(0f, 1.2f, 0f)),
+            }, out var pStarts, out var pCounts);
+            proxyMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity, Matrix4x4.identity };
+            AddPatchBlendShape(proxyMesh, "CustomHeadExpr", pStarts[0], pCounts[0], new Vector3(0f, -0.01f, 0f));
+            origPermSmr.sharedMesh = proxyMesh;
+            proxySmr.sharedMesh = proxyMesh;
+
+            // 4. Same-size in-place triangle connectivity mutation without incrementing dirty count or ClearCache.
+            var mutRoot = new GameObject("InPlaceConnectivityAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var mutHead = new GameObject("Head"); mutHead.transform.SetParent(mutRoot.transform);
+            var mutMesh = BuildMultiSubmeshGrid(new[]
+            {
+                (3, 3, 0, Vector3.zero),
+                (3, 3, 0, new Vector3(0.4f, 0f, 0f)),
+            }, out var mutStarts, out var mutCounts);
+            mutMesh.bindposes = new[] { Matrix4x4.identity };
+            AddPatchBlendShape(mutMesh, "vrc.v_aa", mutStarts[0], mutCounts[0], new Vector3(0f, -0.01f, 0f));
+            var mutGo = new GameObject("Body"); mutGo.transform.SetParent(mutRoot.transform);
+            var mutSmr = mutGo.AddComponent<SkinnedMeshRenderer>();
+            mutSmr.sharedMesh = mutMesh;
+            mutSmr.bones = new[] { mutHead.transform };
+
+            // 5. FaceSubmeshDetector: descriptor index collision [0, 33] vs [1, 2] + clothing substring trap ("SkirtFlip").
+            var detRoot = new GameObject("DetectorRegressionAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var detHead = new GameObject("Head"); detHead.transform.SetParent(detRoot.transform);
+            var detHips = new GameObject("Hips"); detHips.transform.SetParent(detRoot.transform);
+            var detFaceMat = new Material(Shader.Find("Standard")) { name = "FaceMat" };
+            var detSkirtMat = new Material(Shader.Find("Standard")) { name = "SkirtMat" };
+            var detCoatMat = new Material(Shader.Find("Standard")) { name = "CoatMat" };
+            var detMesh = BuildMultiSubmeshGrid(new[]
+            {
+                (10, 10, 0, new Vector3(0f, 1.5f, 0f)), // Sub[0]: Face (Head, 200 tris)
+                (12, 10, 1, new Vector3(0f, 0.7f, 0f)), // Sub[1]: Skirt (Hips, 240 tris)
+                (12, 10, 1, new Vector3(0f, 1.0f, 0f)), // Sub[2]: Coat (Hips, 240 tris)
+            }, out var dStarts, out var dCounts);
+            detMesh.bindposes = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            for (var si = 0; si < 34; si++)
+            {
+                var targetSub = (si == 0 || si == 33) ? 1 : (si == 1 || si == 2) ? 2 : 0;
+                AddPatchBlendShape(detMesh, $"Shape_{si:D2}", dStarts[targetSub], dCounts[targetSub], new Vector3(0f, 0.01f, 0f));
+            }
+            AddPatchBlendShape(detMesh, "SkirtFlip", dStarts[1], dCounts[1], new Vector3(0f, 0.02f, 0f));
+            var detGo = new GameObject("Body"); detGo.transform.SetParent(detRoot.transform);
+            var detSmr = detGo.AddComponent<SkinnedMeshRenderer>();
+            detSmr.sharedMesh = detMesh;
+            detSmr.bones = new[] { detHead.transform, detHips.transform };
+            detSmr.sharedMaterials = new[] { detFaceMat, detSkirtMat, detCoatMat };
+            var detDesc = detRoot.AddComponent<VRCAvatarDescriptor>();
+            detDesc.VisemeSkinnedMesh = detSmr;
+            detDesc.VisemeBlendShapes = Array.Empty<string>();
+
+            try
+            {
+                // Assert 1: Opaque generic rig retains facial protection in bare AND clip-animated modes.
+                var genericBare = FaceBlendShapeProtection.Calculate(genericRoot, genericSmr, genericMesh, opts);
+                Assert.IsFalse(genericBare.IsEmpty, "Bare generic face rig with opaque bone names must retain facial protection.");
+                Assert.AreEqual(1, genericBare.Deformation!.ShapeCount);
+
+                var genericAnim = genericRoot.AddComponent<Animator>();
+                genericAnim.runtimeAnimatorController = genericCtrl;
+                FaceBlendShapeProtection.ClearCache();
+                var genericAnimated = FaceBlendShapeProtection.Calculate(genericRoot, genericSmr, genericMesh, opts);
+                Assert.IsFalse(genericAnimated.IsEmpty, "Animated generic face rig with opaque bone names must retain facial protection.");
+                Assert.AreEqual(1, genericAnimated.Deformation!.ShapeCount);
+
+                // Assert 2: "lip" must not false-match SkirtFlip/HairClip/SlipDress, while LipPucker is kept.
+                var trapResult = FaceBlendShapeProtection.Calculate(bodyRoot, bodySmr, bodyMesh, opts);
+                Assert.IsFalse(trapResult.IsEmpty);
+                Assert.AreEqual(1, trapResult.Deformation!.ShapeCount,
+                    "Only LipPucker should be kept; SkirtFlip, HairClip, and SlipDress must not match facial token 'lip'.");
+
+                // Assert 3: Negative control proves wrong bone layout rejects CustomHeadExpr, while
+                // passing boneSourceRenderer: proxySmr resolves Head on proxy index 1 without clearing cache.
+                var wrongLayout = FaceBlendShapeProtection.Calculate(bodyRoot, origPermSmr, proxyMesh, opts);
+                Assert.IsTrue(wrongLayout.IsEmpty,
+                    "Negative control: original bone layout must misclassify proxy bone 1 as Hips and reject CustomHeadExpr.");
+                var permResult = FaceBlendShapeProtection.Calculate(
+                    bodyRoot, origPermSmr, proxyMesh, opts, boneSourceRenderer: proxySmr);
+                Assert.IsFalse(permResult.IsEmpty,
+                    "Permuted proxy bone array must classify proxy Head-weighted shape as facial.");
+                Assert.AreEqual(1, permResult.Deformation!.ShapeCount);
+
+                // Assert 4: Same-size in-place triangle connectivity rewrite invalidates cache strictly via
+                // ContentFingerprint even when MeshRevision is forced equal to the post-mutation revision.
+                FaceBlendShapeProtection.ClearCache();
+                var mutLocked = new bool[mutMesh.vertexCount];
+                for (var i = 0; i < mutCounts[0]; i++) mutLocked[mutStarts[0] + i] = true; // Sub[0] fully locked, Sub[1] unlocked
+                var mutProtection = new ProtectedVertexSelection(mutLocked);
+
+                var beforeMut = FaceBlendShapeProtection.Calculate(mutRoot, mutSmr, mutMesh, opts, protectedVertices: mutProtection);
+                Assert.IsTrue(beforeMut.IsEmpty, "Disjoint fully locked Sub[0] should initially return Empty.");
+
+                // Rewrite one triangle in Sub[1] in place to reference a moving vertex in Sub[0] (same vertex/tri/submesh/bounds counts).
+                var sub1Tris = mutMesh.GetTriangles(1);
+                sub1Tris[0] = mutStarts[0];
+                mutMesh.SetTriangles(sub1Tris, 1, calculateBounds: false);
+
+                // Force the cached entry's MeshRevision to match the post-mutation revision while retaining
+                // its pre-mutation ContentFingerprint, proving ContentFingerprint alone drives invalidation.
+                var cacheField = typeof(FaceBlendShapeProtection).GetField("Cache",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                var cacheList = (System.Collections.IList)cacheField.GetValue(null)!;
+                Assert.AreEqual(1, cacheList.Count);
+                cacheList[0]!.GetType().GetField("MeshRevision",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .SetValue(cacheList[0], SourceMeshRevision.Capture(mutMesh));
+
+                var afterMut = FaceBlendShapeProtection.Calculate(mutRoot, mutSmr, mutMesh, opts, protectedVertices: mutProtection);
+                Assert.IsFalse(afterMut.IsEmpty,
+                    "In-place triangle connectivity mutation connecting an unlocked triangle to a locked moving vertex must invalidate cache via ContentFingerprint.");
+
+                // Assert 5: FaceSubmeshDetector excludes clothing substring trap "SkirtFlip" AND separates
+                // colliding polynomial-hash descriptor index sets [0, 33] vs [1, 2] without ClearCache().
+                var detCtx = new AvatarProtectionPreset.PresetContext(detRoot);
+                AssignContextHeadBone(detCtx, detHead.transform);
+
+                var noDescAnalysis = FaceSubmeshDetector.Analyze(detCtx, detSmr);
+                Assert.IsTrue(noDescAnalysis.IsMixedMesh);
+                CollectionAssert.AreEqual(new[] { 0 }, noDescAnalysis.FaceSubmeshIndices,
+                    "SkirtFlip must not trigger FaceSubmeshDetector's facial shape veto via 'lip'.");
+                CollectionAssert.AreEqual(new[] { 1, 2 }, noDescAnalysis.NonFaceSubmeshIndices);
+
+                detDesc.VisemeBlendShapes = new[] { "Shape_00", "Shape_33" }; // indices [0, 33]
+                var desc033 = FaceSubmeshDetector.Analyze(detCtx, detSmr);
+                Assert.IsTrue(desc033.IsMixedMesh);
+                CollectionAssert.AreEqual(new[] { 0, 1 }, desc033.FaceSubmeshIndices,
+                    "Descriptor indices [0, 33] must protect Sub[1].");
+                CollectionAssert.AreEqual(new[] { 2 }, desc033.NonFaceSubmeshIndices);
+
+                detDesc.VisemeBlendShapes = new[] { "Shape_01", "Shape_02" }; // indices [1, 2] (0*31+33 == 1*31+2)
+                var desc12 = FaceSubmeshDetector.Analyze(detCtx, detSmr);
+                Assert.IsTrue(desc12.IsMixedMesh);
+                CollectionAssert.AreEqual(new[] { 0, 2 }, desc12.FaceSubmeshIndices,
+                    "Descriptor indices [1, 2] must invalidate [0, 33] cache entry and protect Sub[2].");
+                CollectionAssert.AreEqual(new[] { 1 }, desc12.NonFaceSubmeshIndices);
+            }
+            finally
+            {
+                Object.DestroyImmediate(genericRoot);
+                Object.DestroyImmediate(genericMesh);
+                Object.DestroyImmediate(genericClip);
+                Object.DestroyImmediate(genericCtrl);
+                Object.DestroyImmediate(bodyRoot);
+                Object.DestroyImmediate(bodyMesh);
+                Object.DestroyImmediate(proxyMesh);
+                Object.DestroyImmediate(mutRoot);
+                Object.DestroyImmediate(mutMesh);
+                Object.DestroyImmediate(detRoot);
+                Object.DestroyImmediate(detMesh);
+                Object.DestroyImmediate(detFaceMat);
+                Object.DestroyImmediate(detSkirtMat);
+                Object.DestroyImmediate(detCoatMat);
+            }
+        }
+
+        [Test]
+        public void ApplyFaceMaterialSlotProtectionReEnablesOrMergesWithoutDuplicates()
+        {
+            var faceSlots = new[] { 1, 4, 5, 6, 10 };
+            var go = new GameObject("DummyRenderer");
+            var dummyRenderer = go.AddComponent<MeshRenderer>();
+            try
+            {
+                // 1. Disabled face-only MaterialSlots mask is re-enabled in place (no duplicate).
+                var disabledFaceEntry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = false,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 1, 4, 5, 6, 10 },
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(disabledFaceEntry, faceSlots));
+                Assert.AreEqual(1, disabledFaceEntry.ProtectedAreas.Count);
+                Assert.IsTrue(disabledFaceEntry.ProtectedAreas[0].Enabled);
+                CollectionAssert.AreEqual(faceSlots, disabledFaceEntry.ProtectedAreas[0].MaterialSlotIndices);
+
+                // 2. Enabled partial MaterialSlots mask merges missing slots in place (sorted, deduped).
+                var partialEnabledEntry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = true,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 7, 4, 5, 6, 10 },
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(partialEnabledEntry, faceSlots));
+                Assert.AreEqual(1, partialEnabledEntry.ProtectedAreas.Count);
+                CollectionAssert.AreEqual(new[] { 1, 4, 5, 6, 7, 10 }, partialEnabledEntry.ProtectedAreas[0].MaterialSlotIndices);
+
+                // 3. Enabled non-face mask (Hair) + disabled face-only mask re-enables the face mask without polluting Hair.
+                var separateHairAndDisabledFace = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = true,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 7 },
+                        },
+                        new()
+                        {
+                            Enabled = false,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 1, 4, 5, 6, 10 },
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(separateHairAndDisabledFace, faceSlots));
+                Assert.AreEqual(2, separateHairAndDisabledFace.ProtectedAreas.Count);
+                CollectionAssert.AreEqual(new[] { 7 }, separateHairAndDisabledFace.ProtectedAreas[0].MaterialSlotIndices);
+                Assert.IsTrue(separateHairAndDisabledFace.ProtectedAreas[1].Enabled);
+                CollectionAssert.AreEqual(faceSlots, separateHairAndDisabledFace.ProtectedAreas[1].MaterialSlotIndices);
+
+                // 4. Enabled partial face mask + disabled overlapping face mask merges into the enabled one (no redundant enabled mask).
+                var partialPlusDisabled = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = true,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 1, 4, 5, 6 },
+                        },
+                        new()
+                        {
+                            Enabled = false,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 1, 4, 5, 6, 10 },
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(partialPlusDisabled, faceSlots));
+                Assert.AreEqual(2, partialPlusDisabled.ProtectedAreas.Count);
+                CollectionAssert.AreEqual(faceSlots, partialPlusDisabled.ProtectedAreas[0].MaterialSlotIndices);
+                Assert.IsFalse(partialPlusDisabled.ProtectedAreas[1].Enabled);
+
+                // 5. Disabled mask containing non-face/clothing slots is NOT re-enabled; a clean face-only mask is appended instead.
+                var disabledClothEntry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = false,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int> { 0, 1, 2, 4, 5, 6, 10 },
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(disabledClothEntry, faceSlots));
+                Assert.AreEqual(2, disabledClothEntry.ProtectedAreas.Count);
+                Assert.IsFalse(disabledClothEntry.ProtectedAreas[0].Enabled,
+                    "Disabled mask with non-face clothing slots (0, 2) must not be silently re-enabled.");
+                Assert.IsTrue(disabledClothEntry.ProtectedAreas[1].Enabled);
+                CollectionAssert.AreEqual(faceSlots, disabledClothEntry.ProtectedAreas[1].MaterialSlotIndices);
+
+                // 6. Empty disabled MaterialSlots mask is reused and populated.
+                var emptyDisabledEntry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(dummyRenderer)
+                {
+                    ProtectedAreas = new List<DecimationMask>
+                    {
+                        new()
+                        {
+                            Enabled = false,
+                            Kind = DecimationMaskKind.MaterialSlots,
+                            MaterialSlotIndices = new List<int>(),
+                        },
+                    },
+                };
+                Assert.IsTrue(FaceSubmeshDetector.ApplyFaceMaterialSlotProtection(emptyDisabledEntry, faceSlots));
+                Assert.AreEqual(1, emptyDisabledEntry.ProtectedAreas.Count);
+                Assert.IsTrue(emptyDisabledEntry.ProtectedAreas[0].Enabled);
+                CollectionAssert.AreEqual(faceSlots, emptyDisabledEntry.ProtectedAreas[0].MaterialSlotIndices);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
             }
         }
     }

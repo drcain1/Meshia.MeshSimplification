@@ -45,6 +45,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private sealed class CacheEntry
         {
             internal SourceMeshRevision MeshRevision;
+            internal bool HasContentFingerprint;
+            internal MeshContentFingerprint ContentFingerprint;
             internal int NormalizedMaxDeltaBits;
             internal int BaseDeviationBits;
             internal string ShapesKey = "";
@@ -61,18 +63,66 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private const double NonFaceBodyVertexRatioThreshold = 0.50d;
         private const double NonFaceShapeVertexRatioThreshold = 0.80d;
 
-        private static readonly string[] FacialBoneTokens =
+        private enum BoneRegion : byte
         {
-            "head", "eye", "eyelid", "brow", "cheek", "lip", "mouth", "tongue", "jaw",
-            "nose", "lash", "manpu", "tear", "face",
+            Face = 0,
+            ConfirmedNonFace = 1,
+            Unknown = 2,
+        }
+
+        // Exact word-boundary tokens (camelCase / separator / digit split) prevent short English
+        // substrings like "lip" or "ear" from false-matching "SkirtFlip", "HairClip", or "Tear".
+        private static readonly HashSet<string> FacialBoneWordTokens = new(StringComparer.Ordinal)
+        {
+            "head", "eye", "eyes", "eyelid", "eyelids", "eyeball", "eyeballs", "eyebrow", "eyebrows",
+            "brow", "brows", "cheek", "cheeks", "lip", "lips", "mouth", "tongue", "jaw",
+            "nose", "lash", "lashes", "eyelash", "eyelashes", "manpu", "tear", "tears", "face",
+            "teeth", "tooth", "chin", "pupil", "pupils", "iris",
+        };
+
+        private static readonly string[] FacialBoneSubstringTokens =
+        {
+            "eyelid", "eyeball", "eyebrow", "eyelash", "mouth", "tongue", "cheek", "manpu",
             "頭", "目", "眉", "頬", "口", "舌", "鼻", "涙", "顔",
         };
 
-        private static readonly string[] FacialShapeTokens =
+        private static readonly HashSet<string> NonFaceBoneWordTokens = new(StringComparer.Ordinal)
+        {
+            "hip", "hips", "pelvis", "spine", "chest", "upperchest", "torso", "waist", "neck",
+            "shoulder", "shoulders", "clavicle", "upperarm", "lowerarm", "forearm", "arm", "arms",
+            "elbow", "wrist", "hand", "hands", "finger", "fingers", "thumb", "index", "middle",
+            "ring", "pinky", "little", "upperleg", "lowerleg", "thigh", "calf", "shin", "leg", "legs",
+            "knee", "ankle", "foot", "feet", "toe", "toes", "heel",
+            "breast", "breasts", "bust", "boob", "boobs", "butt",
+            "skirt", "dress", "coat", "jacket", "shirt", "blouse", "sleeve", "sleeves", "collar",
+            "ribbon", "bow", "obi", "belt", "pant", "pants", "short", "shorts", "sock", "socks",
+            "shoe", "shoes", "boot", "boots", "cloth", "clothing", "outfit", "cape", "scarf",
+            "apron", "frill", "lace", "tie", "hood", "hat",
+            "hair", "bang", "bangs", "ahoge", "ponytail", "twintail", "braid", "sidetail",
+            "tail", "wing", "wings", "ear", "ears", "horn", "horns", "kemono",
+        };
+
+        private static readonly string[] NonFaceBoneSubstringTokens =
+        {
+            "upperarm", "lowerarm", "forearm", "upperleg", "lowerleg", "shoulder", "clavicle",
+            "pelvis", "skirt", "ribbon", "sleeve", "jacket", "blouse", "ponytail", "twintail",
+            "腰", "背骨", "胸", "首", "肩", "腕", "肘", "手", "指", "脚", "足", "膝",
+            "スカート", "服", "衣装", "袖", "リボン", "髪", "耳", "尻尾", "翼", "角", "帽子",
+        };
+
+        private static readonly HashSet<string> FacialShapeWordTokens = new(StringComparer.Ordinal)
+        {
+            "viseme", "blink", "wink", "eyelid", "eyelids", "eye", "eyes", "mouth",
+            "lip", "lips", "jaw", "cheek", "cheeks", "brow", "brows", "eyebrow", "eyebrows",
+            "tongue", "teeth", "tooth", "smile", "angry", "anger", "sad", "sorrow",
+            "fun", "joy", "surprised", "surprise", "blush", "tear", "tears", "pupil", "lash", "lashes",
+        };
+
+        private static readonly string[] FacialShapeSubstringTokens =
         {
             "vrcv", "viseme", "blink", "wink", "eyelid", "eyeclose", "eyejoy", "eyesmile",
-            "mouth", "lip", "jaw", "cheek", "brow", "tongue", "teeth", "smile", "angry",
-            "sad", "sorrow", "fun", "joy", "surprised", "blush", "tear",
+            "mouth", "cheek", "eyebrow", "tongue", "teeth", "smile", "angry",
+            "sorrow", "surprised", "blush",
             "まばたき", "ウィンク", "笑い", "にっこり", "にやり", "びっくり", "じと目",
             "困る", "怒り", "悲しむ", "照れ", "涙", "瞳",
         };
@@ -162,17 +212,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             in MeshSimplifierOptions options,
             ActiveBlendShapeWeights? activeBlendShapes = null,
             ComputeContext? context = null,
-            ProtectedVertexSelection? protectedVertices = null)
+            ProtectedVertexSelection? protectedVertices = null,
+            Renderer? boneSourceRenderer = null)
         {
             if (sourceMesh == null || sourceMesh.blendShapeCount == 0 || sourceMesh.vertexCount == 0)
                 return FaceBlendShapeProtectionResult.Empty;
             if (!ShouldApply(in options))
                 return FaceBlendShapeProtectionResult.Empty;
 
+            var effectiveBoneRenderer = boneSourceRenderer != null ? boneSourceRenderer : renderer;
             if (context != null)
             {
                 context.Observe(sourceMesh);
                 if (renderer != null) context.Observe(renderer);
+                if (effectiveBoneRenderer != null && effectiveBoneRenderer != renderer)
+                    context.Observe(effectiveBoneRenderer);
             }
 
             var faQem = options.FaQem.Effective;
@@ -232,9 +286,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 ? protectedVertices
                 : null;
             ComputeProtectionFingerprint(activeProtection, out var protH1, out var protH2, out var protCount);
-            var boneLayoutKey = ComputeBoneLayoutKey(avatarRoot, renderer, context);
+            var boneLayoutKey = ComputeBoneLayoutKey(avatarRoot, effectiveBoneRenderer, context);
 
             var rev = SourceMeshRevision.Capture(sourceMesh);
+            var hasContentFp = !EditorUtility.IsPersistent(sourceMesh);
+            var contentFp = hasContentFp
+                ? MeshContentFingerprint.ComputeFullOutputFingerprint(
+                    sourceMesh, MeshContentFingerprint.Compute(sourceMesh, useMeshUtility: true))
+                : default;
             var normBits = BitConverter.SingleToInt32Bits(normalizedMaxDelta);
             var baseDevBits = BitConverter.SingleToInt32Bits(baseMaxDeviation);
             var shapesKey = BuildShapesCacheKey(guardedList, priorityList, mmdSet, excludedSet);
@@ -243,6 +302,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 var entry = Cache[i];
                 if (entry.MeshRevision == rev &&
+                    entry.HasContentFingerprint == hasContentFp &&
+                    (!hasContentFp || entry.ContentFingerprint == contentFp) &&
                     entry.NormalizedMaxDeltaBits == normBits &&
                     entry.BaseDeviationBits == baseDevBits &&
                     entry.ProtectionH1 == protH1 &&
@@ -263,7 +324,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
 
             var isMixedWithNonFaceBody = TryClassifyVertexFaceBones(
-                avatarRoot, renderer, sourceMesh, context, out var vertIsFaceBone, out var vertHasWeight);
+                avatarRoot, effectiveBoneRenderer, sourceMesh, context, out var vertRegion, out var vertHasWeight);
 
             var filteredGuardedList = FilterCandidateShapes(
                 sourceMesh,
@@ -272,7 +333,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 mmdSet,
                 excludedSet,
                 isMixedWithNonFaceBody,
-                vertIsFaceBone,
+                vertRegion,
                 vertHasWeight,
                 activeProtection,
                 out var hasAnyCandidate);
@@ -304,6 +365,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Cache.Add(new CacheEntry
             {
                 MeshRevision = rev,
+                HasContentFingerprint = hasContentFp,
+                ContentFingerprint = contentFp,
                 NormalizedMaxDeltaBits = normBits,
                 BaseDeviationBits = baseDevBits,
                 ShapesKey = shapesKey,
@@ -742,7 +805,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             HashSet<int> mmdSet,
             HashSet<int>? excludedSet,
             bool isMixedWithNonFaceBody,
-            bool[]? vertIsFaceBone,
+            BoneRegion[]? vertRegion,
             bool[]? vertHasWeight,
             ProtectedVertexSelection? activeProtection,
             out bool hasAnyCandidate)
@@ -806,7 +869,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var deltaBuffer = new Vector3[vertexCount];
             var seenMoved = new bool[vertexCount];
             var kept = new List<int>(candidates.Count);
-            var checkBoneRegions = isMixedWithNonFaceBody && vertIsFaceBone != null && vertHasWeight != null;
+            var checkBoneRegions = isMixedWithNonFaceBody && vertRegion != null && vertHasWeight != null;
 
             for (var c = 0; c < candidates.Count; c++)
             {
@@ -821,8 +884,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var movedVerts = 0;
                 var unprotectedMovedVerts = 0;
                 var weightedMovedVerts = 0;
-                var faceMovedVerts = 0;
-                var nonFaceMovedVerts = 0;
+                var confirmedNonFaceMovedVerts = 0;
                 Array.Clear(seenMoved, 0, vertexCount);
 
                 var frameCount = sourceMesh.GetBlendShapeFrameCount(si);
@@ -843,8 +905,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         if (checkBoneRegions && vertHasWeight![v])
                         {
                             weightedMovedVerts++;
-                            if (vertIsFaceBone![v]) faceMovedVerts++;
-                            else nonFaceMovedVerts++;
+                            if (vertRegion![v] == BoneRegion.ConfirmedNonFace)
+                                confirmedNonFaceMovedVerts++;
                         }
                     }
                 }
@@ -852,24 +914,18 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (movedVerts == 0) continue;
                 if (activeProtection != null && unprotectedMovedVerts == 0) continue;
 
-                if (checkBoneRegions)
+                if (checkBoneRegions && !isFacialName && weightedMovedVerts > 0)
                 {
-                    if (!hadExplicitGuarded)
-                    {
-                        // Bare mixed/full-body mesh with no descriptor/clips/MMD: only guard
-                        // facial-named shapes or shapes moving predominantly face-bone vertices,
-                        // never clothing hide/shrink or torso/body customization shapes.
-                        var mostlyFaceBones = weightedMovedVerts > 0 &&
-                            (double)faceMovedVerts / weightedMovedVerts >= 0.50d;
-                        if (!isFacialName && !mostlyFaceBones) continue;
-                    }
-                    else if (!isFacialName && weightedMovedVerts > 0 &&
-                        (double)nonFaceMovedVerts / weightedMovedVerts >= NonFaceShapeVertexRatioThreshold)
-                    {
-                        // On a combined full-body/mixed mesh, skip animated clothing/body toggle
-                        // shapes whose moved vertices lie overwhelmingly on non-face bones.
+                    var confirmedNonFaceRatio = (double)confirmedNonFaceMovedVerts / weightedMovedVerts;
+                    // On a combined full-body/mixed mesh with affirmative non-face bones:
+                    // - Bare fallback (no descriptor/clips/MMD): drop shapes weighted predominantly
+                    //   (>= 50%) to confirmed non-face body/clothing/attachment bones while failing
+                    //   closed on unknown/ambiguous bones.
+                    // - Explicit clips: drop non-facial-named shapes overwhelmingly (>= 80%) on
+                    //   confirmed non-face bones.
+                    var threshold = hadExplicitGuarded ? NonFaceShapeVertexRatioThreshold : 0.50d;
+                    if (confirmedNonFaceRatio >= threshold)
                         continue;
-                    }
                 }
 
                 kept.Add(si);
@@ -888,10 +944,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Renderer? renderer,
             Mesh sourceMesh,
             ComputeContext? context,
-            out bool[]? vertIsFaceBone,
+            out BoneRegion[]? vertRegion,
             out bool[]? vertHasWeight)
         {
-            vertIsFaceBone = null;
+            vertRegion = null;
             vertHasWeight = null;
             if (renderer is not SkinnedMeshRenderer skin) return false;
             var rawBones = skin.bones;
@@ -943,7 +999,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 #endif
 
             var boneCount = rawBones.Length;
-            var isFaceBone = new bool[boneCount];
+            var boneRegions = new BoneRegion[boneCount];
             var humanMapping = humanoidByTransform != null ? new int[boneCount] : null;
             for (var b = 0; b < boneCount; b++)
             {
@@ -957,29 +1013,41 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 if (raw == null)
                 {
-                    isFaceBone[b] = true; // Fail closed.
+                    boneRegions[b] = BoneRegion.Face; // Fail closed.
                 }
                 else if (headBone != null && mapped == headBone)
                 {
-                    isFaceBone[b] = true;
+                    boneRegions[b] = BoneRegion.Face;
                 }
                 else if (humanoidByTransform != null && mapped != null && humanoidByTransform.TryGetValue(mapped, out var hb))
                 {
-                    isFaceBone[b] = hb is HumanBodyBones.Head or HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye;
+                    boneRegions[b] = hb is HumanBodyBones.Head or HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye
+                        ? BoneRegion.Face
+                        : BoneRegion.ConfirmedNonFace;
+                }
+                else if (IsFacialBoneName(raw.name))
+                {
+                    boneRegions[b] = BoneRegion.Face;
+                }
+                else if (IsConfirmedNonFaceBoneName(raw.name))
+                {
+                    boneRegions[b] = BoneRegion.ConfirmedNonFace;
                 }
                 else
                 {
-                    isFaceBone[b] = IsFacialBoneName(raw.name);
+                    // Unknown/generic rig bones (e.g. "Bone.001", "Joint_03") must fail closed
+                    // rather than falsely enabling mixed-body filtering on face-only rigs.
+                    boneRegions[b] = BoneRegion.Unknown;
                 }
             }
 
             var isAnatomicalBody = humanMapping != null &&
                 HumanoidSkinningCoverage.Evaluate(humanMapping, bonesPerVertex, boneWeights).IsAnatomicalBody;
 
-            var faceFlags = new bool[vertexCount];
+            var regionFlags = new BoneRegion[vertexCount];
             var weightedFlags = new bool[vertexCount];
             var weightedCount = 0;
-            var nonFaceCount = 0;
+            var confirmedNonFaceCount = 0;
             var offset = 0;
             for (var v = 0; v < vertexCount; v++)
             {
@@ -1001,41 +1069,80 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 {
                     weightedFlags[v] = true;
                     weightedCount++;
-                    var isFace = isFaceBone[bestBone];
-                    faceFlags[v] = isFace;
-                    if (!isFace) nonFaceCount++;
+                    var region = boneRegions[bestBone];
+                    regionFlags[v] = region;
+                    if (region == BoneRegion.ConfirmedNonFace) confirmedNonFaceCount++;
                 }
             }
 
+            // Require affirmative body/non-face evidence before enabling mixed-mesh filtering.
             var isMixed = isAnatomicalBody ||
-                (weightedCount > 0 && (double)nonFaceCount / weightedCount >= NonFaceBodyVertexRatioThreshold);
+                (weightedCount > 0 && (double)confirmedNonFaceCount / weightedCount >= NonFaceBodyVertexRatioThreshold);
             if (!isMixed) return false;
 
-            vertIsFaceBone = faceFlags;
+            vertRegion = regionFlags;
             vertHasWeight = weightedFlags;
             return true;
         }
 
-        private static bool IsFacialBoneName(string name)
-        {
-            var norm = NormalizeToken(name);
-            if (norm.Length == 0) return false;
-            for (var i = 0; i < FacialBoneTokens.Length; i++)
-            {
-                if (norm.Contains(FacialBoneTokens[i])) return true;
-            }
-            return false;
-        }
+        internal static bool IsFacialBoneName(string name)
+            => MatchesWordOrSubstringTokens(name, FacialBoneWordTokens, FacialBoneSubstringTokens);
 
-        private static bool IsFacialShapeName(string name)
+        private static bool IsConfirmedNonFaceBoneName(string name)
+            => MatchesWordOrSubstringTokens(name, NonFaceBoneWordTokens, NonFaceBoneSubstringTokens);
+
+        internal static bool IsFacialShapeName(string name)
         {
             if (string.IsNullOrEmpty(name)) return false;
             if (ExactJapaneseFacialShapeNames.Contains(name.Trim())) return true;
+            return MatchesWordOrSubstringTokens(name, FacialShapeWordTokens, FacialShapeSubstringTokens);
+        }
+
+        private static bool MatchesWordOrSubstringTokens(
+            string name,
+            HashSet<string> exactWords,
+            string[] substrings)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            // Check camelCase / separator / digit-delimited words first so short English words
+            // like "lip" or "ear" match "LipPucker" / "ear_L" without false-matching "SkirtFlip" / "Tear".
+            var start = -1;
+            for (var i = 0; i <= name.Length; i++)
+            {
+                var isAsciiLetter = i < name.Length &&
+                    ((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= 'A' && name[i] <= 'Z'));
+                if (!isAsciiLetter)
+                {
+                    if (start >= 0)
+                    {
+                        if (exactWords.Contains(name.Substring(start, i - start).ToLowerInvariant()))
+                            return true;
+                        start = -1;
+                    }
+                    continue;
+                }
+                if (start < 0)
+                {
+                    start = i;
+                    continue;
+                }
+                var prev = name[i - 1];
+                var curr = name[i];
+                var camelBoundary = (char.IsLower(prev) && char.IsUpper(curr)) ||
+                    (char.IsUpper(prev) && char.IsUpper(curr) && i + 1 < name.Length && char.IsLower(name[i + 1]));
+                if (camelBoundary)
+                {
+                    if (exactWords.Contains(name.Substring(start, i - start).ToLowerInvariant()))
+                        return true;
+                    start = i;
+                }
+            }
+
             var norm = NormalizeToken(name);
             if (norm.Length == 0) return false;
-            for (var i = 0; i < FacialShapeTokens.Length; i++)
+            for (var i = 0; i < substrings.Length; i++)
             {
-                if (norm.Contains(FacialShapeTokens[i])) return true;
+                if (norm.Contains(substrings[i])) return true;
             }
             return false;
         }

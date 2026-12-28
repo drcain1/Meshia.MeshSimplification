@@ -728,8 +728,8 @@ msgstr "Auto Adjust raised allocations by {0:N0} triangles. Analyze again to ver
 msgid "Analyzing build {0} of {1}. Cancel stops before the next build."
 msgstr "Analyzing build {0} of {1}. Cancel stops before the next build."
 
-msgid "Target range reached."
-msgstr "Target range reached."
+msgid "Within budget."
+msgstr "Within budget."
 
 msgid "Cancelled. Kept the allocations from before this run."
 msgstr "Cancelled. Kept the allocations from before this run."

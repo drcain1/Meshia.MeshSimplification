@@ -232,7 +232,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 var reason = stop switch
                 {
-                    BuildFitStop.WithinBudget => Tr("Target range reached."),
+                    BuildFitStop.WithinBudget => Tr("Within budget."),
                     BuildFitStop.Cancelled => Tr("Cancelled. Kept the allocations from before this run."),
                     BuildFitStop.Failed => Tr("A trial build failed. Kept the starting allocations; any displayed baseline result belongs to those settings."),
                     BuildFitStop.NoProgress => Tr("Fitting stopped improving. Restored all allocations and the allowance from before this run."),

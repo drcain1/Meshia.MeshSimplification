@@ -723,8 +723,8 @@ msgstr "自動調整で配分を {0:N0} 三角形増やしました。再解析�
 msgid "Analyzing build {0} of {1}. Cancel stops before the next build."
 msgstr "ビルド {0}/{1} を解析中です。キャンセルすると次のビルドの前に停止します。"
 
-msgid "Target range reached."
-msgstr "目標範囲に到達しました。"
+msgid "Within budget."
+msgstr "予算内に収まりました。"
 
 msgid "Cancelled. Kept the allocations from before this run."
 msgstr "キャンセルしました。実行前の配分を維持しました。"
