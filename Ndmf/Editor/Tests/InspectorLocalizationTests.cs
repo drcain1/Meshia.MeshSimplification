@@ -556,6 +556,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
         [TestCase(true, new[] { 71000, 72000 }, -1, true, "NoProgress", 2, 1)]
         [TestCase(true, new[] { 66000, 65000 }, -1, true, "NoProgress", 2, 1)]
         [TestCase(true, new[] { 71000 }, -1, false, "NoCapacity", 1, 0)]
+        [TestCase(true, new[] { 67304 }, -1, false, "WithinBudget", 1, 0)]
         [TestCase(true, new[] { -1 }, -1, true, "Failed", 1, 0)]
         [TestCase(true, new[] { 71000, -1 }, -1, true, "Failed", 2, 1)]
         [TestCase(true, new[] { 71000 }, 0, true, "Cancelled", 0, 0)]
@@ -587,6 +588,33 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             Assert.AreEqual(expectedBuilds, builds);
             Assert.AreEqual(expectedCorrections, corrections);
             Assert.AreEqual(measuredVersion, settingsVersion, "Do not leave a correction unmeasured after stopping.");
+        }
+
+        [Test]
+        public void UnderBudgetBuildFitStopsWithinBudgetWithoutRollbackWhenUpwardCapacityIsExhausted()
+        {
+            var builds = 0;
+            var corrections = 0;
+            var rollbacks = 0;
+            var counts = new[] { 66000, 68500 };
+            var stop = Editor.MeshiaCascadingAvatarMeshSimplifierEditor.RunBoundedBuildFit(
+                autoAdjust: true,
+                budget: 70000,
+                cancelBeforeBuild: _ => false,
+                measure: () => counts[builds++],
+                correct: () =>
+                {
+                    // First pass raises under-budget allocations toward 70k; second pass hits 100% original tris.
+                    if (corrections >= 1) return false;
+                    corrections++;
+                    return true;
+                },
+                rollback: () => rollbacks++);
+
+            Assert.AreEqual(Editor.MeshiaCascadingAvatarMeshSimplifierEditor.BuildFitStop.WithinBudget, stop);
+            Assert.AreEqual(2, builds);
+            Assert.AreEqual(1, corrections);
+            Assert.AreEqual(0, rollbacks, "Already-within-budget fit must commit its improved result without rolling back.");
         }
 
         [Test]

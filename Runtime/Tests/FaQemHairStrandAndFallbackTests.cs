@@ -1516,6 +1516,173 @@ namespace MeshiaKai.MeshSimplification.Tests
             return (openEdges, loops, nonDeg2, maxYSpan);
         }
 
+        [Test]
+        public async Task OpenBorderRetractionGuardPreventsFlatClothErosionWhenBorderPreservationIsOff()
+        {
+            // Build a 2-submesh fixture matching a single-Body avatar with protected material slots:
+            // Submesh 0: flat open-border cloth sheet (20x20 quads = 800 tris) spanning x in [-0.20, 0.20], y in [0, 0.40].
+            // Submesh 1: separate protected patch (6x6 quads = 72 tris) locked by ProtectedVertexSelection.
+            const int clothCols = 20, clothRows = 20;
+            const int lockCols = 6, lockRows = 6;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var clothTris = new List<int>();
+            var lockTris = new List<int>();
+
+            for (var r = 0; r <= clothRows; r++)
+            {
+                var v = (float)r / clothRows;
+                for (var c = 0; c <= clothCols; c++)
+                {
+                    var u = (float)c / clothCols;
+                    verts.Add(new Vector3(-0.20f + 0.40f * u, 0.40f * v, 0f));
+                    uvs.Add(new Vector2(u, v));
+                }
+            }
+            for (var r = 0; r < clothRows; r++)
+            {
+                for (var c = 0; c < clothCols; c++)
+                {
+                    var a = r * (clothCols + 1) + c;
+                    var b = a + 1;
+                    var d = a + (clothCols + 1);
+                    var e = d + 1;
+                    clothTris.Add(a); clothTris.Add(d); clothTris.Add(b);
+                    clothTris.Add(b); clothTris.Add(d); clothTris.Add(e);
+                }
+            }
+
+            var lockStart = verts.Count;
+            for (var r = 0; r <= lockRows; r++)
+            {
+                var v = (float)r / lockRows;
+                for (var c = 0; c <= lockCols; c++)
+                {
+                    var u = (float)c / lockCols;
+                    verts.Add(new Vector3(0.50f + 0.10f * u, 0.10f * v, 0f));
+                    uvs.Add(new Vector2(u, v));
+                }
+            }
+            for (var r = 0; r < lockRows; r++)
+            {
+                for (var c = 0; c < lockCols; c++)
+                {
+                    var a = lockStart + r * (lockCols + 1) + c;
+                    var b = a + 1;
+                    var d = a + (lockCols + 1);
+                    var e = d + 1;
+                    lockTris.Add(a); lockTris.Add(d); lockTris.Add(b);
+                    lockTris.Add(b); lockTris.Add(d); lockTris.Add(e);
+                }
+            }
+
+            var source = new Mesh { name = "OpenBorderClothWithProtectedPatch" };
+            source.SetVertices(verts);
+            source.SetUVs(0, uvs);
+            source.subMeshCount = 2;
+            source.SetTriangles(clothTris, 0);
+            source.SetTriangles(lockTris, 1);
+            source.RecalculateNormals();
+            source.RecalculateBounds();
+
+            var lockedBits = new bool[verts.Count];
+            for (var i = lockStart; i < verts.Count; i++) lockedBits[i] = true;
+            var protection = new ProtectedVertexSelection(lockedBits);
+
+            var guardedOut = new Mesh();
+            var unguardedOut = new Mesh();
+            var borderPreservedOut = new Mesh();
+            var replayedOut = new Mesh();
+
+            static (int Tris, float Area, float MinX, float MaxX, float MinY, float MaxY) MeasureSubmesh0(Mesh mesh)
+            {
+                var v = mesh.vertices;
+                var t = mesh.GetTriangles(0);
+                var area = 0f;
+                var minX = float.PositiveInfinity;
+                var maxX = float.NegativeInfinity;
+                var minY = float.PositiveInfinity;
+                var maxY = float.NegativeInfinity;
+                for (var i = 0; i < t.Length; i += 3)
+                {
+                    var p0 = v[t[i]];
+                    var p1 = v[t[i + 1]];
+                    var p2 = v[t[i + 2]];
+                    area += 0.5f * Vector3.Cross(p1 - p0, p2 - p0).magnitude;
+                    foreach (var p in new[] { p0, p1, p2 })
+                    {
+                        if (p.x < minX) minX = p.x;
+                        if (p.x > maxX) maxX = p.x;
+                        if (p.y < minY) minY = p.y;
+                        if (p.y > maxY) maxY = p.y;
+                    }
+                }
+                return (t.Length / 3, area, minX, maxX, minY, maxY);
+            }
+
+            try
+            {
+                var baseOpts = MeshSimplifierOptions.ExtremeAvatar;
+                baseOpts.SkinningProtection.Policy = SkinningProtectionPolicy.Off;
+                baseOpts.SkinningProtection.Enabled = false;
+                baseOpts.SkinningProtection.PreserveJointTransitions = false;
+                baseOpts.PreserveBorderEdges = false;
+                baseOpts.FaQem.PreserveHairStrands = false;
+                baseOpts.FaQem.AllowRelaxedFallback = false;
+                baseOpts.FaQem.MaxSurfaceDeviation = 0.002f;
+
+                // Drain Stage 1 completely to its floor (target = 1 < 72 locked tris), matching a floor-hit avatar.
+                var target = new MeshSimplificationTarget { Kind = MeshSimplificationTargetKind.FaQemTriangleCount, Value = 1 };
+                MeshSimplifier.Simplify(source, target, baseOpts, null, guardedOut, protection);
+
+                var unguardedOpts = baseOpts;
+                unguardedOpts.FaQem.MaxSurfaceDeviation = 0f;
+                MeshSimplifier.Simplify(source, target, unguardedOpts, null, unguardedOut, protection);
+
+                var borderOnOpts = baseOpts;
+                borderOnOpts.PreserveBorderEdges = true;
+                MeshSimplifier.Simplify(source, target, borderOnOpts, null, borderPreservedOut, protection);
+
+                var srcStats = MeasureSubmesh0(source);
+                var guardedStats = MeasureSubmesh0(guardedOut);
+                var unguardedStats = MeasureSubmesh0(unguardedOut);
+                var borderOnStats = MeasureSubmesh0(borderPreservedOut);
+
+                // Sanity check: without MaxSurfaceDeviation, open cloth collapses/erodes away almost completely.
+                Assert.Less(unguardedStats.Area, srcStats.Area * 0.25f,
+                    $"Expected unguarded MaxSurfaceDeviation=0 to erode flat cloth sheet (area={unguardedStats.Area:F4} vs {srcStats.Area:F4}).");
+
+                // Fix 1: with MaxSurfaceDeviation > 0 and PreserveBorderEdges = false, open border retraction is bounded.
+                Assert.Greater(guardedStats.Area, srcStats.Area * 0.98f,
+                    $"Open-border guard must prevent flat cloth erosion (area={guardedStats.Area:F4} vs source {srcStats.Area:F4}).");
+                Assert.That(guardedStats.MinX, Is.EqualTo(-0.20f).Within(0.003f), "Left open hem must not retract inward.");
+                Assert.That(guardedStats.MaxX, Is.EqualTo(0.20f).Within(0.003f), "Right open hem must not retract inward.");
+                Assert.That(guardedStats.MinY, Is.EqualTo(0.00f).Within(0.003f), "Bottom open hem must not retract inward.");
+                Assert.That(guardedStats.MaxY, Is.EqualTo(0.40f).Within(0.003f), "Top open hem must not retract inward.");
+
+                // Straight open borders must still simplify along the hem, beating PreserveBorderEdges=true.
+                Assert.Less(guardedStats.Tris, borderOnStats.Tris,
+                    $"Unchecked PreserveBorderEdges should still simplify straight open borders ({guardedStats.Tris} vs border-ON {borderOnStats.Tris}).");
+                Assert.LessOrEqual(guardedStats.Tris, 20,
+                    $"Flat cloth sheet should simplify cleanly to minimal triangles while keeping its silhouette (got {guardedStats.Tris}).");
+                AssertEverySurvivingVertexIsManifoldSingleFan(guardedOut);
+
+                // Bit-exact FaQemReplay parity under open-border surface guard.
+                var plan = await MeshSimplifier.PrepareFaQemReplayAsync(source, baseOpts, protection: protection);
+                await plan.WriteAsync(1, replayedOut);
+                CollectionAssert.AreEqual(guardedOut.vertices, replayedOut.vertices);
+                CollectionAssert.AreEqual(guardedOut.triangles, replayedOut.triangles);
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(guardedOut);
+                Object.DestroyImmediate(unguardedOut);
+                Object.DestroyImmediate(borderPreservedOut);
+                Object.DestroyImmediate(replayedOut);
+            }
+        }
+
         private static int CountWeldedOpenBoundaryEdges(Mesh mesh)
             => AnalyzeWeldedBoundaryTopology(mesh).OpenEdgeCount;
 

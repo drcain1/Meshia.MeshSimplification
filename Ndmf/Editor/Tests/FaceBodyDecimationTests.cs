@@ -23,6 +23,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
     {
         public class TestWindow : EditorWindow { }
 
+        private sealed class TraceAndOptimize : MonoBehaviour
+        {
+            public bool mmdWorldCompatibility = true;
+        }
+
         private int previousDisablePreviewDepth;
 
         [SetUp]
@@ -722,6 +727,448 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Object.DestroyImmediate(root);
                 Object.DestroyImmediate(bodyMesh);
                 Object.DestroyImmediate(outfitMesh);
+            }
+        }
+
+        private static (GameObject Root, SkinnedMeshRenderer Smr, Mesh Mesh, Transform[] Bones, HumanBodyBones[] HumanBones, int[] Starts, int[] Counts)
+            BuildAnatomicalSingleBodyAvatar(string avatarName, bool includeMmdViseme = true)
+        {
+            var root = new GameObject(avatarName, typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var boneSpecs = new (string Name, HumanBodyBones Human)[]
+            {
+                ("Hips", HumanBodyBones.Hips),
+                ("Spine", HumanBodyBones.Spine),
+                ("Chest", HumanBodyBones.Chest),
+                ("Neck", HumanBodyBones.Neck),
+                ("Head", HumanBodyBones.Head),
+                ("LeftUpperArm", HumanBodyBones.LeftUpperArm),
+                ("LeftLowerArm", HumanBodyBones.LeftLowerArm),
+                ("RightUpperArm", HumanBodyBones.RightUpperArm),
+                ("RightLowerArm", HumanBodyBones.RightLowerArm),
+                ("LeftUpperLeg", HumanBodyBones.LeftUpperLeg),
+                ("LeftLowerLeg", HumanBodyBones.LeftLowerLeg),
+                ("RightUpperLeg", HumanBodyBones.RightUpperLeg),
+                ("RightLowerLeg", HumanBodyBones.RightLowerLeg),
+            };
+            var bones = new Transform[boneSpecs.Length];
+            var humanBones = new HumanBodyBones[boneSpecs.Length];
+            for (var i = 0; i < boneSpecs.Length; i++)
+            {
+                var b = new GameObject(boneSpecs[i].Name);
+                b.transform.SetParent(i == 0 ? root.transform : bones[Math.Min(i - 1, 3)]);
+                bones[i] = b.transform;
+                humanBones[i] = boneSpecs[i].Human;
+            }
+            bones[4].SetParent(bones[3]); // Head under Neck
+
+            // Sub[0] = Face (Head, bone 4)
+            // Sub[1..10] = Torso + Arms + Legs + Skirt (non-face bones so HumanoidSkinningCoverage.IsAnatomicalBody is true)
+            var patches = new (int Cols, int Rows, int BoneIndex, Vector3 Offset)[]
+            {
+                (8, 8, 4, new Vector3(0f, 1.50f, 0f)),    // 0: Face (Head)
+                (6, 6, 0, new Vector3(0f, 0.90f, 0f)),    // 1: Hips / Skirt
+                (6, 6, 1, new Vector3(0f, 1.05f, 0f)),    // 2: Spine
+                (6, 6, 2, new Vector3(0f, 1.25f, 0f)),    // 3: Chest
+                (5, 5, 5, new Vector3(-0.25f, 1.25f, 0f)), // 4: LeftUpperArm
+                (5, 5, 6, new Vector3(-0.45f, 1.25f, 0f)), // 5: LeftLowerArm
+                (5, 5, 7, new Vector3(0.25f, 1.25f, 0f)),  // 6: RightUpperArm
+                (5, 5, 8, new Vector3(0.45f, 1.25f, 0f)),  // 7: RightLowerArm
+                (5, 5, 9, new Vector3(-0.12f, 0.65f, 0f)), // 8: LeftUpperLeg
+                (5, 5, 10, new Vector3(-0.12f, 0.30f, 0f)),// 9: LeftLowerLeg
+                (5, 5, 11, new Vector3(0.12f, 0.65f, 0f)), // 10: RightUpperLeg
+                (5, 5, 12, new Vector3(0.12f, 0.30f, 0f)), // 11: RightLowerLeg
+            };
+
+            var mesh = BuildMultiSubmeshGrid(patches, out var starts, out var counts);
+            mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, bones.Length).ToArray();
+            if (includeMmdViseme)
+            {
+                AddPatchBlendShape(mesh, "vrc.v_aa", starts[0], counts[0], new Vector3(0f, -0.01f, 0f));
+                AddPatchBlendShape(mesh, "blink", starts[0], counts[0], new Vector3(0f, -0.008f, 0f));
+            }
+            else
+            {
+                AddPatchBlendShape(mesh, "EyeSmile", starts[0], counts[0], new Vector3(0f, -0.01f, 0f));
+                AddPatchBlendShape(mesh, "MouthOpen", starts[0], counts[0], new Vector3(0f, -0.008f, 0f));
+            }
+            AddPatchBlendShape(mesh, "ChestSize", starts[3], counts[3], new Vector3(0f, 0f, 0.02f));
+            AddPatchBlendShape(mesh, "SkirtHide", starts[1], counts[1], new Vector3(0f, -0.05f, 0f));
+
+            var bodyGo = new GameObject("Body");
+            bodyGo.transform.SetParent(root.transform);
+            var smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.bones = bones;
+
+            return (root, smr, mesh, bones, humanBones, starts, counts);
+        }
+
+        [Test]
+        public void SingleBodyFaceBlendShapeProtectionSkipsProtectedFaceShapesAndFiltersNonFacialShapes()
+        {
+            var (root, smr, mesh, _, _, starts, counts) = BuildAnatomicalSingleBodyAvatar("SingleBodyBlendShapeAvatar", includeMmdViseme: false);
+            var faceMat = new Material(Shader.Find("Standard")) { name = "Face" };
+            var clothMat = new Material(Shader.Find("Standard")) { name = "Cloth" };
+            var mats = new Material[mesh.subMeshCount];
+            mats[0] = faceMat;
+            for (var i = 1; i < mats.Length; i++) mats[i] = clothMat;
+            smr.sharedMaterials = mats;
+
+            var settingsGo = new GameObject("Settings"); settingsGo.transform.SetParent(root.transform);
+            var component = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            var entry = component.Entries[0];
+            entry.Enabled = true;
+            entry.TargetTriangleCount = 400;
+            entry.Options = MeshSimplifierOptions.ExtremeAvatar;
+            entry.Options.FaQem.PreserveFacialBlendShapes = true;
+
+            AnimationClip? clip = null;
+            AnimatorController? controller = null;
+            GameObject? clone = null;
+            try
+            {
+                var activeWeights = ActiveBlendShapeWeights.FromRenderer(smr, mesh);
+
+                // 1. Bare full-body prefab (no clips/descriptor/MMD): must guard only facial shapes, not ChestSize/SkirtHide.
+                var bareUnprotected = FaceBlendShapeProtection.Calculate(root, smr, mesh, entry.Options, activeWeights);
+                Assert.IsFalse(bareUnprotected.IsEmpty);
+                Assert.IsNotNull(bareUnprotected.Deformation);
+                Assert.AreEqual(2, bareUnprotected.Deformation!.ShapeCount,
+                    "Full-body bare fallback must only guard facial shapes (EyeSmile, MouthOpen), not ChestSize or SkirtHide.");
+
+                // 2. When face material slot is locked via ProtectedVertexSelection, face shapes are 100% protected -> Empty,
+                //    and ApplyResolved must clear transient PreserveFacialBlendShapes so runtime does not synthesize all-shapes fallback.
+                var lockedBits = new bool[mesh.vertexCount];
+                for (var i = 0; i < counts[0]; i++) lockedBits[starts[0] + i] = true;
+                var faceProtected = new ProtectedVertexSelection(lockedBits);
+
+                var bareProtected = FaceBlendShapeProtection.Calculate(root, smr, mesh, entry.Options, activeWeights, protectedVertices: faceProtected);
+                Assert.IsTrue(bareProtected.IsEmpty,
+                    "Facial blendshapes whose moved vertices are 100% locked by MaterialSlots must be skipped.");
+
+                var resolvedOptions = entry.Options;
+                FaQemInputs? faQemInputs = null;
+                FaceBlendShapeProtection.ApplyResolved(ref resolvedOptions, ref faQemInputs, bareProtected);
+                Assert.IsFalse(resolvedOptions.FaQem.PreserveFacialBlendShapes,
+                    "ApplyResolved must clear transient PreserveFacialBlendShapes when no unprotected facial shapes remain.");
+                Assert.IsNull(faQemInputs?.BlendShapeDeformation);
+
+                // 3. With FX/Animator clips animating both a facial shape (EyeSmile) and a clothing shape (SkirtHide),
+                //    only the facial shape should be guarded on a combined full-body mesh.
+                clip = new AnimationClip { name = "ToggleAndBlinkClip" };
+                clip.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.EyeSmile", AnimationCurve.Linear(0f, 0f, 1f, 100f));
+                clip.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.SkirtHide", AnimationCurve.Linear(0f, 0f, 1f, 100f));
+                controller = new AnimatorController { name = "SingleBodyCtrl" };
+                controller.AddLayer("Base");
+                var state = controller.layers[0].stateMachine.AddState("Default");
+                state.motion = clip;
+                var animator = root.AddComponent<Animator>();
+                animator.runtimeAnimatorController = controller;
+                FaceBlendShapeProtection.ClearCache();
+
+                var animatedUnprotected = FaceBlendShapeProtection.Calculate(root, smr, mesh, entry.Options, activeWeights);
+                Assert.IsFalse(animatedUnprotected.IsEmpty);
+                Assert.AreEqual(1, animatedUnprotected.Deformation!.ShapeCount,
+                    "Animated non-facial clothing blendshape on combined Body must be excluded while animated blink stays guarded.");
+
+                var animatedProtected = FaceBlendShapeProtection.Calculate(root, smr, mesh, entry.Options, activeWeights, protectedVertices: faceProtected);
+                Assert.IsTrue(animatedProtected.IsEmpty,
+                    "When animated facial shape vertices are 100% protected, calculation must return Empty.");
+
+                // 4. End-to-end NDMF build with face MaterialSlots mask must NOT synthesize a blanket BlendShapeDeformation.
+                entry.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+
+                MeshSimplifierOptions? measuredOptions = null;
+                FaQemInputs? measuredInputs = null;
+                void OnMeasured(GameObject r, Renderer rend, Mesh src, MeshSimplificationTarget tgt,
+                    MeshSimplifierOptions opts, BitArray? bones, Mesh dst, FaQemCountProfile? prof,
+                    ProtectedVertexSelection? prot, FaQemInputs? inputs)
+                {
+                    if (r == clone && rend.name == "Body")
+                    {
+                        measuredOptions = opts;
+                        measuredInputs = inputs;
+                    }
+                }
+
+                clone = Object.Instantiate(root);
+                NdmfPlugin.MeshMeasured += OnMeasured;
+                try
+                {
+                    var buildCtx = AvatarProcessor.ProcessAvatar(clone, GenericPlatform.Instance);
+                    Assert.IsTrue(buildCtx.Successful);
+                }
+                finally
+                {
+                    NdmfPlugin.MeshMeasured -= OnMeasured;
+                }
+
+                Assert.IsTrue(measuredOptions.HasValue);
+                Assert.IsFalse(measuredOptions!.Value.FaQem.PreserveFacialBlendShapes,
+                    "NDMF build must clear transient PreserveFacialBlendShapes when all facial blendshapes are covered by ProtectedAreas.");
+                Assert.IsNull(measuredInputs?.BlendShapeDeformation,
+                    "NDMF build must not attach BlendShapeDeformation when all facial blendshapes are already locked.");
+            }
+            finally
+            {
+                if (clone != null) Object.DestroyImmediate(clone);
+                AvatarProcessor.CleanTemporaryAssets();
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(faceMat);
+                Object.DestroyImmediate(clothMat);
+                if (clip != null) Object.DestroyImmediate(clip);
+                if (controller != null) Object.DestroyImmediate(controller);
+            }
+        }
+
+        [Test]
+        public void AnatomicalSingleBodyFaceRendererKeepsBodySkinningTolerancesExtremeCapAndBodyBudgetRole()
+        {
+            var (root, smr, mesh, bones, humanBones, _, _) = BuildAnatomicalSingleBodyAvatar("AnatomicalSingleBodyPresetAvatar");
+            var faceMat = new Material(Shader.Find("Standard")) { name = "Face_Main" };
+            var bodyMat = new Material(Shader.Find("Standard")) { name = "Body_Cloth" };
+            var mats = new Material[mesh.subMeshCount];
+            mats[0] = faceMat;
+            for (var i = 1; i < mats.Length; i++) mats[i] = bodyMat;
+            smr.sharedMaterials = mats;
+
+            var settingsGo = new GameObject("Settings"); settingsGo.transform.SetParent(root.transform);
+            var component = settingsGo.AddComponent<MeshiaCascadingAvatarMeshSimplifier>();
+            component.AutoAdjustEnabled = false;
+            component.RefreshEntries();
+            var entry = component.Entries[0];
+
+            try
+            {
+                var ctx = AvatarProtectionPreset.CreateContext(component);
+                AssignContextHeadBone(ctx, bones[4]);
+                for (var i = 0; i < bones.Length; i++)
+                    ctx.HumanoidByTransform[bones[i]] = humanBones[i];
+
+                Assert.AreEqual(AvatarMeshRole.Face, AvatarProtectionPreset.ClassifyRenderer(ctx, smr));
+                Assert.IsTrue(AvatarProtectionPreset.IsAnatomicalBodyRenderer(ctx, smr),
+                    "Single-Body full-avatar mesh with torso/arm/leg skinning must be recognized as an anatomical body.");
+
+                // Apply Aggressive via context -> must preserve tight Body skinning tolerances (1.0 / 0.15 / 0.05) and round-trip DetectActiveLevel.
+                AvatarProtectionPreset.ApplyToEntry(ctx, component, entry, AvatarProtectionLevel.Aggressive);
+                Assert.AreEqual(1.0f, entry.Options.SkinningProtection.Strength, 1e-5f);
+                Assert.AreEqual(0.15f, entry.Options.SkinningProtection.MaxWeightDistance, 1e-5f);
+                Assert.AreEqual(0.05f, entry.Options.SkinningProtection.MaxDiscardedWeight, 1e-5f);
+                Assert.AreEqual(AvatarProtectionLevel.Aggressive, AvatarProtectionPreset.DetectActiveLevel(component, ctx));
+
+                // Configure face MaterialSlots mask -> ClassifyBudgetRole must return Body (not Hair),
+                // and Extreme must cap MaxSurfaceDeviation at 0.0015 (ExtremeMaskedBodyCap) instead of 0.0020.
+                entry.Enabled = true;
+                entry.ProtectedAreas.Add(new DecimationMask
+                {
+                    Enabled = true,
+                    Kind = DecimationMaskKind.MaterialSlots,
+                    MaterialSlotIndices = new List<int> { 0 },
+                });
+
+                Assert.AreEqual(AvatarMeshRole.Body, AvatarProtectionPreset.ClassifyBudgetRole(ctx, smr, entry),
+                    "Face-masked anatomical single-Body renderer should receive Body budget role weight rather than Hair.");
+
+                AvatarProtectionPreset.ApplyToEntry(ctx, component, entry, AvatarProtectionLevel.Extreme);
+                Assert.AreEqual(0.0015f, entry.Options.FaQem.MaxSurfaceDeviation, 1e-6f,
+                    "Masked anatomical single-Body renderer under Extreme must use ExtremeMaskedBodyCap (0.0015).");
+                Assert.AreEqual(AvatarProtectionLevel.Extreme, AvatarProtectionPreset.DetectActiveLevel(component, ctx));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(faceMat);
+                Object.DestroyImmediate(bodyMat);
+            }
+        }
+
+        [Test]
+        public void FaceBlendShapeProtectionCacheInvalidatesWhenMeshRevisionOrVertexCountChanges()
+        {
+            var root = new GameObject("FaceCacheRevisionAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var head = new GameObject("Head"); head.transform.SetParent(root.transform);
+
+            // Build a small mesh with a rest-shrunk overlay blendshape so ExpansionLimits is populated.
+            var mesh = BuildMultiSubmeshGrid(new[] { (4, 4, 0, Vector3.zero) }, out var startsA, out var countsA);
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            var expandA = new Vector3[mesh.vertexCount];
+            var vertsA = mesh.vertices;
+            for (var i = 0; i < countsA[0]; i++)
+                expandA[startsA[0] + i] = vertsA[startsA[0] + i] * 4f;
+            mesh.AddBlendShapeFrame("vrc.v_aa", 100f, expandA, null, null);
+
+            var bodyGo = new GameObject("Body"); bodyGo.transform.SetParent(root.transform);
+            var smr = bodyGo.AddComponent<SkinnedMeshRenderer>();
+            smr.sharedMesh = mesh;
+            smr.bones = new[] { head.transform };
+
+            var opts = MeshSimplifierOptions.ExtremeAvatar;
+            opts.FaQem.PreserveFacialBlendShapes = true;
+            opts.FaQem.MaxSurfaceDeviation = 0.002f;
+
+            try
+            {
+                var first = FaceBlendShapeProtection.Calculate(root, smr, mesh, opts);
+                Assert.IsNotNull(first.Deformation);
+                Assert.IsNotNull(first.ExpansionLimits);
+                Assert.AreEqual(mesh.vertexCount, first.ExpansionLimits!.Length);
+                var sigBefore = FaceBlendShapeProtection.ComputeRendererDependencySignature(root, smr);
+
+                // Rebuild the same Mesh instance with a different vertex count (simulating reimport / upstream cut change).
+                var larger = BuildMultiSubmeshGrid(new[] { (7, 6, 0, Vector3.zero) }, out var startsB, out var countsB);
+                try
+                {
+                    mesh.Clear();
+                    mesh.vertices = larger.vertices;
+                    mesh.uv = larger.uv;
+                    mesh.boneWeights = larger.boneWeights;
+                    mesh.triangles = larger.triangles;
+                    mesh.bindposes = new[] { Matrix4x4.identity };
+                    mesh.RecalculateNormals();
+                    mesh.RecalculateBounds();
+                    var expandB = new Vector3[mesh.vertexCount];
+                    var vertsB = mesh.vertices;
+                    for (var i = 0; i < countsB[0]; i++)
+                        expandB[startsB[0] + i] = vertsB[startsB[0] + i] * 4f;
+                    mesh.AddBlendShapeFrame("vrc.v_aa", 100f, expandB, null, null);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(larger);
+                }
+
+                // Also verify a stale cache entry sharing (InstanceId, DirtyCount) with a different VertexCount cannot collide.
+                var cacheField = typeof(FaceBlendShapeProtection).GetField("Cache",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                var cacheList = (System.Collections.IList)cacheField.GetValue(null)!;
+                Assert.AreEqual(1, cacheList.Count);
+                var currentRev = SourceMeshRevision.Capture(mesh);
+                var staleRevCtor = typeof(SourceMeshRevision).GetConstructors(
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)[0];
+                var sameIdDirtyDifferentVerts = staleRevCtor.Invoke(new object[]
+                {
+                    currentRev.InstanceId,
+                    currentRev.DirtyCount,
+                    first.ExpansionLimits!.Length,
+                    currentRev.TriangleCount,
+                    currentRev.SubMeshCount,
+                    currentRev.BlendShapeCount,
+                    currentRev.BoundsHash,
+                });
+                cacheList[0]!.GetType().GetField("MeshRevision",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .SetValue(cacheList[0], sameIdDirtyDifferentVerts);
+
+                var second = FaceBlendShapeProtection.Calculate(root, smr, mesh, opts);
+                Assert.IsNotNull(second.Deformation);
+                Assert.IsNotNull(second.ExpansionLimits);
+                Assert.AreEqual(mesh.vertexCount, second.Deformation!.VertexCount);
+                Assert.AreEqual(mesh.vertexCount, second.ExpansionLimits!.Length);
+
+                var freshLimits = PerVertexDeviationLimits.FromNormalizedLimits(
+                    Enumerable.Repeat(0.001f, mesh.vertexCount).ToArray());
+                Assert.DoesNotThrow(() => PerVertexDeviationLimits.CombineMin(freshLimits, second.ExpansionLimits));
+
+                var sigAfter = FaceBlendShapeProtection.ComputeRendererDependencySignature(root, smr);
+                Assert.AreNotEqual(sigBefore, sigAfter,
+                    "Renderer dependency signature must reflect changed vertex/triangle counts.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void FaceBlendShapeProtectionKeepsGuardForBoundaryMaskedMovingVerticesAndDistinguishesMmdCacheKey()
+        {
+            // 1. Connected single grid where a mask locks EVERY moving vertex of "vrc.v_aa"
+            //    but leaves adjacent static triangles unlocked (e.g. PaintedTexture / BlendShape mask):
+            //    must keep the shape guarded so unlocked neighbor collapses cannot flip shared animated triangles.
+            var root = new GameObject("BoundaryMaskFaceAvatar", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+            var head = new GameObject("Head"); head.transform.SetParent(root.transform);
+            var grid = BuildMultiSubmeshGrid(new[] { (6, 6, 0, Vector3.zero) }, out _, out _);
+            grid.bindposes = new[] { Matrix4x4.identity };
+            var deltas = new Vector3[grid.vertexCount];
+            var lockedBits = new bool[grid.vertexCount];
+            // Move & lock only the inner 2x2 vertices; their 1-ring border triangles still have unlocked vertices.
+            for (var r = 2; r <= 3; r++)
+            {
+                for (var c = 2; c <= 3; c++)
+                {
+                    var idx = r * 7 + c;
+                    deltas[idx] = new Vector3(0f, -0.02f, 0.01f);
+                    lockedBits[idx] = true;
+                }
+            }
+            grid.AddBlendShapeFrame("vrc.v_aa", 100f, deltas, null, null);
+            var faceGo = new GameObject("Body"); faceGo.transform.SetParent(root.transform);
+            var faceSmr = faceGo.AddComponent<SkinnedMeshRenderer>();
+            faceSmr.sharedMesh = grid;
+            faceSmr.bones = new[] { head.transform };
+
+            // 2. Combined full-body mesh with an Animator clip animating an MMD-only shape name ("星目")
+            //    located on non-face bones: toggling mmdWorldCompatibility must not collide in the cache.
+            var (mmdRoot, mmdSmr, mmdMesh, _, _, mmdStarts, mmdCounts) =
+                BuildAnatomicalSingleBodyAvatar("MmdCacheKeyAvatar", includeMmdViseme: false);
+            AddPatchBlendShape(mmdMesh, "星目", mmdStarts[1], mmdCounts[1], new Vector3(0f, -0.01f, 0f));
+            var mmdToggle = mmdRoot.AddComponent<TraceAndOptimize>();
+            mmdToggle.mmdWorldCompatibility = true;
+            var clip = new AnimationClip { name = "StarEyeClip" };
+            clip.SetCurve("Body", typeof(SkinnedMeshRenderer), "blendShape.星目", AnimationCurve.Linear(0f, 0f, 1f, 100f));
+            var controller = new AnimatorController { name = "MmdCacheKeyCtrl" };
+            controller.AddLayer("Base");
+            var state = controller.layers[0].stateMachine.AddState("Star");
+            state.motion = clip;
+            var animator = mmdRoot.AddComponent<Animator>();
+            animator.runtimeAnimatorController = controller;
+
+            var opts = MeshSimplifierOptions.ExtremeAvatar;
+            opts.FaQem.PreserveFacialBlendShapes = true;
+            try
+            {
+                var boundaryProtected = new ProtectedVertexSelection(lockedBits);
+                var boundaryResult = FaceBlendShapeProtection.Calculate(root, faceSmr, grid, opts, protectedVertices: boundaryProtected);
+                Assert.IsFalse(boundaryResult.IsEmpty,
+                    "Locking moving vertices without locking their incident triangles must keep blendshape flip guards active.");
+                Assert.AreEqual(1, boundaryResult.Deformation!.ShapeCount);
+
+                // Locking the full 1-ring of triangles around the moving vertices makes the shape truly immune.
+                var fullStarLocked = new bool[grid.vertexCount];
+                for (var r = 1; r <= 4; r++)
+                    for (var c = 1; c <= 4; c++)
+                        fullStarLocked[r * 7 + c] = true;
+                var fullStarResult = FaceBlendShapeProtection.Calculate(
+                    root, faceSmr, grid, opts, protectedVertices: new ProtectedVertexSelection(fullStarLocked));
+                Assert.IsTrue(fullStarResult.IsEmpty,
+                    "Once every triangle incident to every moving vertex is locked, the shape can be skipped safely.");
+
+                // MMD cache key test (no ClearCache() between calls!).
+                var withMmd = FaceBlendShapeProtection.Calculate(mmdRoot, mmdSmr, mmdMesh, opts);
+                Assert.IsFalse(withMmd.IsEmpty, "With MMD enabled, animated MMD shape '星目' must be kept.");
+                mmdToggle.mmdWorldCompatibility = false;
+                var withoutMmd = FaceBlendShapeProtection.Calculate(mmdRoot, mmdSmr, mmdMesh, opts);
+                Assert.IsTrue(withoutMmd.IsEmpty,
+                    "Disabling mmdWorldCompatibility must not hit a stale cache entry keyed without MMD membership.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(grid);
+                Object.DestroyImmediate(mmdRoot);
+                Object.DestroyImmediate(mmdMesh);
+                Object.DestroyImmediate(clip);
+                Object.DestroyImmediate(controller);
             }
         }
     }

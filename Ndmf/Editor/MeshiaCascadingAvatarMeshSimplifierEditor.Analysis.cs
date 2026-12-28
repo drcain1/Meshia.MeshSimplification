@@ -92,7 +92,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     if (pass + 1 == maxBuilds) return Finish(BuildFitStop.Limit);
                     if (cancelBeforeBuild(pass + 1)) return Finish(BuildFitStop.Cancelled);
                     attemptedCorrection = true;
-                    if (!correct()) return Finish(BuildFitStop.NoCapacity);
+                    if (!correct()) return Finish(excess <= 0 ? BuildFitStop.WithinBudget : BuildFitStop.NoCapacity);
                     previousDistance = distance;
                 }
                 return Finish(BuildFitStop.Limit);
@@ -733,22 +733,22 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         }
                     }
                     PerVertexDeviationLimits? fingerLimits = null;
-                    FaceBlendShapeProtectionResult faceResult = FaceBlendShapeProtectionResult.Empty;
                     if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry)
                     {
                         fingerLimits = FingerDeviationProtection.Calculate(
                             avatarRoot, renderer, sourceCopy, resolvedOptions);
-                        if (FaceBlendShapeProtection.ShouldApply(resolvedOptions))
-                        {
-                            faceResult = FaceBlendShapeProtection.Calculate(
-                                avatarRoot, renderer, sourceCopy, resolvedOptions, activeShapes);
-                        }
                     }
-                    var combinedLimits = PerVertexDeviationLimits.CombineMin(
-                        PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits),
-                        faceResult.ExpansionLimits);
+                    var combinedLimits = PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits);
                     faQemInputs = FaQemInputs.Normalize(
-                        new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights, faceResult.Deformation));
+                        new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights));
+                    if (!entry.DisableProtections && !resolvedOptions.AllowUnsafeGeometry &&
+                        FaceBlendShapeProtection.ShouldApply(resolvedOptions))
+                    {
+                        var faceResult = FaceBlendShapeProtection.Calculate(
+                            avatarRoot, renderer, sourceCopy, resolvedOptions, activeShapes,
+                            protectedVertices: protection);
+                        FaceBlendShapeProtection.ApplyResolved(ref resolvedOptions, ref faQemInputs, in faceResult);
+                    }
                 }
                 MeasuredMeshResponse response;
                 if (unsupportedMaskedAlgorithm)

@@ -241,13 +241,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             ? FingerDeviationProtection.Calculate(
                                 fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options, context)
                             : null;
-                        var faceResult = !setting.Options.AllowUnsafeGeometry && FaceBlendShapeProtection.ShouldApply(setting.Options)
-                            ? FaceBlendShapeProtection.Calculate(
-                                fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options, activeShapes, context)
-                            : FaceBlendShapeProtectionResult.Empty;
-                        var combinedLimits = PerVertexDeviationLimits.CombineMin(
-                            PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits),
-                            faceResult.ExpansionLimits);
+                        var combinedLimits = PerVertexDeviationLimits.CombineMin(layerLimits, fingerLimits);
                         var sampledPoses = !setting.Options.AllowUnsafeGeometry &&
                             (needPoseMask[i] || needHairMask[i]) &&
                             prepared.SampledPoses != null && i < prepared.SampledPoses.Length
@@ -258,7 +252,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             ? prepared.HairImportanceWeights[i]
                             : null;
                         setting.FaQemInputs = FaQemInputs.Normalize(
-                            new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights, faceResult.Deformation));
+                            new FaQemInputs(activeShapes, combinedLimits, sampledPoses, hairWeights));
+                        if (!setting.Options.AllowUnsafeGeometry && FaceBlendShapeProtection.ShouldApply(setting.Options))
+                        {
+                            var faceResult = FaceBlendShapeProtection.Calculate(
+                                fingerAvatarRoot, renderers[i], prepared.Inputs[i].Mesh, setting.Options, activeShapes, context, setting.Protection);
+                            FaceBlendShapeProtection.ApplyResolved(ref setting.Options, ref setting.FaQemInputs, in faceResult);
+                        }
                     }
                     settings[i] = setting;
                     if (previous != null && prepared == previous.Inputs && previous.Settings[i].Same(setting) &&

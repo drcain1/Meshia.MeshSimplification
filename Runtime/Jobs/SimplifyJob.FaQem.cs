@@ -113,8 +113,10 @@ namespace MeshiaKai.MeshSimplification
             public NativeArray<float> ImportanceWeights;
             public NativeArray<FaQemQuadric> HairBoundaryQuadrics;
             public NativeArray<float> HairBoundaryWeights;
+            public NativeArray<float4> BoundaryAnchorPos;
             public NativeArray<byte> StrandGuarded;
             public double HairBoundaryMaxErrorSq;
+            public bool BoundaryGuardAllVertices;
             public bool HasAreaCache;
             public FaQemBoundaryAreaCache AreaCache;
             public bool SkipInterpolatedUvValidation;
@@ -455,20 +457,27 @@ namespace MeshiaKai.MeshSimplification
                     }
                 }
             }
+            var hasOpenBorderSurfaceBound = !Options.AllowUnsafeGeometry && !hairMode && !Options.PreserveBorderEdges && settings.MaxSurfaceDeviation > 0f;
+            var hasBoundarySurfaceBound = hasHairSurfaceBound || hasOpenBorderSurfaceBound;
             using var hairBoundaryQuadrics = new NativeArray<FaQemQuadric>(
-                hasHairSurfaceBound ? VertexPositionBuffer.Length : 0,
+                hasBoundarySurfaceBound ? VertexPositionBuffer.Length : 0,
                 Allocator.Temp, NativeArrayOptions.ClearMemory);
             using var hairBoundaryWeights = new NativeArray<float>(
-                hasHairSurfaceBound ? VertexPositionBuffer.Length : 0,
+                hasBoundarySurfaceBound ? VertexPositionBuffer.Length : 0,
                 Allocator.Temp, NativeArrayOptions.ClearMemory);
-            if (hasHairSurfaceBound)
+            using var boundaryAnchorPos = new NativeArray<float4>(
+                hasOpenBorderSurfaceBound ? VertexPositionBuffer.Length : 0,
+                Allocator.Temp, NativeArrayOptions.ClearMemory);
+            if (hasBoundarySurfaceBound)
             {
                 // Track normalized perpendicular open-border and pointed-tip planes alongside
-                // accumulated plane weight so Stage 1 hair simplification cannot peel open
-                // silhouette borders or shorten visible tips past MaxSurfaceDeviation without
-                // tightening arbitrarily as border edges merge.
+                // accumulated plane weight so Stage 1 simplification cannot peel open borders
+                // or retract open cloth/hair hems past MaxSurfaceDeviation without tightening
+                // arbitrarily as border edges merge. Open-border corners/tips also record an
+                // unweighted normalized anchor so absorbing collinear hem vertices cannot dilute
+                // the corner's orthogonal plane constraint.
                 AddFaQemPerpendicularBoundaryQuadrics(hairBoundaryQuadrics, VertexPositionBuffer, default, false, center, scale, in seamGroups, 0.5d, planeWeights: hairBoundaryWeights);
-                AddFaQemStrandTipQuadrics(hairBoundaryQuadrics, VertexPositionBuffer, default, false, center, scale, in seamGroups, 1.0d, planeWeights: hairBoundaryWeights);
+                AddFaQemStrandTipQuadrics(hairBoundaryQuadrics, VertexPositionBuffer, default, false, center, scale, in seamGroups, 1.0d, planeWeights: hairBoundaryWeights, openBorderOnly: !hairMode, anchorPos: boundaryAnchorPos);
             }
             using var uvQuadrics = new NativeArray<FaQemUvQuadric>(
                 settings.ExperimentalUvEnabled && settings.ExperimentalUvWeight > 0 && VertexTexCoord0Buffer.Length != 0 ? VertexPositionBuffer.Length : 0,
@@ -588,8 +597,10 @@ namespace MeshiaKai.MeshSimplification
                 ImportanceWeights = importanceWeights,
                 HairBoundaryQuadrics = hairBoundaryQuadrics,
                 HairBoundaryWeights = hairBoundaryWeights,
+                BoundaryAnchorPos = boundaryAnchorPos,
                 StrandGuarded = strandGuarded,
-                HairBoundaryMaxErrorSq = hasHairSurfaceBound ? (double)settings.MaxSurfaceDeviation * (double)settings.MaxSurfaceDeviation : 0d,
+                HairBoundaryMaxErrorSq = hasBoundarySurfaceBound ? (double)settings.MaxSurfaceDeviation * (double)settings.MaxSurfaceDeviation : 0d,
+                BoundaryGuardAllVertices = hasOpenBorderSurfaceBound,
                 HasAreaCache = useAreaCache,
                 AreaCache = areaCache,
                 BlendShapeGuard = blendShapeGuard,
@@ -1012,6 +1023,7 @@ namespace MeshiaKai.MeshSimplification
                             CommitFaQemBlendShapeMerge(pairStay, pairMove, pairPos, preserveAttrs, in mode.BlendShapeGuard, pairBsErr, pairBsDrift);
                         }
                         if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, pairMove);
+                        InheritDiscardedBoundaryThirdVertices(pairStay, pairMove, localMaxDeviation, in mode);
                         ApplyMerge(new VertexMerge
                         {
                             VertexAIndex = pairStay,
@@ -1040,11 +1052,7 @@ namespace MeshiaKai.MeshSimplification
                             uvQuadrics.ElementAt(pairStay) = uvQuadrics[pairStay] + uvQuadrics[pairMove];
                         if (mode.ImportanceWeights.Length != 0)
                             mode.ImportanceWeights.ElementAt(pairStay) = math.max(mode.ImportanceWeights[pairStay], mode.ImportanceWeights[pairMove]);
-                        if (mode.HairBoundaryQuadrics.Length != 0)
-                        {
-                            mode.HairBoundaryQuadrics.ElementAt(pairStay) = mode.HairBoundaryQuadrics[pairStay] + mode.HairBoundaryQuadrics[pairMove];
-                            mode.HairBoundaryWeights.ElementAt(pairStay) = mode.HairBoundaryWeights[pairStay] + mode.HairBoundaryWeights[pairMove];
-                        }
+                        MergeHairBoundaryState(pairStay, pairMove, in mode);
                         seamGroups.RemoveVertex(pairMove);
                         CollectFaQemStarVertices(pairStay, affectedVertices);
                     }
@@ -1149,6 +1157,7 @@ namespace MeshiaKai.MeshSimplification
                 if (mode.BlendShapeGuard.Active)
                     CommitFaQemBlendShapeMerge(survivor, removed, candidate.Position, preserveSurvivorAttributes: false, in mode.BlendShapeGuard, bsClusterErr, bsRefDrift);
                 if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, removed);
+                InheritDiscardedBoundaryThirdVertices(survivor, removed, localMaxDeviation, in mode);
                 ApplyMerge(new VertexMerge
                 {
                     VertexAIndex = survivor,
@@ -1184,11 +1193,7 @@ namespace MeshiaKai.MeshSimplification
                     uvQuadrics.ElementAt(survivor) = uvQuadrics[survivor] + uvQuadrics[removed];
                 if (mode.ImportanceWeights.Length != 0)
                     mode.ImportanceWeights.ElementAt(survivor) = math.max(mode.ImportanceWeights[survivor], mode.ImportanceWeights[removed]);
-                if (mode.HairBoundaryQuadrics.Length != 0)
-                {
-                    mode.HairBoundaryQuadrics.ElementAt(survivor) = mode.HairBoundaryQuadrics[survivor] + mode.HairBoundaryQuadrics[removed];
-                    mode.HairBoundaryWeights.ElementAt(survivor) = mode.HairBoundaryWeights[survivor] + mode.HairBoundaryWeights[removed];
-                }
+                MergeHairBoundaryState(survivor, removed, in mode);
                 CollectFaQemStarVertices(survivor, affectedVertices);
                 if (checkUnpairedThinShell && !candidate.HasFollower && useThinShell && thinShell.UnpairedThickness.IsCreated &&
                     thinShell.Side[survivor] >= 0 && math.isfinite(removedUnpairedThickness) && removedUnpairedThickness > 0f)
@@ -1285,6 +1290,7 @@ namespace MeshiaKai.MeshSimplification
                     if (mode.BlendShapeGuard.Active)
                         CommitFaQemBlendShapeMerge(fSurvivor, fRemoved, followerCandidate.Position, preserveSurvivorAttributes: false, in mode.BlendShapeGuard, followerBsClusterErr, followerBsRefDrift);
                     if (mode.HasAreaCache) BeginAreaCacheMerge(in mode.AreaCache, fRemoved);
+                    InheritDiscardedBoundaryThirdVertices(fSurvivor, fRemoved, localMaxDeviation, in mode);
                     ApplyMerge(new VertexMerge
                     {
                         VertexAIndex = fSurvivor,
@@ -1311,6 +1317,7 @@ namespace MeshiaKai.MeshSimplification
                     }
                     if (uvQuadrics.Length != 0)
                         uvQuadrics.ElementAt(fSurvivor) = uvQuadrics[fSurvivor] + uvQuadrics[fRemoved];
+                    MergeHairBoundaryState(fSurvivor, fRemoved, in mode);
                     CollectFaQemStarVertices(fSurvivor, affectedVertices);
                 }
 
@@ -1562,15 +1569,20 @@ namespace MeshiaKai.MeshSimplification
             in FaQemSeamGroups seamGroups,
             double weight,
             int quadricOffset = 0,
-            NativeArray<float> planeWeights = default)
+            NativeArray<float> planeWeights = default,
+            bool openBorderOnly = false,
+            NativeArray<float4> anchorPos = default)
         {
             if (weight <= 0d) return;
             var trackWeights = planeWeights.IsCreated && planeWeights.Length > 0;
+            var trackAnchors = anchorPos.IsCreated && anchorPos.Length > 0;
+            if (openBorderOnly && !trackWeights) return;
             var vCount = basePositions.Length;
             using var edges = new NativeList<double3>(32, Allocator.Temp);
             for (var v = 0; v < vCount; v++)
             {
                 if (IsDiscardedVertex(v)) continue;
+                if (openBorderOnly && !(planeWeights[quadricOffset + v] > 0f)) continue;
                 edges.Clear();
                 var pv = (addDeltas ? (double3)basePositions[v] + (double3)deltas[v] : (double3)basePositions[v]);
                 CollectOutgoingNormalizedEdges(v, basePositions, deltas, addDeltas, center, scale, edges);
@@ -1614,6 +1626,7 @@ namespace MeshiaKai.MeshSimplification
                 var pNorm = (pv - center) / scale;
                 quadrics.ElementAt(quadricOffset + v) += FaQemQuadric.Plane(dir, pNorm, weight);
                 if (trackWeights) planeWeights.ElementAt(quadricOffset + v) += (float)weight;
+                if (trackAnchors) anchorPos.ElementAt(quadricOffset + v) = new float4((float3)pNorm, 1f);
             }
         }
 
@@ -3553,28 +3566,140 @@ namespace MeshiaKai.MeshSimplification
             return double.IsPositiveInfinity(tol) ? envelope : envelope.WithTolerance(tol);
         }
 
+        void MergeHairBoundaryState(int survivor, int removed, in FaQemMode mode)
+        {
+            if (mode.HairBoundaryQuadrics.Length == 0) return;
+            mode.HairBoundaryQuadrics.ElementAt(survivor) = mode.HairBoundaryQuadrics[survivor] + mode.HairBoundaryQuadrics[removed];
+            mode.HairBoundaryWeights.ElementAt(survivor) = mode.HairBoundaryWeights[survivor] + mode.HairBoundaryWeights[removed];
+            if (mode.BoundaryAnchorPos.Length != 0 &&
+                mode.BoundaryAnchorPos[survivor].w <= 0f &&
+                mode.BoundaryAnchorPos[removed].w > 0f)
+            {
+                mode.BoundaryAnchorPos.ElementAt(survivor) = mode.BoundaryAnchorPos[removed];
+            }
+        }
+
+        void InheritDiscardedBoundaryThirdVertices(int survivor, int removed, NativeArray<float> localMaxDeviation, in FaQemMode mode)
+        {
+            if (mode.HairBoundaryQuadrics.Length == 0) return;
+            var inherited = new FixedList64Bytes<int>();
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(survivor))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (!math.any(t == removed)) continue;
+                var third = t.x != survivor && t.x != removed ? t.x : t.y != survivor && t.y != removed ? t.y : t.z;
+                var hasBoundary = mode.HairBoundaryWeights[third] > 0f ||
+                    (mode.BoundaryAnchorPos.Length != 0 && mode.BoundaryAnchorPos[third].w > 0f);
+                if (!hasBoundary) continue;
+                var already = false;
+                for (var i = 0; i < inherited.Length; i++)
+                {
+                    if (inherited[i] == third)
+                    {
+                        already = true;
+                        break;
+                    }
+                }
+                if (already) continue;
+                var hasSurvivingTriangle = false;
+                foreach (var pti in VertexContainingTriangles.GetValuesForKey(third))
+                {
+                    if (IsDiscardedTriangle(pti)) continue;
+                    var pt = Triangles[pti];
+                    if (!(math.any(pt == survivor) && math.any(pt == removed)))
+                    {
+                        hasSurvivingTriangle = true;
+                        break;
+                    }
+                }
+                if (!hasSurvivingTriangle)
+                {
+                    if (inherited.Length < inherited.Capacity) inherited.Add(third);
+                    MergeHairBoundaryState(survivor, third, in mode);
+                    if (localMaxDeviation.Length != 0)
+                        localMaxDeviation.ElementAt(survivor) = math.min(localMaxDeviation[survivor], localMaxDeviation[third]);
+                    if (mode.StrandGuarded.Length != 0)
+                        mode.StrandGuarded.ElementAt(survivor) |= mode.StrandGuarded[third];
+                }
+            }
+        }
+
+        readonly bool IsFaQemBoundaryVertexValid(int vertex, double3 posNorm, NativeArray<float> localMaxDeviation, in FaQemMode mode)
+        {
+            var maxErrSq = mode.HairBoundaryMaxErrorSq;
+            if (mode.BoundaryGuardAllVertices && localMaxDeviation.Length != 0)
+            {
+                var local = (double)localMaxDeviation[vertex];
+                if (local >= 0d && local * local < maxErrSq) maxErrSq = local * local;
+            }
+            var w = mode.HairBoundaryWeights[vertex];
+            if (w > 0f)
+            {
+                var err = mode.HairBoundaryQuadrics[vertex].Evaluate(posNorm);
+                if (!math.isfinite(err) || err > maxErrSq * (double)w) return false;
+            }
+            if (mode.BoundaryAnchorPos.Length != 0)
+            {
+                var anchor = mode.BoundaryAnchorPos[vertex];
+                if (anchor.w > 0f)
+                {
+                    var dSq = math.lengthsq(posNorm - (double3)anchor.xyz);
+                    if (!math.isfinite(dSq) || dSq > maxErrSq) return false;
+                }
+            }
+            return true;
+        }
+
+        readonly bool WillDiscardInvalidBoundaryThirdVertex(int a, int b, double3 posNorm, NativeArray<float> localMaxDeviation, in FaQemMode mode)
+        {
+            foreach (var ti in VertexContainingTriangles.GetValuesForKey(a))
+            {
+                if (IsDiscardedTriangle(ti)) continue;
+                var t = Triangles[ti];
+                if (!math.any(t == b)) continue;
+                var third = t.x != a && t.x != b ? t.x : t.y != a && t.y != b ? t.y : t.z;
+                var hasBoundary = mode.HairBoundaryWeights[third] > 0f ||
+                    (mode.BoundaryAnchorPos.Length != 0 && mode.BoundaryAnchorPos[third].w > 0f);
+                if (!hasBoundary) continue;
+                if (!mode.BoundaryGuardAllVertices &&
+                    (mode.StrandGuarded[third] & FaQemHairSurfaceGuarded) == 0)
+                    continue;
+                var hasSurvivingTriangle = false;
+                foreach (var pti in VertexContainingTriangles.GetValuesForKey(third))
+                {
+                    if (IsDiscardedTriangle(pti)) continue;
+                    var pt = Triangles[pti];
+                    if (!(math.any(pt == a) && math.any(pt == b)))
+                    {
+                        hasSurvivingTriangle = true;
+                        break;
+                    }
+                }
+                if (!hasSurvivingTriangle && !IsFaQemBoundaryVertexValid(third, posNorm, localMaxDeviation, in mode))
+                    return true;
+            }
+            return false;
+        }
+
         readonly bool IsFaQemPlacementValid(FaQemCandidate candidate, FaQemOptions settings, in FaQemDisplayedShape displayed, double3 center, double scale,
             FaQemSurfaceEnvelope envelope, NativeArray<byte> seamFlags, NativeArray<float> localMaxDeviation, in FaQemMode mode, bool checkPoseFlip = true)
         {
             if (!math.all(math.isfinite(candidate.Position))) return false;
             if (Options.AllowUnsafeGeometry) return true;
             var posNorm = ((double3)candidate.Position - center) / scale;
-            if (mode.HairBoundaryMaxErrorSq > 0d &&
-                mode.HairBoundaryQuadrics.Length != 0 &&
-                ((mode.StrandGuarded[candidate.A] | mode.StrandGuarded[candidate.B]) & FaQemHairSurfaceGuarded) != 0)
+            if (mode.HairBoundaryMaxErrorSq > 0d && mode.HairBoundaryQuadrics.Length != 0)
             {
-                var wA = mode.HairBoundaryWeights[candidate.A];
-                var wB = mode.HairBoundaryWeights[candidate.B];
-                if (wA > 0f)
+                var checkEndpoints = mode.BoundaryGuardAllVertices ||
+                    ((mode.StrandGuarded[candidate.A] | mode.StrandGuarded[candidate.B]) & FaQemHairSurfaceGuarded) != 0;
+                if (checkEndpoints)
                 {
-                    var errA = mode.HairBoundaryQuadrics[candidate.A].Evaluate(posNorm);
-                    if (!math.isfinite(errA) || errA > mode.HairBoundaryMaxErrorSq * (double)wA) return false;
+                    if (!IsFaQemBoundaryVertexValid(candidate.A, posNorm, localMaxDeviation, in mode) ||
+                        !IsFaQemBoundaryVertexValid(candidate.B, posNorm, localMaxDeviation, in mode))
+                        return false;
                 }
-                if (wB > 0f)
-                {
-                    var errB = mode.HairBoundaryQuadrics[candidate.B].Evaluate(posNorm);
-                    if (!math.isfinite(errB) || errB > mode.HairBoundaryMaxErrorSq * (double)wB) return false;
-                }
+                if (WillDiscardInvalidBoundaryThirdVertex(candidate.A, candidate.B, posNorm, localMaxDeviation, in mode))
+                    return false;
             }
             var localEnvelope = ResolveFaQemLocalEnvelope(envelope, seamFlags, localMaxDeviation, candidate.A, candidate.B);
             if (!localEnvelope.Contains(posNorm)) return false;

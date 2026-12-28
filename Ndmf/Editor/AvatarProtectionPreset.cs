@@ -237,6 +237,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             var renderer = entry.GetTargetRenderer(component);
             var role = ClassifyRenderer(context, renderer);
+            var isAnatomicalBody = role == AvatarMeshRole.Face && IsAnatomicalBodyRenderer(context, renderer);
             if (level == AvatarProtectionLevel.Extreme &&
                 role == AvatarMeshRole.Face &&
                 !entry.Enabled &&
@@ -247,7 +248,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 entry.Enabled = true;
             }
-            ComputeEntryPreset(entry, renderer, role, level, out var options, out var jointBones);
+            ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody, out var options, out var jointBones);
             entry.DisableProtections = false;
             entry.AllowBelowProtectionFloor = false;
             entry.ProtectionCycleBackup = default;
@@ -274,13 +275,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         {
             if (component == null || component.Entries == null || component.Entries.Count == 0) return null;
             DetectActiveLevelCallCount++;
-            var validEntries = new List<(MeshiaCascadingAvatarMeshSimplifierRendererEntry Entry, Renderer? Renderer, AvatarMeshRole Role)>();
+            var validEntries = new List<(MeshiaCascadingAvatarMeshSimplifierRendererEntry Entry, Renderer? Renderer, AvatarMeshRole Role, bool IsAnatomicalBody)>();
             foreach (var entry in component.Entries)
             {
                 if (!entry.IsValid(component)) continue;
                 if (entry.DisableProtections || entry.AllowBelowProtectionFloor) return null;
                 var renderer = entry.GetTargetRenderer(component);
-                validEntries.Add((entry, renderer, ClassifyRenderer(context, renderer)));
+                var role = ClassifyRenderer(context, renderer);
+                validEntries.Add((entry, renderer, role, role == AvatarMeshRole.Face && IsAnatomicalBodyRenderer(context, renderer)));
             }
             if (validEntries.Count == 0) return null;
 
@@ -289,7 +291,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 for (var i = 0; i < validEntries.Count; i++)
                 {
                     var item = validEntries[i];
-                    ComputeEntryPreset(item.Entry, item.Renderer, item.Role, level, out var expectedOptions, out var expectedJoints);
+                    ComputeEntryPreset(item.Entry, item.Renderer, item.Role, level, item.IsAnatomicalBody, out var expectedOptions, out var expectedJoints);
                     if (!item.Entry.Options.Equals(expectedOptions) || item.Entry.PreserveJointTransitionsBones != expectedJoints)
                         return false;
                 }
@@ -312,6 +314,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Renderer? renderer,
             AvatarMeshRole role,
             AvatarProtectionLevel level,
+            out MeshSimplifierOptions options,
+            out ulong jointBones)
+            => ComputeEntryPreset(entry, renderer, role, level, isAnatomicalBody: false, out options, out jointBones);
+
+        internal static void ComputeEntryPreset(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer? renderer,
+            AvatarMeshRole role,
+            AvatarProtectionLevel level,
+            bool isAnatomicalBody,
             out MeshSimplifierOptions options,
             out ulong jointBones)
         {
@@ -357,7 +369,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 ? MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultJointBones
                 : MeshiaCascadingAvatarMeshSimplifierRendererEntry.DefaultHandBones;
 
-            if (role == AvatarMeshRole.Body && level == AvatarProtectionLevel.Aggressive)
+            var isBodyDeformation = role == AvatarMeshRole.Body || (role == AvatarMeshRole.Face && isAnatomicalBody);
+            if (isBodyDeformation && level == AvatarProtectionLevel.Aggressive)
             {
                 options.SkinningProtection.Strength = TightDeformationStrength;
                 options.SkinningProtection.MaxWeightDistance = TightDeformationMaxWeightDistance;
@@ -393,9 +406,9 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 // When the user explicitly enabled a protected mesh and locked its sensitive area with
                 // a configured mask, allow Extreme's looser deviation on the unlocked portion while
-                // capping Body at 0.0015 (keeping torso/thigh contours intact under blendshape masks)
-                // and Face/Hair/Hands/PhysBone/LimbClothing/Fallback at 0.0020.
-                options.FaQem.MaxSurfaceDeviation = role == AvatarMeshRole.Body
+                // capping Body (including all-in-one single-Body face+body meshes) at 0.0015 (keeping
+                // torso/thigh contours intact under masks) and Face/Hair/Hands/PhysBone/LimbClothing/Fallback at 0.0020.
+                options.FaQem.MaxSurfaceDeviation = isBodyDeformation
                     ? ExtremeMaskedBodyCap
                     : ExtremeMaskedProtectedCap;
             }
@@ -703,10 +716,37 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         /// <summary>
+        /// Returns true when a skinned renderer spans an anatomical humanoid body (torso + limbs),
+        /// including all-in-one single-Body avatars classified as <see cref="AvatarMeshRole.Face"/>.
+        /// </summary>
+        internal static bool IsAnatomicalBodyRenderer(PresetContext context, Renderer? renderer)
+        {
+            if (context == null || renderer is not SkinnedMeshRenderer skin) return false;
+            var mesh = RendererUtility.GetMesh(skin);
+            if (mesh == null) return false;
+            var bones = skin.bones;
+            if (bones == null || bones.Length == 0) return false;
+            using var bonesPerVertex = mesh.GetBonesPerVertex();
+            using var weights = mesh.GetAllBoneWeights();
+            if (bonesPerVertex.Length != mesh.vertexCount) return false;
+
+            var humanMapping = new int[bones.Length];
+            for (var i = 0; i < bones.Length; i++)
+            {
+                var mapped = AutomaticJointProtection.ResolveMappedBone(bones[i], context.ClothingBoneMap);
+                humanMapping[i] = mapped != null && context.HumanoidByTransform.TryGetValue(mapped, out var hb)
+                    ? (int)hb
+                    : (int)HumanBodyBones.LastBone;
+            }
+            return HumanoidSkinningCoverage.Evaluate(humanMapping, bonesPerVertex, weights).IsAnatomicalBody;
+        }
+
+        /// <summary>
         /// Classifies a renderer's role for Auto Adjust budget weighting, promoting primary single-bone
         /// garments such as shoes/boots out of low-priority decorative Rigid props, and treating mixed
-        /// face meshes whose detected face slots are all masked as <see cref="AvatarMeshRole.Hair"/> so
-        /// their unprotected attachments share reduction weight fairly.
+        /// face meshes whose detected face slots are all masked as <see cref="AvatarMeshRole.Body"/>
+        /// (when anatomical full-body) or <see cref="AvatarMeshRole.Hair"/> so unprotected attachments
+        /// share reduction weight fairly.
         /// </summary>
         internal static AvatarMeshRole ClassifyBudgetRole(
             PresetContext context,
@@ -718,7 +758,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 var analysis = FaceSubmeshDetector.Analyze(context, renderer);
                 if (analysis.IsMixedMesh && FaceSubmeshDetector.AreAllFaceSubmeshesProtected(entry, in analysis))
-                    return AvatarMeshRole.Hair;
+                    return IsAnatomicalBodyRenderer(context, renderer) ? AvatarMeshRole.Body : AvatarMeshRole.Hair;
             }
             return role;
         }

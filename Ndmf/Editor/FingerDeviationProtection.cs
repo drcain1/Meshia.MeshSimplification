@@ -398,6 +398,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var rev = SourceMeshRevision.Capture(mesh);
                 AddInt(rev.InstanceId);
                 AddInt(rev.DirtyCount);
+                AddInt(rev.VertexCount);
+                AddInt(rev.TriangleCount);
+                AddInt(rev.SubMeshCount);
+                AddInt(rev.BlendShapeCount);
+                AddInt(rev.BoundsHash);
             }
             return $"{h1:x16}{h2:x16}";
         }

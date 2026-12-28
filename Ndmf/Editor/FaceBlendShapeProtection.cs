@@ -4,6 +4,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using nadena.dev.ndmf.preview;
+using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 
@@ -43,15 +44,43 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private sealed class CacheEntry
         {
-            internal int MeshInstanceId;
-            internal int MeshDirtyCount;
+            internal SourceMeshRevision MeshRevision;
             internal int NormalizedMaxDeltaBits;
             internal int BaseDeviationBits;
             internal string ShapesKey = "";
+            internal ulong ProtectionH1;
+            internal ulong ProtectionH2;
+            internal int ProtectionCount;
+            internal int BoneLayoutKey;
             internal FaceBlendShapeProtectionResult Result;
         }
 
         private static readonly List<CacheEntry> Cache = new();
+
+        private const float MovedVertexDeltaThresholdSq = 1e-10f; // (0.01 mm)^2
+        private const double NonFaceBodyVertexRatioThreshold = 0.50d;
+        private const double NonFaceShapeVertexRatioThreshold = 0.80d;
+
+        private static readonly string[] FacialBoneTokens =
+        {
+            "head", "eye", "eyelid", "brow", "cheek", "lip", "mouth", "tongue", "jaw",
+            "nose", "lash", "manpu", "tear", "face",
+            "頭", "目", "眉", "頬", "口", "舌", "鼻", "涙", "顔",
+        };
+
+        private static readonly string[] FacialShapeTokens =
+        {
+            "vrcv", "viseme", "blink", "wink", "eyelid", "eyeclose", "eyejoy", "eyesmile",
+            "mouth", "lip", "jaw", "cheek", "brow", "tongue", "teeth", "smile", "angry",
+            "sad", "sorrow", "fun", "joy", "surprised", "blush", "tear",
+            "まばたき", "ウィンク", "笑い", "にっこり", "にやり", "びっくり", "じと目",
+            "困る", "怒り", "悲しむ", "照れ", "涙", "瞳",
+        };
+
+        private static readonly HashSet<string> ExactJapaneseFacialShapeNames = new(StringComparer.Ordinal)
+        {
+            "あ", "い", "う", "え", "お", "ワ", "ω", "▲", "∧", "□", "上", "下", "前",
+        };
 
         // Standard VRChat MMD world facial blendshape names (lip-sync, blink, expressions, eyes).
         private static readonly HashSet<string> StandardMmdFacialShapeNames = new(StringComparer.Ordinal)
@@ -84,8 +113,47 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             => !options.AllowUnsafeGeometry && options.FaQem.Effective.PreserveFacialBlendShapes;
 
         /// <summary>
+        /// Applies a resolved NDMF <see cref="FaceBlendShapeProtectionResult"/> to build/preview options
+        /// and <see cref="FaQemInputs"/>. When NDMF filtering leaves no unprotected facial shapes to guard,
+        /// clears <see cref="FaQemOptions.PreserveFacialBlendShapes"/> on the transient resolved options so
+        /// <see cref="MeshSimplifier"/> does not fall back to guarding every blendshape on the mesh.
+        /// </summary>
+        internal static void ApplyResolved(
+            ref MeshSimplifierOptions resolvedOptions,
+            ref FaQemInputs? faQemInputs,
+            in FaceBlendShapeProtectionResult faceResult)
+        {
+            if (faceResult.IsEmpty)
+            {
+                var faQem = resolvedOptions.FaQem.Effective;
+                if (faQem.PreserveFacialBlendShapes)
+                {
+                    faQem.PreserveFacialBlendShapes = false;
+                    resolvedOptions.FaQem = faQem;
+                }
+                return;
+            }
+
+            var currentInputs = faQemInputs ?? FaQemInputs.Empty;
+            if (faceResult.ExpansionLimits != null)
+            {
+                var mergedLimits = PerVertexDeviationLimits.CombineMin(
+                    currentInputs.PerVertexDeviationLimits, faceResult.ExpansionLimits);
+                currentInputs = currentInputs.WithPerVertexDeviationLimits(mergedLimits);
+            }
+            if (faceResult.Deformation != null)
+            {
+                currentInputs = currentInputs.WithBlendShapeDeformation(faceResult.Deformation);
+            }
+            faQemInputs = FaQemInputs.Normalize(currentInputs);
+        }
+
+        /// <summary>
         /// Computes cached <see cref="BlendShapeDeformationData"/> and rest-shrunk overlay
         /// <see cref="PerVertexDeviationLimits"/> for <paramref name="renderer"/> / <paramref name="sourceMesh"/>.
+        /// Shapes whose moved vertices are already 100% locked by <paramref name="protectedVertices"/> are
+        /// skipped to avoid redundant work and floor inflation, and on combined full-body/mixed meshes
+        /// non-facial clothing/body toggle shapes are filtered out.
         /// </summary>
         internal static FaceBlendShapeProtectionResult Calculate(
             GameObject? avatarRoot,
@@ -93,7 +161,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Mesh? sourceMesh,
             in MeshSimplifierOptions options,
             ActiveBlendShapeWeights? activeBlendShapes = null,
-            ComputeContext? context = null)
+            ComputeContext? context = null,
+            ProtectedVertexSelection? protectedVertices = null)
         {
             if (sourceMesh == null || sourceMesh.blendShapeCount == 0 || sourceMesh.vertexCount == 0)
                 return FaceBlendShapeProtectionResult.Empty;
@@ -112,6 +181,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
             var guardedSet = new HashSet<int>();
             var prioritySet = new HashSet<int>();
+            var mmdSet = new HashSet<int>();
             var animatedOrDescriptorSet = new HashSet<int>();
 
             if (avatarRoot != null && renderer != null)
@@ -122,7 +192,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
                 if (ShouldIncludeMmdFacialShapes(avatarRoot, context))
                 {
-                    CollectMmdFacialShapes(sourceMesh, guardedSet, animatedOrDescriptorSet);
+                    CollectMmdFacialShapes(sourceMesh, guardedSet, mmdSet, animatedOrDescriptorSet);
                 }
             }
 
@@ -156,46 +226,91 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 priorityList.Sort();
             }
 
+            var activeProtection = protectedVertices != null &&
+                protectedVertices.Count > 0 &&
+                protectedVertices.Length == sourceMesh.vertexCount
+                ? protectedVertices
+                : null;
+            ComputeProtectionFingerprint(activeProtection, out var protH1, out var protH2, out var protCount);
+            var boneLayoutKey = ComputeBoneLayoutKey(avatarRoot, renderer, context);
+
             var rev = SourceMeshRevision.Capture(sourceMesh);
             var normBits = BitConverter.SingleToInt32Bits(normalizedMaxDelta);
             var baseDevBits = BitConverter.SingleToInt32Bits(baseMaxDeviation);
-            var shapesKey = BuildShapesCacheKey(guardedList, priorityList, excludedSet);
+            var shapesKey = BuildShapesCacheKey(guardedList, priorityList, mmdSet, excludedSet);
 
             for (var i = Cache.Count - 1; i >= 0; i--)
             {
                 var entry = Cache[i];
-                if (entry.MeshInstanceId == rev.InstanceId &&
-                    entry.MeshDirtyCount == rev.DirtyCount &&
+                if (entry.MeshRevision == rev &&
                     entry.NormalizedMaxDeltaBits == normBits &&
                     entry.BaseDeviationBits == baseDevBits &&
+                    entry.ProtectionH1 == protH1 &&
+                    entry.ProtectionH2 == protH2 &&
+                    entry.ProtectionCount == protCount &&
+                    entry.BoneLayoutKey == boneLayoutKey &&
                     string.Equals(entry.ShapesKey, shapesKey, StringComparison.Ordinal))
                 {
-                    return entry.Result;
+                    var cachedDeform = entry.Result.Deformation;
+                    var cachedLimits = entry.Result.ExpansionLimits;
+                    if ((cachedDeform == null || cachedDeform.VertexCount == sourceMesh.vertexCount) &&
+                        (cachedLimits == null || cachedLimits.Length == sourceMesh.vertexCount))
+                    {
+                        return entry.Result;
+                    }
+                    Cache.RemoveAt(i);
                 }
             }
 
-            var deformation = BlendShapeDeformationData.FromMesh(
+            var isMixedWithNonFaceBody = TryClassifyVertexFaceBones(
+                avatarRoot, renderer, sourceMesh, context, out var vertIsFaceBone, out var vertHasWeight);
+
+            var filteredGuardedList = FilterCandidateShapes(
                 sourceMesh,
-                guardedShapeIndices: guardedList,
-                normalizedMaxDeltaDeviation: normalizedMaxDelta,
-                penaltyStrength: BlendShapeDeformationData.DefaultPenaltyStrength,
-                priorityGuardShapeIndices: priorityList,
-                useMeshUtility: true,
-                excludedShapeIndices: excludedSet);
+                guardedList,
+                prioritySet,
+                mmdSet,
+                excludedSet,
+                isMixedWithNonFaceBody,
+                vertIsFaceBone,
+                vertHasWeight,
+                activeProtection,
+                out var hasAnyCandidate);
 
-            var expansionLimits = deformation != null && baseMaxDeviation > 0f
-                ? deformation.BuildExpansionDeviationLimits(baseMaxDeviation)
-                : null;
+            FaceBlendShapeProtectionResult result;
+            if (!hasAnyCandidate)
+            {
+                result = FaceBlendShapeProtectionResult.Empty;
+            }
+            else
+            {
+                var deformation = BlendShapeDeformationData.FromMesh(
+                    sourceMesh,
+                    guardedShapeIndices: filteredGuardedList,
+                    normalizedMaxDeltaDeviation: normalizedMaxDelta,
+                    penaltyStrength: BlendShapeDeformationData.DefaultPenaltyStrength,
+                    priorityGuardShapeIndices: priorityList,
+                    useMeshUtility: true,
+                    excludedShapeIndices: excludedSet);
 
-            var result = new FaceBlendShapeProtectionResult(deformation, expansionLimits);
+                var expansionLimits = deformation != null && baseMaxDeviation > 0f
+                    ? deformation.BuildExpansionDeviationLimits(baseMaxDeviation)
+                    : null;
+
+                result = new FaceBlendShapeProtectionResult(deformation, expansionLimits);
+            }
+
             if (Cache.Count >= MaxCacheEntries) Cache.RemoveAt(0);
             Cache.Add(new CacheEntry
             {
-                MeshInstanceId = rev.InstanceId,
-                MeshDirtyCount = rev.DirtyCount,
+                MeshRevision = rev,
                 NormalizedMaxDeltaBits = normBits,
                 BaseDeviationBits = baseDevBits,
                 ShapesKey = shapesKey,
+                ProtectionH1 = protH1,
+                ProtectionH2 = protH2,
+                ProtectionCount = protCount,
+                BoneLayoutKey = boneLayoutKey,
                 Result = result,
             });
             return result;
@@ -312,7 +427,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var relPath = avatarRoot != null ? GetRelativePath(avatarRoot.transform, renderer.transform) : renderer.name;
             var activeWeights = ActiveBlendShapeWeights.FromRenderer(renderer, mesh);
             var activeHash = activeWeights != null ? activeWeights.GetHashCode() : 0;
-            return $"{rev.InstanceId}:{rev.DirtyCount}:{mesh.blendShapeCount}:{activeHash}:{relPath}";
+            var boneKey = ComputeBoneLayoutKey(avatarRoot, renderer, null);
+            return $"{rev.InstanceId}:{rev.DirtyCount}:{rev.VertexCount}:{rev.TriangleCount}:{rev.SubMeshCount}:{rev.BlendShapeCount}:{rev.BoundsHash}:{activeHash}:{boneKey}:{relPath}";
         }
 
         private static void CollectVrcDescriptorShapes(
@@ -603,6 +719,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static void CollectMmdFacialShapes(
             Mesh sourceMesh,
             HashSet<int> guarded,
+            HashSet<int> mmdShapes,
             HashSet<int> animatedOrDescriptor)
         {
             var count = sourceMesh.blendShapeCount;
@@ -612,8 +729,403 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (StandardMmdFacialShapeNames.Contains(name))
                 {
                     guarded.Add(i);
+                    mmdShapes.Add(i);
                     animatedOrDescriptor.Add(i);
                 }
+            }
+        }
+
+        private static List<int>? FilterCandidateShapes(
+            Mesh sourceMesh,
+            List<int>? guardedList,
+            HashSet<int> prioritySet,
+            HashSet<int> mmdSet,
+            HashSet<int>? excludedSet,
+            bool isMixedWithNonFaceBody,
+            bool[]? vertIsFaceBone,
+            bool[]? vertHasWeight,
+            ProtectedVertexSelection? activeProtection,
+            out bool hasAnyCandidate)
+        {
+            hasAnyCandidate = true;
+            if (!isMixedWithNonFaceBody && activeProtection == null)
+                return guardedList;
+
+            var shapeCount = sourceMesh.blendShapeCount;
+            var vertexCount = sourceMesh.vertexCount;
+            var hadExplicitGuarded = guardedList != null;
+            var candidates = guardedList;
+            if (candidates == null)
+            {
+                candidates = new List<int>(shapeCount);
+                for (var si = 0; si < shapeCount; si++)
+                {
+                    if (excludedSet != null && excludedSet.Contains(si)) continue;
+                    candidates.Add(si);
+                }
+            }
+            if (candidates.Count == 0)
+            {
+                hasAnyCandidate = false;
+                return null;
+            }
+
+            // A moving vertex is only immune to blendshape delta/flip guards when every triangle
+            // incident to it has all three vertices locked; otherwise collapsing two unlocked
+            // static neighbors next to a locked moving vertex can still invert that shared triangle
+            // during animation (checked by WillFaQemStarGuardShapeFlip).
+            bool[]? vertexHasUnlockedIncidentTri = null;
+            if (activeProtection != null)
+            {
+                vertexHasUnlockedIncidentTri = new bool[vertexCount];
+                using var meshDataArray = MeshUtility.AcquireReadOnlyMeshData(sourceMesh);
+                var data = meshDataArray[0];
+                for (var sm = 0; sm < data.subMeshCount; sm++)
+                {
+                    var desc = data.GetSubMesh(sm);
+                    if (desc.topology != MeshTopology.Triangles || desc.indexCount < 3) continue;
+                    using var indices = new NativeArray<int>(desc.indexCount, Allocator.Temp);
+                    data.GetIndices(indices, sm, applyBaseVertex: true);
+                    for (var t = 0; t + 2 < indices.Length; t += 3)
+                    {
+                        var a = indices[t];
+                        var b = indices[t + 1];
+                        var c = indices[t + 2];
+                        if ((uint)a >= (uint)vertexCount || (uint)b >= (uint)vertexCount || (uint)c >= (uint)vertexCount)
+                            continue;
+                        if (!activeProtection[a] || !activeProtection[b] || !activeProtection[c])
+                        {
+                            vertexHasUnlockedIncidentTri[a] = true;
+                            vertexHasUnlockedIncidentTri[b] = true;
+                            vertexHasUnlockedIncidentTri[c] = true;
+                        }
+                    }
+                }
+            }
+
+            var deltaBuffer = new Vector3[vertexCount];
+            var seenMoved = new bool[vertexCount];
+            var kept = new List<int>(candidates.Count);
+            var checkBoneRegions = isMixedWithNonFaceBody && vertIsFaceBone != null && vertHasWeight != null;
+
+            for (var c = 0; c < candidates.Count; c++)
+            {
+                var si = candidates[c];
+                if ((uint)si >= (uint)shapeCount) continue;
+                if (excludedSet != null && excludedSet.Contains(si)) continue;
+
+                var shapeName = sourceMesh.GetBlendShapeName(si);
+                var isPriorityOrMmd = prioritySet.Contains(si) || mmdSet.Contains(si);
+                var isFacialName = isPriorityOrMmd || IsFacialShapeName(shapeName);
+
+                var movedVerts = 0;
+                var unprotectedMovedVerts = 0;
+                var weightedMovedVerts = 0;
+                var faceMovedVerts = 0;
+                var nonFaceMovedVerts = 0;
+                Array.Clear(seenMoved, 0, vertexCount);
+
+                var frameCount = sourceMesh.GetBlendShapeFrameCount(si);
+                for (var fi = 0; fi < frameCount; fi++)
+                {
+                    sourceMesh.GetBlendShapeFrameVertices(si, fi, deltaBuffer, null, null);
+                    for (var v = 0; v < vertexCount; v++)
+                    {
+                        if (seenMoved[v]) continue;
+                        var d = deltaBuffer[v];
+                        var sq = d.x * d.x + d.y * d.y + d.z * d.z;
+                        if (!float.IsFinite(sq) || sq <= MovedVertexDeltaThresholdSq) continue;
+
+                        seenMoved[v] = true;
+                        movedVerts++;
+                        if (activeProtection == null || !activeProtection[v] || vertexHasUnlockedIncidentTri![v])
+                            unprotectedMovedVerts++;
+                        if (checkBoneRegions && vertHasWeight![v])
+                        {
+                            weightedMovedVerts++;
+                            if (vertIsFaceBone![v]) faceMovedVerts++;
+                            else nonFaceMovedVerts++;
+                        }
+                    }
+                }
+
+                if (movedVerts == 0) continue;
+                if (activeProtection != null && unprotectedMovedVerts == 0) continue;
+
+                if (checkBoneRegions)
+                {
+                    if (!hadExplicitGuarded)
+                    {
+                        // Bare mixed/full-body mesh with no descriptor/clips/MMD: only guard
+                        // facial-named shapes or shapes moving predominantly face-bone vertices,
+                        // never clothing hide/shrink or torso/body customization shapes.
+                        var mostlyFaceBones = weightedMovedVerts > 0 &&
+                            (double)faceMovedVerts / weightedMovedVerts >= 0.50d;
+                        if (!isFacialName && !mostlyFaceBones) continue;
+                    }
+                    else if (!isFacialName && weightedMovedVerts > 0 &&
+                        (double)nonFaceMovedVerts / weightedMovedVerts >= NonFaceShapeVertexRatioThreshold)
+                    {
+                        // On a combined full-body/mixed mesh, skip animated clothing/body toggle
+                        // shapes whose moved vertices lie overwhelmingly on non-face bones.
+                        continue;
+                    }
+                }
+
+                kept.Add(si);
+            }
+
+            if (kept.Count == 0)
+            {
+                hasAnyCandidate = false;
+                return null;
+            }
+            return kept;
+        }
+
+        private static bool TryClassifyVertexFaceBones(
+            GameObject? avatarRoot,
+            Renderer? renderer,
+            Mesh sourceMesh,
+            ComputeContext? context,
+            out bool[]? vertIsFaceBone,
+            out bool[]? vertHasWeight)
+        {
+            vertIsFaceBone = null;
+            vertHasWeight = null;
+            if (renderer is not SkinnedMeshRenderer skin) return false;
+            var rawBones = skin.bones;
+            if (context != null)
+            {
+                context.Observe(skin, r => r != null && r.bones != null ? r.bones : Array.Empty<Transform>(),
+                    (a, b) => a.SequenceEqual(b));
+            }
+            if (rawBones == null || rawBones.Length == 0) return false;
+
+            var vertexCount = sourceMesh.vertexCount;
+            using var bonesPerVertex = sourceMesh.GetBonesPerVertex();
+            using var boneWeights = sourceMesh.GetAllBoneWeights();
+            if (bonesPerVertex.Length != vertexCount) return false;
+
+            Animator? animator = null;
+            if (avatarRoot != null)
+            {
+                animator = context != null
+                    ? context.GetComponent<Animator>(avatarRoot)
+                    : avatarRoot.GetComponent<Animator>();
+                if (animator != null && context != null)
+                {
+                    context.Observe(animator);
+                    if (animator.avatar != null) context.Observe(animator.avatar);
+                }
+            }
+
+            Dictionary<Transform, HumanBodyBones>? humanoidByTransform = null;
+            Transform? headBone = null;
+            if (animator != null && animator.isHuman)
+            {
+                headBone = animator.GetBoneTransform(HumanBodyBones.Head);
+                humanoidByTransform = new Dictionary<Transform, HumanBodyBones>();
+                for (var i = 0; i < (int)HumanBodyBones.LastBone; i++)
+                {
+                    var hb = (HumanBodyBones)i;
+                    var bone = animator.GetBoneTransform(hb);
+                    if (bone != null) humanoidByTransform[bone] = hb;
+                }
+            }
+
+#if ENABLE_MODULAR_AVATAR
+            var mappedBones = avatarRoot != null
+                ? AutomaticJointProtection.MapClothingBones(avatarRoot, rawBones, context)
+                : rawBones;
+#else
+            var mappedBones = rawBones;
+#endif
+
+            var boneCount = rawBones.Length;
+            var isFaceBone = new bool[boneCount];
+            var humanMapping = humanoidByTransform != null ? new int[boneCount] : null;
+            for (var b = 0; b < boneCount; b++)
+            {
+                var raw = rawBones[b];
+                var mapped = b < mappedBones.Length && mappedBones[b] != null ? mappedBones[b] : raw;
+                if (humanMapping != null)
+                {
+                    humanMapping[b] = mapped != null && humanoidByTransform!.TryGetValue(mapped, out var hbMap)
+                        ? (int)hbMap
+                        : (int)HumanBodyBones.LastBone;
+                }
+                if (raw == null)
+                {
+                    isFaceBone[b] = true; // Fail closed.
+                }
+                else if (headBone != null && mapped == headBone)
+                {
+                    isFaceBone[b] = true;
+                }
+                else if (humanoidByTransform != null && mapped != null && humanoidByTransform.TryGetValue(mapped, out var hb))
+                {
+                    isFaceBone[b] = hb is HumanBodyBones.Head or HumanBodyBones.Jaw or HumanBodyBones.LeftEye or HumanBodyBones.RightEye;
+                }
+                else
+                {
+                    isFaceBone[b] = IsFacialBoneName(raw.name);
+                }
+            }
+
+            var isAnatomicalBody = humanMapping != null &&
+                HumanoidSkinningCoverage.Evaluate(humanMapping, bonesPerVertex, boneWeights).IsAnatomicalBody;
+
+            var faceFlags = new bool[vertexCount];
+            var weightedFlags = new bool[vertexCount];
+            var weightedCount = 0;
+            var nonFaceCount = 0;
+            var offset = 0;
+            for (var v = 0; v < vertexCount; v++)
+            {
+                var count = bonesPerVertex[v];
+                if (offset + count > boneWeights.Length) break;
+                var bestBone = -1;
+                var bestWeight = -1f;
+                for (var k = 0; k < count; k++)
+                {
+                    var bw = boneWeights[offset + k];
+                    if (bw.weight > bestWeight && bw.weight > 0f && (uint)bw.boneIndex < (uint)boneCount)
+                    {
+                        bestWeight = bw.weight;
+                        bestBone = bw.boneIndex;
+                    }
+                }
+                offset += count;
+                if (bestBone >= 0)
+                {
+                    weightedFlags[v] = true;
+                    weightedCount++;
+                    var isFace = isFaceBone[bestBone];
+                    faceFlags[v] = isFace;
+                    if (!isFace) nonFaceCount++;
+                }
+            }
+
+            var isMixed = isAnatomicalBody ||
+                (weightedCount > 0 && (double)nonFaceCount / weightedCount >= NonFaceBodyVertexRatioThreshold);
+            if (!isMixed) return false;
+
+            vertIsFaceBone = faceFlags;
+            vertHasWeight = weightedFlags;
+            return true;
+        }
+
+        private static bool IsFacialBoneName(string name)
+        {
+            var norm = NormalizeToken(name);
+            if (norm.Length == 0) return false;
+            for (var i = 0; i < FacialBoneTokens.Length; i++)
+            {
+                if (norm.Contains(FacialBoneTokens[i])) return true;
+            }
+            return false;
+        }
+
+        private static bool IsFacialShapeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (ExactJapaneseFacialShapeNames.Contains(name.Trim())) return true;
+            var norm = NormalizeToken(name);
+            if (norm.Length == 0) return false;
+            for (var i = 0; i < FacialShapeTokens.Length; i++)
+            {
+                if (norm.Contains(FacialShapeTokens[i])) return true;
+            }
+            return false;
+        }
+
+        private static string NormalizeToken(string name)
+            => string.IsNullOrEmpty(name) ? string.Empty : new string(name.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+        private static void ComputeProtectionFingerprint(
+            ProtectedVertexSelection? selection,
+            out ulong h1,
+            out ulong h2,
+            out int count)
+        {
+            if (selection == null || selection.Count == 0)
+            {
+                h1 = 0UL;
+                h2 = 0UL;
+                count = 0;
+                return;
+            }
+            count = selection.Count;
+            h1 = 14695981039346656037UL;
+            h2 = 0x9E3779B97F4A7C15UL;
+            unchecked
+            {
+                var len = selection.Length;
+                h1 = (h1 ^ (uint)len) * 1099511628211UL;
+                h2 = (h2 * 6364136223846793005UL) ^ (uint)count;
+                for (var i = 0; i < len; i++)
+                {
+                    if (!selection[i]) continue;
+                    h1 = (h1 ^ (uint)i) * 1099511628211UL;
+                    h2 = (h2 * 6364136223846793005UL) ^ (uint)(i + 0x9e3779b9);
+                }
+            }
+        }
+
+        private static int ComputeBoneLayoutKey(GameObject? avatarRoot, Renderer? renderer, ComputeContext? context)
+        {
+            if (renderer is not SkinnedMeshRenderer skin) return 0;
+            if (context != null)
+            {
+                context.Observe(skin, r => r != null && r.bones != null ? r.bones : Array.Empty<Transform>(),
+                    (a, b) => a.SequenceEqual(b));
+            }
+            unchecked
+            {
+                var h = 17;
+                if (avatarRoot != null)
+                {
+                    var animator = context != null
+                        ? context.GetComponent<Animator>(avatarRoot)
+                        : avatarRoot.GetComponent<Animator>();
+                    if (animator != null)
+                    {
+                        if (context != null)
+                        {
+                            context.Observe(animator);
+                            if (animator.avatar != null) context.Observe(animator.avatar);
+                        }
+                        h = h * 31 + (animator.isHuman ? 1 : 0);
+                        h = h * 31 + (animator.avatar != null ? animator.avatar.GetInstanceID() : 0);
+                        h = h * 31 + (animator.avatar != null ? EditorUtility.GetDirtyCount(animator.avatar) : 0);
+                        if (animator.isHuman)
+                        {
+                            var head = animator.GetBoneTransform(HumanBodyBones.Head);
+                            h = h * 31 + (head != null ? head.GetInstanceID() : 0);
+                        }
+                    }
+                }
+                var rawBones = skin.bones;
+#if ENABLE_MODULAR_AVATAR
+                var mappedBones = avatarRoot != null && rawBones != null && rawBones.Length > 0
+                    ? AutomaticJointProtection.MapClothingBones(avatarRoot, rawBones, context)
+                    : rawBones;
+#else
+                var mappedBones = rawBones;
+#endif
+                h = h * 31 + (rawBones?.Length ?? 0);
+                if (rawBones != null)
+                {
+                    for (var i = 0; i < rawBones.Length; i++)
+                    {
+                        var b = rawBones[i];
+                        var m = mappedBones != null && i < mappedBones.Length ? mappedBones[i] : b;
+                        h = h * 31 + (b != null ? HashCode.Combine(b.GetInstanceID(), b.name) : 0);
+                        h = h * 31 + (m != null ? m.GetInstanceID() : 0);
+                    }
+                }
+                return h;
             }
         }
 
@@ -725,14 +1237,33 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private static string BuildShapesCacheKey(
             List<int>? guarded,
             List<int>? priority,
+            HashSet<int> mmd,
             HashSet<int>? excluded)
         {
             var gPart = guarded == null ? "ALL" : string.Join(",", guarded);
             var pPart = priority == null ? "" : string.Join(",", priority);
+            var mPart = mmd.Count == 0 ? "" : string.Join(",", mmd.OrderBy(x => x));
             var ePart = excluded == null || excluded.Count == 0
                 ? ""
                 : string.Join(",", excluded.OrderBy(x => x));
-            return $"{gPart}|{pPart}|{ePart}";
+            return $"{gPart}|{pPart}|{mPart}|{ePart}";
+        }
+    }
+
+    internal sealed class FaceProtectionCacheInvalidator : AssetPostprocessor
+    {
+        private static void OnPostprocessAllAssets(
+            string[] importedAssets,
+            string[] deletedAssets,
+            string[] movedAssets,
+            string[] movedFromAssetPaths)
+        {
+            if (importedAssets.Length == 0 && deletedAssets.Length == 0 && movedAssets.Length == 0)
+                return;
+            FaceBlendShapeProtection.ClearCache();
+#if ENABLE_MODULAR_AVATAR
+            FaceSubmeshDetector.ClearCache();
+#endif
         }
     }
 }

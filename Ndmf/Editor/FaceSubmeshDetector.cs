@@ -65,8 +65,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
 
         private sealed class CacheEntry
         {
-            internal int MeshInstanceId;
-            internal int MeshDirtyCount;
+            internal SourceMeshRevision MeshRevision;
             internal int RendererInstanceId;
             internal int RootInstanceId;
             internal int MaterialKey;
@@ -151,8 +150,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             for (var i = Cache.Count - 1; i >= 0; i--)
             {
                 var c = Cache[i];
-                if (c.MeshInstanceId == rev.InstanceId &&
-                    c.MeshDirtyCount == rev.DirtyCount &&
+                if (c.MeshRevision == rev &&
                     c.RendererInstanceId == rendererId &&
                     c.RootInstanceId == rootId &&
                     c.MaterialKey == materialKey &&
@@ -167,8 +165,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (Cache.Count >= MaxCacheEntries) Cache.RemoveAt(0);
             Cache.Add(new CacheEntry
             {
-                MeshInstanceId = rev.InstanceId,
-                MeshDirtyCount = rev.DirtyCount,
+                MeshRevision = rev,
                 RendererInstanceId = rendererId,
                 RootInstanceId = rootId,
                 MaterialKey = materialKey,
