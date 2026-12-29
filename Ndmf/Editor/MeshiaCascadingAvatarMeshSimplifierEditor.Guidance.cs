@@ -606,7 +606,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 }
                 if (entry.Enabled)
                 {
-                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation, renderer, Target.AvoidLayerClipping);
+                    TryGetEffectiveSourceTriangleCount(index, currentAllocations, out _, out var effectiveSourceMesh, out var effectiveSubMeshCounts, verifyContentFingerprint: false);
+                    var hint = DescribeBudgetFloorHints(entry, hasMeasuredCount ? count : -1, hasLooserPeerDeviation, renderer, Target.AvoidLayerClipping, effectiveSourceMesh, effectiveSubMeshCounts);
                     if (!string.IsNullOrEmpty(hint)) text += " " + hint;
                 }
                 if (entry.Fixed) text += Tr(" Fixed for Auto Adjust.");
@@ -963,12 +964,76 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             return Format("Applied {0} — standard: {1} clothing/other.", levelLabel, summary.StandardCount);
         }
 
+        private static string? DescribeProtectedAreasLimiter(
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            Renderer? renderer,
+            Mesh? effectiveSourceMesh,
+            int[]? effectiveSubMeshCounts,
+            out int lockedMaterialTriangles)
+        {
+            lockedMaterialTriangles = 0;
+            if (entry.ProtectedAreas == null || entry.ProtectedAreas.Count == 0) return null;
+            var hasAnyEnabled = false;
+            var hasOtherEnabledMask = false;
+            var hasInvalidMaterialMask = false;
+            HashSet<int>? maskedSlots = null;
+            var mesh = effectiveSourceMesh != null
+                ? effectiveSourceMesh
+                : (renderer != null ? RendererUtility.GetMesh(renderer) : null);
+            for (var i = 0; i < entry.ProtectedAreas.Count; i++)
+            {
+                var mask = entry.ProtectedAreas[i];
+                if (mask == null || !mask.Enabled) continue;
+                hasAnyEnabled = true;
+                if (mask.Kind == DecimationMaskKind.MaterialSlots)
+                {
+                    if (mesh != null)
+                    {
+                        var resolved = DecimationMasks.ResolveMaterialSlotIndices(mesh, mask, out var missingSlots);
+                        if (resolved.Length == 0 || (missingSlots != null && missingSlots.Count > 0))
+                        {
+                            hasInvalidMaterialMask = true;
+                        }
+                        if (resolved.Length > 0)
+                        {
+                            maskedSlots ??= new HashSet<int>();
+                            for (var s = 0; s < resolved.Length; s++) maskedSlots.Add(resolved[s]);
+                        }
+                    }
+                }
+                else
+                {
+                    hasOtherEnabledMask = true;
+                }
+            }
+            if (!hasAnyEnabled) return null;
+            if (!hasInvalidMaterialMask && mesh != null && maskedSlots != null && maskedSlots.Count > 0)
+            {
+                var subCounts = effectiveSubMeshCounts ?? DecimationMasks.GetSubMeshTriangleCounts(mesh);
+                foreach (var s in maskedSlots)
+                {
+                    if (s >= 0 && s < subCounts.Length) lockedMaterialTriangles += subCounts[s];
+                }
+                if (lockedMaterialTriangles > 0)
+                {
+                    return hasOtherEnabledMask
+                        ? Format("Protected areas ({0}/{1} material slots, {2:N0} tris locked + other masks)",
+                            maskedSlots.Count, mesh.subMeshCount, lockedMaterialTriangles)
+                        : Format("Protected areas ({0}/{1} material slots, {2:N0} tris locked)",
+                            maskedSlots.Count, mesh.subMeshCount, lockedMaterialTriangles);
+                }
+            }
+            return Tr("Protected areas");
+        }
+
         internal static string DescribeBudgetFloorHints(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             int measuredOutput,
             bool hasLooserPeerDeviation,
             Renderer? renderer = null,
-            bool avoidLayerClipping = false)
+            bool avoidLayerClipping = false,
+            Mesh? effectiveSourceMesh = null,
+            int[]? effectiveSubMeshCounts = null)
         {
             if (entry == null || !entry.Enabled) return string.Empty;
             var parts = new List<string>();
@@ -981,10 +1046,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             if (measuredOutput >= 0 && measuredOutput > entry.TargetTriangleCount + 1)
             {
                 var limiters = new List<string>();
+                // Protected areas (MaterialSlots, painted, blendshape, bone masks) stay active
+                // even when DisableProtections bypasses geometry/skinning guards.
+                var protectedAreasLimiter = DescribeProtectedAreasLimiter(entry, renderer, effectiveSourceMesh, effectiveSubMeshCounts, out var lockedMaterialTriangles);
+                if (!string.IsNullOrEmpty(protectedAreasLimiter))
+                    limiters.Add(protectedAreasLimiter!);
                 if (!entry.DisableProtections)
                 {
-                    if (entry.ProtectedAreas != null && entry.ProtectedAreas.Any(m => m != null && m.Enabled))
-                        limiters.Add(Tr("Protected areas"));
                     if (isFaQem && (entry.Options.SkinningProtection.PreserveJointTransitions ||
                         entry.Options.SkinningProtection.Policy != SkinningProtectionPolicy.Off))
                         limiters.Add(Tr("Skinning / joint protection"));
@@ -1005,6 +1073,11 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 parts.Add(limiters.Count > 0
                     ? Format("Hit floor (+{0:N0} above target). Active limits: {1}.", excess, string.Join(", ", limiters))
                     : Format("Hit floor (+{0:N0} above target).", excess));
+                if (lockedMaterialTriangles > 0 &&
+                    (lockedMaterialTriangles >= entry.TargetTriangleCount || lockedMaterialTriangles * 2L >= measuredOutput))
+                {
+                    parts.Add(Tr("Review Protected areas to adjust locked material slots if you need more reduction."));
+                }
             }
             else if (hasLooserPeerDeviation && isFaQem && !entry.DisableProtections &&
                 dev > 0f && dev < 0.00075f)

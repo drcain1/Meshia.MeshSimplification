@@ -1439,6 +1439,77 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 CollectionAssert.AreEqual(new[] { 0, 2 }, desc12.FaceSubmeshIndices,
                     "Descriptor indices [1, 2] must invalidate [0, 33] cache entry and protect Sub[2].");
                 CollectionAssert.AreEqual(new[] { 1 }, desc12.NonFaceSubmeshIndices);
+
+                // Assert 6: In-place blendshape delta mutation on a generated mesh invalidates FaceSubmeshDetector
+                // strictly via ContentFingerprint even when MeshRevision is forced equal to the post-mutation revision.
+                detMesh.ClearBlendShapes();
+                for (var si = 0; si < 34; si++)
+                {
+                    // Now Shape_01 moves Sub[1] as well while Shape_02 still moves Sub[2]; counts and names stay identical.
+                    var targetSub = (si == 0 || si == 1 || si == 33) ? 1 : si == 2 ? 2 : 0;
+                    AddPatchBlendShape(detMesh, $"Shape_{si:D2}", dStarts[targetSub], dCounts[targetSub], new Vector3(0f, 0.01f, 0f));
+                }
+                AddPatchBlendShape(detMesh, "SkirtFlip", dStarts[1], dCounts[1], new Vector3(0f, 0.02f, 0f));
+
+                var detCacheField = typeof(FaceSubmeshDetector).GetField("Cache",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                var detCacheList = (System.Collections.IList)detCacheField.GetValue(null)!;
+                Assert.Greater(detCacheList.Count, 0,
+                    "The detector cache must retain its pre-mutation analysis before rewriting MeshRevision.");
+                var postMutDetRev = SourceMeshRevision.Capture(detMesh);
+                for (var ci = 0; ci < detCacheList.Count; ci++)
+                {
+                    detCacheList[ci]!.GetType().GetField("MeshRevision",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                        .SetValue(detCacheList[ci], postMutDetRev);
+                }
+
+                var afterDetMut = FaceSubmeshDetector.Analyze(detCtx, detSmr);
+                CollectionAssert.AreEqual(new[] { 0, 1, 2 }, afterDetMut.FaceSubmeshIndices,
+                    "In-place blendshape delta rewrite on a generated mesh must invalidate FaceSubmeshDetector via ContentFingerprint.");
+
+                // Assert 7: Single-submesh generated face mesh uses fast path (no cache churn / no full blendshape
+                // fingerprinting) and immediately reflects triangle count and blendshape rewrites.
+                var singleRoot = new GameObject("SingleSubmeshFaceFastPath", typeof(nadena.dev.ndmf.runtime.components.NDMFAvatarRoot));
+                var singleHead = new GameObject("Head"); singleHead.transform.SetParent(singleRoot.transform);
+                var singleMesh = BuildMultiSubmeshGrid(new[]
+                {
+                    (6, 6, 0, new Vector3(0f, 1.5f, 0f)), // 72 tris
+                }, out var sStarts, out var sCounts);
+                singleMesh.bindposes = new[] { Matrix4x4.identity };
+                AddPatchBlendShape(singleMesh, "Blink", sStarts[0], sCounts[0], new Vector3(0f, -0.01f, 0f));
+                var singleGo = new GameObject("Body"); singleGo.transform.SetParent(singleRoot.transform);
+                var singleSmr = singleGo.AddComponent<SkinnedMeshRenderer>();
+                singleSmr.sharedMesh = singleMesh;
+                singleSmr.bones = new[] { singleHead.transform };
+                var singleDesc = singleRoot.AddComponent<VRCAvatarDescriptor>();
+                singleDesc.VisemeSkinnedMesh = singleSmr;
+                try
+                {
+                    var singleCtx = new AvatarProtectionPreset.PresetContext(singleRoot);
+                    AssignContextHeadBone(singleCtx, singleHead.transform);
+                    var cacheCountBefore = detCacheList.Count;
+                    var singleBefore = FaceSubmeshDetector.Analyze(singleCtx, singleSmr);
+                    Assert.IsTrue(singleBefore.IsFaceRenderer);
+                    Assert.IsFalse(singleBefore.IsMixedMesh);
+                    CollectionAssert.AreEqual(new[] { 0 }, singleBefore.FaceSubmeshIndices);
+                    Assert.AreEqual(72, singleBefore.FaceTriangleCount);
+                    Assert.AreEqual(cacheCountBefore, detCacheList.Count,
+                        "Single-submesh face fast path must not allocate cache entries or run full content fingerprinting.");
+
+                    singleMesh.ClearBlendShapes();
+                    AddPatchBlendShape(singleMesh, "Blink", sStarts[0], sCounts[0], new Vector3(0f, -0.02f, 0f));
+                    singleMesh.SetTriangles(singleMesh.GetTriangles(0).Take(30 * 3).ToArray(), 0);
+                    var singleAfter = FaceSubmeshDetector.Analyze(singleCtx, singleSmr);
+                    Assert.IsTrue(singleAfter.IsFaceRenderer);
+                    Assert.IsFalse(singleAfter.IsMixedMesh);
+                    Assert.AreEqual(30, singleAfter.FaceTriangleCount);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(singleRoot);
+                    Object.DestroyImmediate(singleMesh);
+                }
             }
             finally
             {

@@ -14,7 +14,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         internal delegate bool CheckCuts(Renderer renderer, Mesh input, ComputeContext? context);
         private static PrepareCuts? prepare;
         private static CheckCuts? checkCuts;
-        private static readonly Dictionary<Renderer, (Mesh source, SourceMeshRevision revision, (ulong H1, ulong H2)? contentFingerprint, int count)> Counts = new();
+        private static readonly Dictionary<Renderer, (Mesh source, SourceMeshRevision revision, (ulong H1, ulong H2)? contentFingerprint, int count, int[] subMeshCounts)> Counts = new();
         internal readonly Mesh Mesh;
         internal readonly bool Changed;
 
@@ -154,21 +154,46 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 MeshSimplifierOptions.Default);
         }
 
+        private static int[] ReadSubMeshTriangleCounts(Mesh mesh)
+        {
+            var counts = new int[mesh.subMeshCount];
+            for (var s = 0; s < counts.Length; s++)
+            {
+                if (mesh.GetTopology(s) == MeshTopology.Triangles)
+                    counts[s] = (int)(mesh.GetIndexCount(s) / 3);
+            }
+            return counts;
+        }
+
         internal static int PreparedTriangleCount(Renderer renderer, Mesh input,
             MeshSimplificationTarget target, MeshSimplifierOptions options,
             (ulong H1, ulong H2)? contentFingerprint = null)
+            => PreparedTriangleCount(renderer, input, target, options, out _, contentFingerprint);
+
+        internal static int PreparedTriangleCount(Renderer renderer, Mesh input,
+            MeshSimplificationTarget target, MeshSimplifierOptions options,
+            out int[] subMeshCounts,
+            (ulong H1, ulong H2)? contentFingerprint = null)
         {
-            if (prepare == null || !Supports(target, options)) return input.GetTriangleCount();
+            if (prepare == null || !Supports(target, options))
+            {
+                subMeshCounts = ReadSubMeshTriangleCounts(input);
+                return input.GetTriangleCount();
+            }
             var revision = SourceMeshRevision.Capture(input);
             if (Counts.TryGetValue(renderer, out var cached) &&
                 cached.source == input &&
                 cached.revision == revision &&
                 (!contentFingerprint.HasValue || cached.contentFingerprint == contentFingerprint))
+            {
+                subMeshCounts = cached.subMeshCounts;
                 return cached.count;
+            }
             PruneDeadCounts();
             using var prepared = Prepare(renderer, input, target, options);
             var count = prepared.Mesh.GetTriangleCount();
-            Counts[renderer] = (input, revision, contentFingerprint, count);
+            subMeshCounts = ReadSubMeshTriangleCounts(prepared.Mesh);
+            Counts[renderer] = (input, revision, contentFingerprint, count, subMeshCounts);
             return count;
         }
 

@@ -464,7 +464,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     message = string.Empty;
                     return false;
                 }
-                owner.ApplyMeshReduction(index, candidate);
+                owner.ApplyMeshReductionCore(index, candidate, expectedMesh.SourceCount);
                 return true;
             }
 
@@ -800,18 +800,30 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         }
 
         private void ApplyMeshReduction(int index, int value)
+            => ApplyMeshReductionCore(index, value, sourceCount: null);
+
+        private void ApplyMeshReductionCore(int index, int value, int? sourceCount)
         {
             // This explicit output-saving action keeps other targets unchanged. Ordinary
             // sliders still rebalance; reserve the allocation change so later edits retain it.
             if (index < 0 || index >= Target.Entries.Count) return;
             var entry = Target.Entries[index];
             var previous = entry.TargetTriangleCount;
-            if (!entry.Enabled || entry.Fixed || value < 1 || value >= previous) return;
+            var effectivePrevious = sourceCount.HasValue ? Math.Min(previous, sourceCount.Value) : previous;
+            if (!entry.Enabled || entry.Fixed || value < 1 || value >= effectivePrevious) return;
+            var rawCount = TryGetOriginalTriangleCount(entry, false, out var originalTriangles)
+                ? originalTriangles
+                : previous;
+            var phantomExcessRemoved = Math.Max(0, Math.Min(rawCount, previous) - effectivePrevious);
+            var allocationSaving = Math.Max(0, effectivePrevious - value);
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(Target, Tr("Apply reduction"));
             Target.Entries[index].TargetTriangleCount = value;
+            var baseReserve = Target.BuildTriangleReserve < 0 && phantomExcessRemoved > 0
+                ? Math.Min(0L, (long)Target.BuildTriangleReserve + phantomExcessRemoved)
+                : (long)Target.BuildTriangleReserve;
             Target.BuildTriangleReserve = (int)Math.Max(int.MinValue, Math.Min(int.MaxValue,
-                (long)Target.BuildTriangleReserve + previous - value));
+                baseReserve + allocationSaving));
             EditorUtility.SetDirty(Target);
             Undo.FlushUndoRecordObjects();
             serializedObject.Update();
@@ -874,7 +886,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             Renderer? renderer,
             int originalCount,
-            Mesh? effectiveSourceMesh = null)
+            Mesh? effectiveSourceMesh = null,
+            int[]? effectiveSubMeshCounts = null)
         {
             if (renderer == null || entry.ProtectedAreas == null || entry.ProtectedAreas.Count == 0)
                 return 0;
@@ -893,7 +906,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             }
             if (maskedSlots == null) return 0;
 
-            var subCounts = DecimationMasks.GetSubMeshTriangleCounts(mesh);
+            var subCounts = effectiveSubMeshCounts ?? DecimationMasks.GetSubMeshTriangleCounts(mesh);
             var maskedTris = 0;
             foreach (var s in maskedSlots)
             {
@@ -908,9 +921,10 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Renderer? renderer,
             AllocationSnapshot snapshot,
             int originalCount,
-            Mesh? effectiveSourceMesh = null)
+            Mesh? effectiveSourceMesh = null,
+            int[]? effectiveSubMeshCounts = null)
         {
-            var floor = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount, effectiveSourceMesh);
+            var floor = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount, effectiveSourceMesh, effectiveSubMeshCounts);
             if (TryGetMatchingProtectionFloorProfile(index, snapshot, out var profile) &&
                 profile.MinimumTarget == 0 && profile.ProtectedFloorCount > 0)
             {
@@ -933,7 +947,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var snapshot = CaptureAllocations();
             var enabledEntry = entries[enabledIndex];
             if (!enabledEntry.Enabled || enabledEntry.Fixed || !enabledEntry.IsValid(target) ||
-                !TryGetEffectiveSourceTriangleCount(enabledIndex, snapshot, out var enabledOriginal, out _) ||
+                !TryGetEffectiveSourceTriangleCount(enabledIndex, snapshot, out var enabledOriginal, out _, out _, verifyContentFingerprint: true) ||
                 enabledOriginal <= 0)
             {
                 AdjustQuality();
@@ -964,12 +978,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     continue;
                 }
 
-                if (!TryGetEffectiveSourceTriangleCount(i, snapshot, out var orig, out var effectiveSourceMesh))
+                if (!TryGetEffectiveSourceTriangleCount(i, snapshot, out var orig, out var effectiveSourceMesh, out var effectiveSubMeshCounts, verifyContentFingerprint: true))
                     continue;
 
                 var renderer = entry.GetTargetRenderer(target);
                 var role = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, renderer, entry);
-                var floor = EstimateEntryProtectedFloor(i, entry, renderer, snapshot, orig, effectiveSourceMesh);
+                var floor = EstimateEntryProtectedFloor(i, entry, renderer, snapshot, orig, effectiveSourceMesh, effectiveSubMeshCounts);
                 if (i == enabledIndex) enabledFloor = floor;
                 var reducible = Math.Max(0, orig - floor);
                 adjustableOriginalTotal += orig;
@@ -1020,17 +1034,14 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private bool AdjustQualityCore(int fixedIndex = -1)
         {
             serializedObject.ApplyModifiedProperties();
-            // Only successful full builds calibrate allocations in either direction.
-            // The requested final budget remains unchanged; preview estimates cannot change it.
-            var targetTotalCount = (int)Math.Min(int.MaxValue, Math.Max(0L,
-                (long)TargetTriangleCountProperty.intValue - Target.BuildTriangleReserve));
-
             var target = Target;
             var entries = target.Entries;
 
             Undo.RecordObject(target, Tr("Adjust Quality"));
 
             var adjustSnap = CaptureAllocations();
+            var allocatedBeforeClamp = GetTotalSimplifiedTriangleCount(false);
+            var clampedAnyOverSource = false;
             var roleContext = AvatarProtectionPreset.CreateContext(target);
             var entryRoles = new AvatarMeshRole[entries.Count];
             var entryOriginal = new int[entries.Count];
@@ -1045,14 +1056,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var isAdjustableEntry = entry.Enabled && !entry.Fixed && i != fixedIndex;
                 int originalCount;
                 Mesh? effectiveSourceMesh = null;
+                int[]? effectiveSubMeshCounts = null;
                 if (isAdjustableEntry)
                 {
-                    if (!TryGetEffectiveSourceTriangleCount(i, adjustSnap, out originalCount, out effectiveSourceMesh)) continue;
+                    if (!TryGetEffectiveSourceTriangleCount(i, adjustSnap, out originalCount, out effectiveSourceMesh, out effectiveSubMeshCounts, verifyContentFingerprint: true)) continue;
                     // Clamp phantom uncut allocations above the available post-cut mesh so they
                     // cannot starve sibling meshes or create phantom headroom.
                     if (entry.TargetTriangleCount > originalCount)
                     {
                         entry.TargetTriangleCount = originalCount;
+                        clampedAnyOverSource = true;
                     }
                 }
                 else
@@ -1062,7 +1075,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 var renderer = entry.GetTargetRenderer(target);
                 entryValid[i] = true;
                 entryOriginal[i] = originalCount;
-                entryMaterialFloor[i] = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount, effectiveSourceMesh);
+                entryMaterialFloor[i] = EstimateMaterialSlotMaskedTriangles(entry, renderer, originalCount, effectiveSourceMesh, effectiveSubMeshCounts);
                 entryRoles[i] = AvatarProtectionPreset.ClassifyBudgetRole(roleContext, renderer, entry);
                 if (entry.AllowBelowProtectionFloor && !entry.DisableProtections &&
                     !entry.Options.AllowUnsafeGeometry && entry.Algorithm == MeshiaCascadingSimplificationAlgorithm.FaQem)
@@ -1070,6 +1083,21 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     anyBelowFloor = true;
                 }
             }
+            // Conservatively reconcile a negative BuildTriangleReserve (capped at 0) by the actual
+            // nominal allocation delta removed when clamping over-source targets, matching WithinBudget
+            // and ApplyMeshReductionCore so legacy phantom reserves cannot overshoot the budget.
+            if (clampedAnyOverSource && target.BuildTriangleReserve < 0)
+            {
+                var clampedExcess = Math.Max(0L, (long)allocatedBeforeClamp - GetTotalSimplifiedTriangleCount(false));
+                if (clampedExcess > 0L)
+                {
+                    target.BuildTriangleReserve = (int)Math.Min(0L, (long)target.BuildTriangleReserve + clampedExcess);
+                }
+            }
+            // Only successful full builds calibrate allocations in either direction.
+            // The requested final budget remains unchanged; preview estimates cannot change it.
+            var targetTotalCount = (int)Math.Min(int.MaxValue, Math.Max(0L,
+                (long)TargetTriangleCountProperty.intValue - target.BuildTriangleReserve));
             if (anyBelowFloor)
             {
                 for (var i = 0; i < entries.Count; i++)
@@ -1282,7 +1310,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                 if (!entry.IsValid(target) || !entry.Enabled || entry.Fixed) continue;
 
                 var entryProperty = entriesProperty.GetArrayElementAtIndex(i);
-                TryGetEffectiveSourceTriangleCount(i, snapshot, out var originalTriangleCount, out _);
+                if (!TryGetEffectiveSourceTriangleCount(i, snapshot, out var originalTriangleCount, out _, out _, verifyContentFingerprint: true)) continue;
                 var targetTriangleCountProperty = entryProperty.FindPropertyRelative(nameof(MeshiaCascadingAvatarMeshSimplifierRendererEntry.TargetTriangleCount));
                 targetTriangleCountProperty.intValue = Mathf.Clamp(
                     (int)(originalTriangleCount * ratio),

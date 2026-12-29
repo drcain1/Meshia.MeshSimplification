@@ -32,7 +32,8 @@ jobs:
           version = sys.argv[1]
           text = pathlib.Path("docs/FORK_DISTRIBUTION.md").read_text(encoding="utf-8")
           m = re.search(rf"^Version `{re.escape(version)}`.*?(?=^Version `|\Z)", text, flags=re.M | re.S)
-          notes = m.group(0).strip() if m else text[:100000].rstrip()
+          notes = (m.group(0) if m else text).strip()
+          notes = notes[:100000].rstrip()
           print(notes)
           print("\n---\nFull release history: `docs/FORK_DISTRIBUTION.md`")
           PY

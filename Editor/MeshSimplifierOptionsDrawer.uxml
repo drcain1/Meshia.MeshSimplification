@@ -18,13 +18,13 @@
     <ui:Foldout text="Skinning Protection" name="SkinningProtectionGroup">
         <ui:Toggle label="Automatically protect deforming meshes" name="SkinningProtectionAuto" tooltip="Protects each mesh using multiple bones, including clothing and custom rigs. Does not require a unique body mesh. Turn this off to choose protection manually." />
         <ui:HelpBox name="LegacyAutomaticProtectionHelp" message-type="Info" text="This saved mesh uses legacy body-only Auto. Toggle Auto off and on to use per-mesh detection, or apply conservative defaults to update all protections." style="display:none" />
-        <ui:Toggle label="Protect joint deformation" name="SkinningProtectionEnabled" tooltip="Manual override. Preserves skin-weight transitions near moving joints at the cost of fewer available collapses." />
+        <ui:Toggle label="Protect skinning weights" name="SkinningProtectionEnabled" tooltip="Manual override for bone-weight guarding (Blender and FA-QEM). Penalizes or blocks merges between vertices with mismatched skin weights using the thresholds below. Separate from FA-QEM's 'Pin Vertices at Joint Bends' option." />
         <uie:PropertyField binding-path="SkinningProtection.Policy" name="SkinningProtectionPolicyField" style="display:none" />
         <!-- Explicit fields keep localized labels when Unity binds the serialized values. -->
         <ui:FloatField label="Protection Strength" tooltip="Weight of the skinning deformation penalty when ranking collapses." binding-path="SkinningProtection.Strength" />
         <ui:FloatField label="Maximum Skin Weight Distance" tooltip="Maximum allowed difference between skin-weight distributions at the collapsed vertices." binding-path="SkinningProtection.MaxWeightDistance" />
         <ui:FloatField label="Maximum Discarded Skin Weight" tooltip="Maximum bone influence weight that may be discarded when merging vertices." binding-path="SkinningProtection.MaxDiscardedWeight" />
-        <ui:HelpBox message-type="Info" text="Experimental. Applies to native Blender-style and FA-QEM decimation when enabled; it does not guarantee pose equivalence." />
+        <ui:HelpBox message-type="Info" text="Experimental. Guards bone-weight blending during Blender-style and FA-QEM decimation (separate from FA-QEM's joint-bend vertex pinning below); does not guarantee pose equivalence." />
     </ui:Foldout>
     <ui:Foldout text="FA-QEM Options" name="FaQemOptionsGroup">
         <ui:Toggle name="ExperimentalUvToggle" label="Preserve texture mapping" tooltip="Helps texture patterns keep their shape as triangles are removed. Experimental: check the shape, shading and movement after changing it." />
@@ -36,7 +36,7 @@
             </ui:VisualElement>
         </ui:VisualElement>
         <ui:Label name="AutomaticJointProtectionHelp" text="Auto also preserves knee, elbow, wrist, and ankle support on mapped humanoid joints where this mesh crosses the bend. Manual joint selection adds protection." style="display: none; white-space: normal;" />
-        <ui:Toggle label="Preserve Vertices Near Joints" name="PreserveJointTransitionsToggle" binding-path="SkinningProtection.PreserveJointTransitions" tooltip="Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection." />
+        <ui:Toggle label="Pin Vertices at Joint Bends" name="PreserveJointTransitionsToggle" binding-path="SkinningProtection.PreserveJointTransitions" tooltip="FA-QEM only. During protected simplification, locks vertices at dominant-bone transitions and their immediate neighbors so bend loops keep their shape. Independent of Skinning Protection's bone-weight thresholds above. Auto can still protect mapped knees, elbows, wrists, and ankles even when this option is off; simplifying below the protection floor can release these locks." />
         <ui:FloatField label="Plane Area Divisor" tooltip="Positive divisor applied to source triangle areas in the plane metric." binding-path="FaQem.PlaneAreaWeight" />
         <ui:FloatField label="Boundary Weight" tooltip="Weight of boundary curvature constraints." binding-path="FaQem.BoundaryWeight" />
         <ui:FloatField label="Normal Weight" tooltip="Weight of tangent planes derived from the original normals." binding-path="FaQem.NormalWeight" />

@@ -201,6 +201,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private bool disposed;
 
         internal Mesh? SourceMesh => disposed ? null : ownedSource;
+        internal int[]? SourceSubMeshCounts { get; }
         internal SourceVertexRanges CutOverlapVertexRanges { get; }
         internal bool CutPrepared { get; }
         internal bool AllowsProtectedFloorFitting { get; }
@@ -224,10 +225,12 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             int rendererInstanceId = 0, int sourceMeshInstanceId = 0, string? rendererReferencePath = null,
             SourceMeshRevision sourceMeshRevision = default, (ulong H1, ulong H2)? sourceMeshFingerprint = null,
             bool enforcesProtectionFloor = false,
-            Func<Task<FaQemCountProfile>>? measureRelaxedProfileAsync = null)
+            Func<Task<FaQemCountProfile>>? measureRelaxedProfileAsync = null,
+            int[]? sourceSubMeshCounts = null)
         {
             Index = index;
             SourceCount = sourceCount;
+            SourceSubMeshCounts = sourceSubMeshCounts;
             this.evaluate = evaluate;
             this.evaluateAsync = evaluateAsync;
             this.ownedSource = ownedSource;

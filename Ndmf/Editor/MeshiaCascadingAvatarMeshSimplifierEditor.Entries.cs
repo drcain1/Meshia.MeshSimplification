@@ -938,55 +938,95 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             MeshiaCascadingAvatarMeshSimplifier container,
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             out int count,
+            out int[]? subMeshCounts,
             (ulong H1, ulong H2)? contentFingerprint = null)
         {
             count = -1;
+            subMeshCounts = null;
             if (entry.GetTargetRenderer(container) is not { } renderer || RendererUtility.GetMesh(renderer) is not { } source)
                 return false;
             count = CutMeshPreparation.PreparedTriangleCount(renderer, source,
-                entry.CreateTarget(source.GetTriangleCount()), entry.Options, contentFingerprint);
+                entry.CreateTarget(source.GetTriangleCount()), entry.Options, out subMeshCounts, contentFingerprint);
             return true;
         }
+
+        private static bool TryGetAvailableTriangleCount(
+            MeshiaCascadingAvatarMeshSimplifier container,
+            MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
+            out int count,
+            (ulong H1, ulong H2)? contentFingerprint = null)
+            => TryGetAvailableTriangleCount(container, entry, out count, out _, contentFingerprint);
 
         private bool TryGetAvailableTriangleCount(
             MeshiaCascadingAvatarMeshSimplifierRendererEntry entry,
             out int count,
             (ulong H1, ulong H2)? contentFingerprint = null)
-            => TryGetAvailableTriangleCount(Target, entry, out count, contentFingerprint);
+            => TryGetAvailableTriangleCount(Target, entry, out count, out _, contentFingerprint);
 
         private bool TryGetEffectiveSourceTriangleCount(
             int index,
             AllocationSnapshot current,
             out int count,
-            out Mesh? sourceMesh)
+            out Mesh? sourceMesh,
+            out int[]? subMeshCounts,
+            bool verifyContentFingerprint = false)
         {
             count = -1;
             sourceMesh = null;
+            subMeshCounts = null;
             if (index < 0 || index >= Target.Entries.Count) return false;
             var entry = Target.Entries[index];
+            var renderer = entry.GetTargetRenderer(Target);
+            var rawMesh = renderer != null ? RendererUtility.GetMesh(renderer) : null;
+            if (renderer == null || rawMesh == null) return false;
+
+            (ulong H1, ulong H2)? precomputedFingerprint = verifyContentFingerprint
+                ? SourceMeshRevision.ComputeContentFingerprint(rawMesh)
+                : null;
+
             if (entry.Enabled)
             {
-                if (TryGetExistingEditableMesh(index, current, out var response))
+                // 1. Exact current build measurement first (matches TryGetExistingEditableMesh / QueueOutputEdit
+                //    precedence; Settings already covers AvatarState, options, and cut support).
+                if (HasMeasuredInputs(current.Settings) &&
+                    TryGetOriginalIndexBuildMesh(index, out var exactBuildMesh, verifyContentFingerprint, precomputedFingerprint))
                 {
-                    count = response.SourceCount;
-                    sourceMesh = response.SourceMesh;
+                    count = exactBuildMesh.SourceCount;
+                    sourceMesh = exactBuildMesh.SourceMesh;
+                    subMeshCounts = exactBuildMesh.SourceSubMeshCounts ??
+                        (sourceMesh != null ? DecimationMasks.GetSubMeshTriangleCounts(sourceMesh) : null);
                     return true;
                 }
+
+                // 2. Live NDMF preview measurement (independently tracks hierarchy/cutter invalidation
+                //    and publishes prepared per-submesh counts without retaining the preview mesh).
+                if (MeshiaCascadingAvatarMeshSimplifierPreview.TryGetSliderMeasurement(
+                        Target, index, out var previewResponse, verifyContentFingerprint, precomputedFingerprint))
+                {
+                    count = previewResponse.SourceCount;
+                    sourceMesh = previewResponse.SourceMesh;
+                    subMeshCounts = previewResponse.SourceSubMeshCounts ??
+                        (sourceMesh != null ? DecimationMasks.GetSubMeshTriangleCounts(sourceMesh) : null);
+                    return true;
+                }
+
+                // 3. Cross-option build reuse (e.g. after switching presets) only when AvatarState,
+                //    external revision, identity/content, and CutPrepared support all still match.
                 if (measuredMeshes != null &&
                     !measuredMeshes.HasStaleSourceContent &&
                     !string.IsNullOrEmpty(measuredMeshes.AvatarState) &&
                     measuredMeshes.AvatarState == current.AvatarState &&
-                    HasCurrentBuildMesh(index, out var buildMesh) &&
-                    entry.GetTargetRenderer(Target) is { } renderer &&
-                    RendererUtility.GetMesh(renderer) is { } rawMesh &&
+                    HasCurrentBuildMesh(index, out var buildMesh, verifyContentFingerprint, precomputedFingerprint) &&
                     buildMesh.CutPrepared == CutMeshPreparation.Supports(entry.CreateTarget(rawMesh.GetTriangleCount()), entry.Options))
                 {
                     count = buildMesh.SourceCount;
                     sourceMesh = buildMesh.SourceMesh;
+                    subMeshCounts = buildMesh.SourceSubMeshCounts ??
+                        (sourceMesh != null ? DecimationMasks.GetSubMeshTriangleCounts(sourceMesh) : null);
                     return true;
                 }
             }
-            return TryGetAvailableTriangleCount(entry, out count);
+            return TryGetAvailableTriangleCount(Target, entry, out count, out subMeshCounts, precomputedFingerprint);
         }
 
         private void RefreshSourceTriangleCount(TemplateContainer row, int index, AllocationSnapshot current)
@@ -994,7 +1034,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var entry = Target.Entries[index];
             // Use the same validated input stage as output editing and budget adjustment.
             // An unvalidated proxy count can belong to another pipeline stage or an obsolete preview node.
-            var known = TryGetEffectiveSourceTriangleCount(index, current, out var maximum, out _);
+            var known = TryGetEffectiveSourceTriangleCount(index, current, out var maximum, out _, out _, verifyContentFingerprint: false);
             var original = row.Q<IntegerField>("OriginalTriangleCountField");
             var unknown = row.Q<TextField>("UnknownOriginalTriangleCountField");
             var slider = row.Q<SliderInt>("TargetTriangleCountSlider");

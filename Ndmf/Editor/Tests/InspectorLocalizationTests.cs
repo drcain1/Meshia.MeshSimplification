@@ -1382,7 +1382,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     AssertOption<float>(root, "SkinningProtection.Strength", "Protection Strength", "保護の強さ", language);
                     AssertOption<float>(root, "SkinningProtection.MaxWeightDistance", "Maximum Skin Weight Distance", "ボーンウェイト差の上限", language);
                     AssertOption<float>(root, "SkinningProtection.MaxDiscardedWeight", "Maximum Discarded Skin Weight", "破棄するボーンウェイトの上限", language);
-                    AssertOption<bool>(root, "SkinningProtection.PreserveJointTransitions", "Preserve Vertices Near Joints", "関節付近の頂点を保持", language);
+                    AssertOption<bool>(root, "SkinningProtection.PreserveJointTransitions", "Pin Vertices at Joint Bends", "関節の曲げ部分の頂点を固定", language);
+                    Assert.AreEqual(language == "ja" ? "スキニングウェイトを保護" : "Protect skinning weights",
+                        root.Q<Toggle>("SkinningProtectionEnabled").label);
+                    StringAssert.Contains(language == "ja" ? "関節の曲げ部分の頂点を固定" : "Pin Vertices at Joint Bends",
+                        root.Q<Toggle>("SkinningProtectionEnabled").tooltip);
+                    StringAssert.Contains(language == "ja" ? "FA-QEM専用" : "FA-QEM only",
+                        root.Q<Toggle>("PreserveJointTransitionsToggle").tooltip);
+                    StringAssert.Contains(language == "ja" ? "保護下限を下回る軽量化" : "below the protection floor",
+                        root.Q<Toggle>("PreserveJointTransitionsToggle").tooltip);
                     AssertOption<bool>(root, "FaQem.UseInverseAreaWeighting", "Use Inverse Area Weighting", "面積の逆数による重み付け", language);
                     AssertOption<bool>(root, "FaQem.PreserveAttributeSeams", "Lock Coincident Split Vertices", "同じ位置にある分離頂点の固定", language);
                     Assert.AreEqual(language == "ja" ? "テクスチャの歪みを抑える" : "Preserve texture mapping", root.Q<Toggle>("ExperimentalUvToggle").label);

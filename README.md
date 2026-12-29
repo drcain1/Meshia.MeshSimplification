@@ -138,7 +138,7 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 - **Pose-aware joint simplification** (under **Advanced options**; enabled by default for new components) samples representative bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers, and FA-QEM also accounts for non-zero rest blendshapes active on the renderer.
 - **Preserve Hair Strands** (enabled automatically on detected hair meshes under all presets) combines multi-view visibility, local strand width, PhysBone/DynamicBone swing poses, and strand-break deferral so occluded inner locks simplify before thin visible bangs, ahoge, braids, and strand tips.
 - **Manual below-floor reduction** lets you push an individual protected FA-QEM slider below its protection floor using staged fallback relaxation (marked with an amber **!** and a one-click **Restore to protection floor** option in the marker popup), while Auto Adjust always stops at the protection floor.
-- **Protect joint deformation** limits changes to skin weights. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Preserve Vertices Near Joints** and **Joint Protection Bones** let you retain additional joint support, including fingers.
+- **Protect skinning weights** limits changes to bone weights across collapses. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Pin Vertices at Joint Bends** and **Joint Protection Bones** let you lock additional joint bend loops, including fingers.
 - **Non-Read/Write meshes** are supported automatically in the Unity Editor and NDMF pipeline without requiring `Read/Write Enabled` on imported FBX assets.
 
 Tighter protection can leave more triangles than requested. Give a sensitive mesh more of the budget and reduce another one instead. Check moving poses: an acceptable resting shape does not prove that a knee, elbow, or expression will deform well.
@@ -297,7 +297,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 - **ポーズ考慮の関節軽量化**（**詳細設定**内、新規コンポーネントでは既定オン）は、肘・膝・手首・股関節・指などを曲げた代表的なヒューマノイドポーズを参照して FA-QEM の辺の折りたたみを誘導します。また、レンダラー上で有効になっている 0 以外のブレンドシェイプ形状も自動で考慮します。
 - **髪の毛束を保持（Preserve Hair Strands）**（検出された髪メッシュでは全プリセットで自動有効）は、多視点の可視性・毛束幅・PhysBone/DynamicBone の揺れポーズ・細束の断絶回避を組み合わせ、内側に隠れた髪から優先して軽量化し、前髪やアホ毛・毛先のシルエットを保ちます。
 - **保護下限を下回る手動削減** では、保護付きの FA-QEM メッシュをスライダーで保護下限より下へ手動調整できます（段階的な緩和を適用し、黄橙色の **!** とポップアップ内の **保護下限へ戻す** で1クリック復帰できます。自動調整は保護下限で停止します）。
-- **関節を動かしたときの形状を保護** は、ボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節付近の頂点を保持** と **関節を保護するボーン** で、指などの保護を追加できます。
+- **スキニングウェイトを保護** は、頂点統合時のボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節の曲げ部分の頂点を固定** と **関節を保護するボーン** で、指などの曲げ部分の保護を追加できます。
 - **Read/Write 無効メッシュ** も、Unity エディターおよび NDMF ビルド上で FBX の `Read/Write` をオンにすることなく自動で処理できます。
 
 保護を強めると、指定した数より多くの三角形が残る場合があります。崩れやすいメッシュには多めに配分し、別のメッシュで削減量を確保してください。静止状態で問題なくても、膝・肘・表情を動かした状態で確認が必要です。

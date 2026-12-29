@@ -81,14 +81,14 @@ msgstr "FA-QEM設定"
 msgid "Skinning Protection"
 msgstr "ボーンによる変形の保護"
 
-msgid "Protect joint deformation"
-msgstr "関節を動かしたときの形状を保護"
+msgid "Protect skinning weights"
+msgstr "スキニングウェイトを保護"
 
-msgid "Manual override. Preserves skin-weight transitions near moving joints at the cost of fewer available collapses."
-msgstr "手動設定です。関節付近のボーンウェイトの違いを保ち、関節を動かしたときの形状の崩れを抑えます。削減できるポリゴン数が少なくなる場合があります。"
+msgid "Manual override for bone-weight guarding (Blender and FA-QEM). Penalizes or blocks merges between vertices with mismatched skin weights using the thresholds below. Separate from FA-QEM's 'Pin Vertices at Joint Bends' option."
+msgstr "ボーンウェイト保護の手動設定（Blender方式・FA-QEM対応）。下のしきい値を使い、ボーンウェイトが大きく異なる頂点同士の統合を抑制します。FA-QEMの「関節の曲げ部分の頂点を固定」とは別の保護です。"
 
-msgid "Experimental. Applies to native Blender-style and FA-QEM decimation when enabled; it does not guarantee pose equivalence."
-msgstr "実験的機能です。有効にすると、Blender方式とFA-QEMによる軽量化に適用されます。ポーズの完全な一致を保証するものではありません。"
+msgid "Experimental. Guards bone-weight blending during Blender-style and FA-QEM decimation (separate from FA-QEM's joint-bend vertex pinning below); does not guarantee pose equivalence."
+msgstr "実験的機能です。有効にすると、Blender方式とFA-QEMの軽量化中にボーンウェイトの変化を抑えます（下のFA-QEM「関節の曲げ部分の頂点を固定」とは別の保護です）。ポーズの完全な一致を保証するものではありません。"
 
 msgid "Protection Strength"
 msgstr "保護の強さ"
@@ -537,8 +537,8 @@ msgstr "右小指（中間）"
 msgid "RightLittleDistal"
 msgstr "右小指（先端）"
 
-msgid "Preserve Vertices Near Joints"
-msgstr "関節付近の頂点を保持"
+msgid "Pin Vertices at Joint Bends"
+msgstr "関節の曲げ部分の頂点を固定"
 
 msgid "Joint Protection Bones"
 msgstr "関節を保護するボーン"
@@ -972,8 +972,8 @@ msgstr "プリセット「強」を適用"
 msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Also enables FA-QEM face meshes with experimental facial blendshape protection (and rebalances when Auto Adjust is on). Check shapes, blinks, visemes, and clothing edges after applying. Keeps algorithms, locks, and other exclusions. Supports Undo."
 msgstr "衣装や保護マスク適用済みメッシュの非保護部分の削減量を最大化しつつ、マスクなしの顔・素体・手・髪には厳しめの上限を維持します。また、実験的な顔のブレンドシェイプ保護を有効にした状態でFA-QEMの顔メッシュを有効化します（自動調整オン時は自動再配分）。適用後は形状・まばたき・リップシンク・衣装の端を確認してください。アルゴリズム・固定・その他の対象外設定を維持します。元に戻せます。"
 
-msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection."
-msgstr "最も強いボーンの影響が切り替わる頂点と隣接頂点を保持し、関節を曲げた際の形状を保護します。削減できる三角形数が制限される場合があります。自動設定は対応する膝・肘・手首・足首を別途保護します。手動選択のみを使う場合は自動設定をオフにしてください。"
+msgid "FA-QEM only. During protected simplification, locks vertices at dominant-bone transitions and their immediate neighbors so bend loops keep their shape. Independent of Skinning Protection's bone-weight thresholds above. Auto can still protect mapped knees, elbows, wrists, and ankles even when this option is off; simplifying below the protection floor can release these locks."
+msgstr "FA-QEM専用です。保護付きの軽量化では、最も強く影響するボーンが切り替わる頂点とその隣接頂点を固定し、関節を曲げたときのエッジループを保ちます。上の「ボーンによる変形の保護」のウェイトしきい値とは別に動作します。この設定がオフでも、自動設定により対応する膝・肘・手首・足首が保護される場合があります。保護下限を下回る軽量化では、固定が解除される場合があります。"
 
 msgid "Auto also preserves knee, elbow, wrist, and ankle support on mapped humanoid joints where this mesh crosses the bend. Manual joint selection adds protection."
 msgstr "自動設定では、対応するヒューマノイドの膝・肘・手首・足首をメッシュがまたぐ場合、曲げ部分の頂点も保持します。手動のボーン選択で保護を追加できます。"
@@ -1193,6 +1193,15 @@ msgstr "メッシュをMeshiaに追加"
 
 msgid "Protected areas"
 msgstr "保護する領域"
+
+msgid "Protected areas ({0}/{1} material slots, {2:N0} tris locked)"
+msgstr "保護する領域（マテリアルスロット {0}/{1}、{2:N0} 三角形を固定）"
+
+msgid "Protected areas ({0}/{1} material slots, {2:N0} tris locked + other masks)"
+msgstr "保護する領域（マテリアルスロット {0}/{1}、{2:N0} 三角形を固定＋他のマスク）"
+
+msgid "Review Protected areas to adjust locked material slots if you need more reduction."
+msgstr "さらに削減が必要な場合は、「保護する領域」で固定中のマテリアルスロットを見直してください。"
 
 msgid "Skinning / joint protection"
 msgstr "スキニング・関節保護"

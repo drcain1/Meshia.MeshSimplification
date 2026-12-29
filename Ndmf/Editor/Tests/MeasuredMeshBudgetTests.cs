@@ -4725,10 +4725,15 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
             Assert.IsTrue(plan.Targets.TryGetValue(1, out var siblingPlanned));
             Assert.Greater(siblingPlanned, 7500, "Sibling must not absorb the cut mesh's share of Tier 1 reduction.");
 
-            // FindReductionAsync on an over-source target must search below SourceCount cleanly.
-            var found = MeasuredMeshBudget.FindReductionAsync(body, 15553, 2000, () => true).GetAwaiter().GetResult();
-            Assert.Less(found, 9455);
-            Assert.GreaterOrEqual(body.Measure(found), 7455);
+            // FindReductionAsync on a non-profile mesh with a huge over-source target (1,000,000 vs SourceCount 9,455)
+            // must bound its search to SourceCount; an unbounded 8-attempt search would exhaust all attempts above 9,455.
+            using var nonProfileOverSource = new MeasuredMeshResponse(
+                0, 9455, 1000000, 9455,
+                n => Math.Min(9455, Math.Max(0, n)),
+                evaluateAsync: n => Task.FromResult(Math.Min(9455, Math.Max(0, n))));
+            var exactFound = MeasuredMeshBudget.FindReductionAsync(nonProfileOverSource, 1000000, 2000, () => true).GetAwaiter().GetResult();
+            Assert.AreEqual(7455, exactFound,
+                "Non-profile FindReductionAsync must bound its upper search endpoint to SourceCount to reach exact saving within 8 probes.");
 
             // FindReductionAsync on a completely flat/locked over-source mesh must return current (no fake saving).
             using var lockedBody = new MeasuredMeshResponse(
@@ -4737,6 +4742,16 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 evaluateAsync: _ => Task.FromResult(9455));
             var noOp = MeasuredMeshBudget.FindReductionAsync(lockedBody, 15553, 2000, () => true).GetAwaiter().GetResult();
             Assert.AreEqual(15553, noOp, "Zero-saving FindReductionAsync must return current unchanged.");
+
+            // Zero-source mesh produces no reduction plan and leaves FindReductionAsync unchanged.
+            using var zeroSource = new MeasuredMeshResponse(
+                0, 0, 500, 0,
+                _ => 0,
+                evaluateAsync: _ => Task.FromResult(0));
+            var zeroPlan = MeasuredMeshBudget.PlanDetailed(new[] { zeroSource }, new[] { 500 }, -100);
+            Assert.AreEqual(0, zeroPlan.Targets.Count);
+            Assert.AreEqual(0L, zeroPlan.PlannedFinalDelta);
+            Assert.AreEqual(500, MeasuredMeshBudget.FindReductionAsync(zeroSource, 500, 100, () => true).GetAwaiter().GetResult());
         }
 
         [Test]
@@ -4856,8 +4871,34 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     "AdjustQuality increase must cap CutBody at its 120 post-cut SourceCount.");
                 Assert.AreEqual(400, component.Entries[0].TargetTriangleCount + component.Entries[1].TargetTriangleCount);
 
-                // 3. Changing FA-QEM options (like Extreme preset) keeps build SourceCount 120 without flickering to uncut/partial,
-                //    while toggling sibling visibility (changing AvatarState) invalidates that cached SourceCount.
+                // 3a. Toggling sibling visibility (GameObject.SetActive AND Renderer.enabled) with UNCHANGED entry
+                //     options must invalidate build SourceCount immediately, and toggling back restores reuse.
+                SeedCutBuild(100, 100, 150, 150, 250);
+                inspector.serializedObject.Update();
+                goB.SetActive(false);
+                var snapAfterGoToggle = captureAllocations.Invoke(inspector, null);
+                var goToggleArgs = new object[] { 0, snapAfterGoToggle, 0, null, null, false };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, goToggleArgs));
+                Assert.AreEqual(338, (int)goToggleArgs[2],
+                    "GameObject.SetActive change with unchanged entry options must not bypass AvatarState via IsBuildEntryUnchanged.");
+                goB.SetActive(true);
+
+                rendererB.enabled = false;
+                var snapAfterRenToggle = captureAllocations.Invoke(inspector, null);
+                var renToggleArgs = new object[] { 0, snapAfterRenToggle, 0, null, null, false };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, renToggleArgs));
+                Assert.AreEqual(338, (int)renToggleArgs[2],
+                    "Renderer.enabled change with unchanged entry options must not reuse stale build SourceCount.");
+                rendererB.enabled = true;
+
+                var snapAfterRestore = captureAllocations.Invoke(inspector, null);
+                var restoreArgs = new object[] { 0, snapAfterRestore, 0, null, null, false };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, restoreArgs));
+                Assert.AreEqual(120, (int)restoreArgs[2],
+                    "Restoring sibling visibility must restore validated build SourceCount reuse.");
+
+                // 3b. Changing FA-QEM options (like Extreme preset) keeps build SourceCount 120 when AvatarState and CutPrepared match,
+                //     while switching algorithm away from FA-QEM (CutPrepared = false) drops build SourceCount reuse.
                 var opts = component.Entries[0].Options;
                 var fa = opts.FaQem.Effective;
                 fa.MaxSurfaceDeviation = 0.0025f;
@@ -4865,18 +4906,96 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 component.Entries[0].Options = opts;
                 inspector.serializedObject.Update();
                 var snapAfterPreset = captureAllocations.Invoke(inspector, null);
-                var effArgs = new object[] { 0, snapAfterPreset, 0, null };
+                var effArgs = new object[] { 0, snapAfterPreset, 0, null, null, false };
                 Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, effArgs));
                 Assert.AreEqual(120, (int)effArgs[2],
                     "Option-only changes (e.g. Extreme preset) must retain validated build SourceCount when AvatarState and CutPrepared match.");
 
-                goB.SetActive(false);
-                var snapAfterToggle = captureAllocations.Invoke(inspector, null);
-                var toggleArgs = new object[] { 0, snapAfterToggle, 0, null };
-                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, toggleArgs));
-                Assert.AreEqual(338, (int)toggleArgs[2],
-                    "Visibility changes that alter AvatarState must not reuse stale build SourceCount.");
-                goB.SetActive(true);
+                component.Entries[0].Algorithm = MeshiaCascadingSimplificationAlgorithm.BlenderDecimate;
+                inspector.serializedObject.Update();
+                var snapAfterAlgo = captureAllocations.Invoke(inspector, null);
+                var algoArgs = new object[] { 0, snapAfterAlgo, 0, null, null, false };
+                Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, algoArgs));
+                Assert.AreEqual(338, (int)algoArgs[2],
+                    "Disabling CutMeshPreparation support must not reuse a CutPrepared=true build SourceCount.");
+                component.Entries[0].Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem;
+                inspector.serializedObject.Update();
+
+                // 3c. Silent in-place mesh mutation before AdjustQuality must invalidate BOTH measuredMeshes and CutMeshPreparation caches.
+                EditorUtility.ClearDirty(meshA);
+                SeedCutBuild(200, 120, 200, 200, 320);
+                var cutMutatorCount = 120;
+                CutMeshPreparation.Register((r, input, _) =>
+                {
+                    if (r != rendererA) return null;
+                    var cut = Object.Instantiate(input);
+                    cut.hideFlags = HideFlags.HideAndDontSave;
+                    cut.SetTriangles(input.triangles.Take(cutMutatorCount * 3).ToArray(), 0);
+                    return cut;
+                }, (r, _, __) => r == rendererA);
+                // Populate CutMeshPreparation cache at 120 before silent mutation.
+                CutMeshPreparation.PreparedTriangleCount(rendererA, meshA, component.Entries[0].CreateTarget(338), component.Entries[0].Options);
+                var revBeforeSilent = SourceMeshRevision.Capture(meshA);
+                var vertsA = meshA.vertices;
+                vertsA[7 * 14 + 7] += new Vector3(0.01f, 0.01f, 0f);
+                meshA.vertices = vertsA;
+                EditorUtility.ClearDirty(meshA);
+                Assert.AreEqual(revBeforeSilent, SourceMeshRevision.Capture(meshA));
+                cutMutatorCount = 220;
+                component.TargetTriangleCount = 420;
+                component.BuildTriangleReserve = 0;
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.Greater(component.Entries[0].TargetTriangleCount, 120,
+                    "AdjustQuality must run strict fingerprint validation and detect silent mutations instead of clamping to stale 120.");
+                // Restore meshA vertices and clear custom callback before next subtests.
+                vertsA[7 * 14 + 7] -= new Vector3(0.01f, 0.01f, 0f);
+                meshA.vertices = vertsA;
+                EditorUtility.ClearDirty(meshA);
+                CutMeshPreparation.Register(savedPrepare, savedCheck);
+
+                // 3d. Isolated silent mutation with measuredMeshes == null and ONLY CutMeshPreparation cache populated
+                //     must still recompute via precomputedFingerprint propagated from AdjustQuality.
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, null);
+                var isolatedCutCalls = 0;
+                cutMutatorCount = 120;
+                CutMeshPreparation.Invalidate();
+                CutMeshPreparation.Register((r, input, _) =>
+                {
+                    if (r != rendererA) return null;
+                    isolatedCutCalls++;
+                    var cut = Object.Instantiate(input);
+                    cut.hideFlags = HideFlags.HideAndDontSave;
+                    cut.SetTriangles(input.triangles.Take(cutMutatorCount * 3).ToArray(), 0);
+                    return cut;
+                }, (r, _, __) => r == rendererA);
+                EditorUtility.ClearDirty(meshA);
+                var fpBeforeIsolated = SourceMeshRevision.ComputeContentFingerprint(meshA);
+                Assert.AreEqual(120, CutMeshPreparation.PreparedTriangleCount(
+                    rendererA, meshA, component.Entries[0].CreateTarget(338), component.Entries[0].Options, fpBeforeIsolated));
+                Assert.AreEqual(1, isolatedCutCalls);
+                var revBeforeIsolated = SourceMeshRevision.Capture(meshA);
+                vertsA = meshA.vertices;
+                vertsA[6 * 14 + 6] += new Vector3(0.01f, -0.01f, 0f);
+                meshA.vertices = vertsA;
+                EditorUtility.ClearDirty(meshA);
+                Assert.AreEqual(revBeforeIsolated, SourceMeshRevision.Capture(meshA));
+                cutMutatorCount = 220;
+                component.Entries[0].TargetTriangleCount = 200;
+                component.Entries[1].TargetTriangleCount = 200;
+                component.TargetTriangleCount = 420;
+                component.BuildTriangleReserve = 0;
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.AreEqual(2, isolatedCutCalls,
+                    "AdjustQuality must pass precomputedFingerprint directly into CutMeshPreparation fallback when measuredMeshes is null.");
+                Assert.Greater(component.Entries[0].TargetTriangleCount, 120,
+                    "Recomputed 220-triangle post-cut source must not be clamped to stale cached 120.");
+                vertsA[6 * 14 + 6] -= new Vector3(0.01f, -0.01f, 0f);
+                meshA.vertices = vertsA;
+                EditorUtility.ClearDirty(meshA);
+                CutMeshPreparation.Register(savedPrepare, savedCheck);
 
                 // 4. ApplyAnalyzedBudgetCorrection in Increase mode (under budget) must clamp over-source CutBody (240 -> 120)
                 //    instead of keeping 240 and writing BuildTriangleReserve = -120.
@@ -4894,7 +5013,37 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 Assert.GreaterOrEqual(component.BuildTriangleReserve, -2,
                     "BuildTriangleReserve must not absorb 120 phantom cut triangles as negative boost.");
 
-                // 5. Without measuredMeshes (Preview OFF, fresh component), AdjustQuality uses CutMeshPreparation count (160).
+                // 4b. Manual ApplyMeshReductionCore on an over-source target (10000 vs SourceCount 1000 -> 980) must reserve 20, not 9020,
+                //     and when a legacy negative reserve (-120) exists alongside over-source target 280 (source 160), reducing to 140
+                //     reconciles the 120 phantom excess and preserves the 20 saving (+20) across a subsequent AdjustQuality.
+                component.Entries[0].TargetTriangleCount = 10000;
+                component.BuildTriangleReserve = 0;
+                inspector.serializedObject.Update();
+                var applyManualCore = type.GetMethod("ApplyMeshReductionCore", Inst);
+                applyManualCore.Invoke(inspector, new object[] { 0, 980, (int?)1000 });
+                Assert.AreEqual(980, component.Entries[0].TargetTriangleCount);
+                Assert.AreEqual(20, component.BuildTriangleReserve,
+                    "Manual reduction on an over-source cut mesh must only reserve effective savings (sourceCount - value), not phantom uncut excess.");
+
+                component.TargetTriangleCount = 400;
+                component.BuildTriangleReserve = -120;
+                component.Entries[0].TargetTriangleCount = 280;
+                component.Entries[1].TargetTriangleCount = 240;
+                inspector.serializedObject.Update();
+                applyManualCore.Invoke(inspector, new object[] { 0, 140, (int?)160 });
+                Assert.AreEqual(140, component.Entries[0].TargetTriangleCount);
+                Assert.AreEqual(20, component.BuildTriangleReserve,
+                    "Manual reduction removing over-source excess under a legacy negative reserve must reconcile the phantom excess and retain the 20-triangle saving.");
+                ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                type.GetField("measuredMeshes", Inst).SetValue(inspector, null);
+                inspector.serializedObject.Update();
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.AreEqual(140, component.Entries[0].TargetTriangleCount);
+                Assert.AreEqual(240, component.Entries[1].TargetTriangleCount,
+                    "Subsequent AdjustQuality must keep the 20-triangle saving instead of restoring phantom headroom.");
+
+                // 5. Without measuredMeshes (Preview OFF, fresh component), AdjustQuality uses CutMeshPreparation count (160)
+                //    AND reconciles a legacy negative reserve across inspector reopen without overshooting the budget.
                 ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
                 type.GetField("measuredMeshes", Inst).SetValue(inspector, null);
                 CutMeshPreparation.Register((r, input, _) =>
@@ -4906,6 +5055,25 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     return cut;
                 }, (r, _, __) => r == rendererA);
 
+                component.TargetTriangleCount = 400;
+                component.BuildTriangleReserve = -120;
+                component.Entries[0].TargetTriangleCount = 280; // 120 above effective 160
+                component.Entries[1].TargetTriangleCount = 240; // effective total = 160 + 240 = 400
+                Object.DestroyImmediate(inspector);
+                inspector = UnityEditor.Editor.CreateEditor(component);
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var beforeLegacyAdjust = EditorJsonUtility.ToJson(component);
+                adjustQuality.Invoke(inspector, new object[] { -1 });
+                Assert.AreEqual(160, component.Entries[0].TargetTriangleCount);
+                Assert.AreEqual(240, component.Entries[1].TargetTriangleCount,
+                    "Reconciling legacy negative reserve on over-source clamp must not overshoot budget by inflating siblings.");
+                Assert.AreEqual(0, component.BuildTriangleReserve);
+                Undo.FlushUndoRecordObjects();
+                Undo.PerformUndo();
+                Assert.AreEqual(beforeLegacyAdjust, EditorJsonUtility.ToJson(component));
+
+                // Standard AdjustQuality reduction without measuredMeshes uses CutMeshPreparation count (160).
                 component.BuildTriangleReserve = 0;
                 component.TargetTriangleCount = 350;
                 component.Entries[0].TargetTriangleCount = 338;
@@ -4916,13 +5084,183 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                     "Without build/preview measurements, AdjustQuality must use CutMeshPreparation count (160), not raw 338.");
                 Assert.AreEqual(350, component.Entries[0].TargetTriangleCount + component.Entries[1].TargetTriangleCount);
 
-                // 6. Reset button also uses CutMeshPreparation count (160) instead of raw 338.
+                // 6. Reset button from a deliberately dirty pre-state uses CutMeshPreparation count (160), computes exact
+                //    proportional allocations (112 and 237 for 350 / (160+338)), resets flags/reserve, and supports 1-step Undo.
+                component.TargetTriangleCount = 350;
+                component.BuildTriangleReserve = 25;
+                component.Entries[0].TargetTriangleCount = 338;
+                component.Entries[0].Fixed = true;
+                component.Entries[0].AllowBelowProtectionFloor = true;
+                component.Entries[1].TargetTriangleCount = 50;
+                inspector.serializedObject.Update();
+                Undo.FlushUndoRecordObjects();
+                Undo.IncrementCurrentGroup();
+                var beforeResetJson = EditorJsonUtility.ToJson(component);
                 var resetButton = inspector.CreateInspectorGUI().Q<Button>("ResetButton");
                 typeof(Clickable).GetMethod("SimulateSingleClick", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(resetButton.clickable, new object[] { null, 0 });
-                Assert.Less(component.Entries[0].TargetTriangleCount, 160,
-                    "Reset must allocate CutBody from its 160 cut-prepared triangles, not raw 338.");
+                Assert.AreEqual(112, component.Entries[0].TargetTriangleCount,
+                    "Reset must allocate floor(160 * 350 / 498) = 112 from cut-prepared count.");
+                Assert.AreEqual(237, component.Entries[1].TargetTriangleCount,
+                    "Reset must allocate floor(338 * 350 / 498) = 237.");
+                Assert.IsFalse(component.Entries[0].Fixed);
+                Assert.IsFalse(component.Entries[0].AllowBelowProtectionFloor);
                 Assert.AreEqual(0, component.BuildTriangleReserve);
+                Undo.PerformUndo();
+                Assert.AreEqual(beforeResetJson, EditorJsonUtility.ToJson(component),
+                    "Single Undo after Reset must restore targets, flags, and reserve.");
+
+                // 7. Protected MaterialSlot heavily cut by CutMeshPreparation must use post-cut per-submesh counts (50, NOT raw 800).
+                var twoSubMesh = new Mesh
+                {
+                    vertices = new[]
+                    {
+                        Vector3.zero, Vector3.right, Vector3.up,
+                        Vector3.forward, Vector3.forward + Vector3.right, Vector3.forward + Vector3.up,
+                    },
+                    subMeshCount = 2,
+                };
+                var slot0Tris = new List<int>(800 * 3);
+                for (var t = 0; t < 800; t++) { slot0Tris.Add(0); slot0Tris.Add(1); slot0Tris.Add(2); }
+                var slot1Tris = new List<int>(200 * 3);
+                for (var t = 0; t < 200; t++) { slot1Tris.Add(3); slot1Tris.Add(4); slot1Tris.Add(5); }
+                twoSubMesh.SetTriangles(slot0Tris, 0);
+                twoSubMesh.SetTriangles(slot1Tris, 1);
+                var savedMeshA = goA.GetComponent<MeshFilter>().sharedMesh;
+                try
+                {
+                    goA.GetComponent<MeshFilter>().sharedMesh = twoSubMesh;
+                    CutMeshPreparation.Invalidate();
+                    CutMeshPreparation.Register((r, input, _) =>
+                    {
+                        if (r != rendererA) return null;
+                        var cut = Object.Instantiate(input);
+                        cut.hideFlags = HideFlags.HideAndDontSave;
+                        // Cut protected Slot 0 from 800 -> 50 tris; keep unprotected Slot 1 at 200 tris (total 250).
+                        cut.SetTriangles(input.GetTriangles(0).Take(50 * 3).ToArray(), 0);
+                        cut.SetTriangles(input.GetTriangles(1), 1);
+                        return cut;
+                    }, (r, _, __) => r == rendererA);
+
+                    component.Entries[0].Fixed = false;
+                    component.Entries[0].AllowBelowProtectionFloor = false;
+                    component.Entries[0].ProtectedAreas.Clear();
+                    component.Entries[0].ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new List<int> { 0 },
+                    });
+                    component.Entries[0].TargetTriangleCount = 250;
+                    component.Entries[1].TargetTriangleCount = 338;
+                    component.TargetTriangleCount = 300;
+                    component.BuildTriangleReserve = 0;
+                    inspector.serializedObject.Update();
+                    adjustQuality.Invoke(inspector, new object[] { -1 });
+                    Assert.Less(component.Entries[0].TargetTriangleCount, 250,
+                        "With protected Slot 0 cut 800 -> 50 and unprotected Slot 1 at 200, CutBody must remain reducible below 250.");
+                    Assert.GreaterOrEqual(component.Entries[0].TargetTriangleCount, 50,
+                        "CutBody must still respect its 50-triangle post-cut MaterialSlots floor.");
+
+                    // Force total budget down to 50 to prove the exact 50-triangle post-cut floor is enforced (not ignored, not raw 250).
+                    component.Entries[0].TargetTriangleCount = 250;
+                    component.Entries[1].TargetTriangleCount = 338;
+                    component.TargetTriangleCount = 50;
+                    component.BuildTriangleReserve = 0;
+                    inspector.serializedObject.Update();
+                    adjustQuality.Invoke(inspector, new object[] { -1 });
+                    Assert.AreEqual(50, component.Entries[0].TargetTriangleCount,
+                        "Forcing budget to 50 must land CutBody at its exact 50-triangle post-cut MaterialSlots floor.");
+                    Assert.AreEqual(0, component.Entries[1].TargetTriangleCount);
+
+                    // 8. Live preview measurement with SourceSubMeshCounts ([50, 200]) and null SourceMesh enforces the exact
+                    //    50-triangle post-cut floor AND respects exact-current-build precedence over preview when both are valid.
+                    var prevType = typeof(Editor.Preview.MeshiaCascadingAvatarMeshSimplifierPreview);
+                    var sliderMapField = prevType.GetField("SliderMeasurements", BindingFlags.Static | BindingFlags.NonPublic);
+                    var sliderMap = (System.Collections.IDictionary)sliderMapField.GetValue(null);
+                    var sliderCtor = prevType.GetNestedType("SliderMeasurement", BindingFlags.NonPublic)
+                        .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)[0];
+                    preview.SetWithoutNotify(true);
+                    var prevResp = new MeasuredMeshResponse(
+                        0, 250, 250, 250,
+                        n => Math.Min(250, Math.Max(0, n)),
+                        ownedSource: null,
+                        rendererInstanceId: rendererA.GetInstanceID(),
+                        sourceMeshInstanceId: twoSubMesh.GetInstanceID(),
+                        rendererReferencePath: component.Entries[0].RendererObjectReference.referencePath,
+                        sourceMeshRevision: SourceMeshRevision.Capture(twoSubMesh),
+                        sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(twoSubMesh),
+                        sourceSubMeshCounts: new[] { 50, 200 });
+                    var sliderKey = (component, 0);
+                    var prevEntry = (IDisposable)sliderCtor.Invoke(new object[] { sliderKey, rendererA, new object(), prevResp, (Func<bool>)(() => true) });
+                    sliderMap[sliderKey] = prevEntry;
+                    try
+                    {
+                        CutMeshPreparation.Register(savedPrepare, savedCheck);
+                        component.Entries[0].TargetTriangleCount = 250;
+                        component.Entries[1].TargetTriangleCount = 338;
+                        component.TargetTriangleCount = 50;
+                        component.BuildTriangleReserve = 0;
+                        inspector.serializedObject.Update();
+                        adjustQuality.Invoke(inspector, new object[] { -1 });
+                        Assert.AreEqual(50, component.Entries[0].TargetTriangleCount,
+                            "Live preview measurement without owned SourceMesh must still enforce exact 50-triangle post-cut floor via SourceSubMeshCounts.");
+                        Assert.AreEqual(0, component.Entries[1].TargetTriangleCount);
+
+                        // Simultaneous valid exact build (SourceCount=120) and live preview (SourceCount=250):
+                        // exact build must take precedence to stay aligned with QueueOutputEdit and displayed build output.
+                        var snapBoth = captureAllocations.Invoke(inspector, null);
+                        var entrySettingsBoth = (string[])snapBoth.GetType().GetField("EntrySettings").GetValue(snapBoth);
+                        var avatarStateBoth = (string)snapBoth.GetType().GetField("AvatarState", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(snapBoth);
+                        var setBoth = new MeasuredMeshSet
+                        {
+                            Settings = (string)snapBoth.GetType().GetField("Settings").GetValue(snapBoth),
+                            AvatarState = avatarStateBoth,
+                            InputRevision = (int)type.GetField("meshInputRevision", Stat).GetValue(null),
+                            ExternalInputRevision = (int)type.GetField("externalInputRevision", Stat).GetValue(null),
+                            EntrySettings = entrySettingsBoth,
+                            EntryRendererIds = new[] { rendererA.GetInstanceID(), rendererB.GetInstanceID() },
+                            EntryRendererPaths = new[]
+                            {
+                                component.Entries[0].RendererObjectReference.referencePath ?? string.Empty,
+                                component.Entries[1].RendererObjectReference.referencePath ?? string.Empty,
+                            },
+                        };
+                        var buildRespBoth = new MeasuredMeshResponse(
+                            0, 120, 50, 50,
+                            n => Math.Min(120, Math.Max(0, n)),
+                            cutPrepared: true,
+                            rendererInstanceId: rendererA.GetInstanceID(),
+                            sourceMeshInstanceId: twoSubMesh.GetInstanceID(),
+                            rendererReferencePath: component.Entries[0].RendererObjectReference.referencePath,
+                            sourceMeshRevision: SourceMeshRevision.Capture(twoSubMesh),
+                            sourceMeshFingerprint: SourceMeshRevision.ComputeContentFingerprint(twoSubMesh),
+                            sourceSubMeshCounts: new[] { 40, 80 });
+                        setBoth.Meshes[0] = buildRespBoth;
+                        setBoth.ByRendererId[rendererA.GetInstanceID()] = (buildRespBoth, entrySettingsBoth[0]);
+                        ((MeasuredMeshSet)type.GetField("measuredMeshes", Inst).GetValue(inspector))?.Dispose();
+                        type.GetField("measuredMeshes", Inst).SetValue(inspector, setBoth);
+
+                        var bothArgs = new object[] { 0, snapBoth, 0, null, null, false };
+                        Assert.IsTrue((bool)tryGetEffective.Invoke(inspector, bothArgs));
+                        Assert.AreEqual(120, (int)bothArgs[2],
+                            "Exact current build must take precedence over live preview when both are valid.");
+                        CollectionAssert.AreEqual(new[] { 40, 80 }, (int[])bothArgs[4]);
+                    }
+                    finally
+                    {
+                        prevEntry.Dispose();
+                        preview.SetWithoutNotify(false);
+                    }
+                }
+                finally
+                {
+                    component.Entries[0].Fixed = false;
+                    component.Entries[0].AllowBelowProtectionFloor = false;
+                    component.Entries[0].ProtectedAreas.Clear();
+                    goA.GetComponent<MeshFilter>().sharedMesh = savedMeshA;
+                    Object.DestroyImmediate(twoSubMesh);
+                }
             }
             finally
             {

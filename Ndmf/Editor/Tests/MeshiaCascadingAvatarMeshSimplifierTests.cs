@@ -189,6 +189,143 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Tests
                 entry.Options.FaQem.MaxSurfaceDeviation = 0.002f;
                 Assert.AreEqual(string.Empty,
                     MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(entry, 1000, hasLooserPeerDeviation: true));
+
+                // Multi-submesh MaterialSlots mask locking a large share of triangles surfaces slot/triangle
+                // counts and an actionable review hint, even when DisableProtections is true (EN + JA).
+                var multiGo = new GameObject("MultiSubmeshFloorHint");
+                var multiMesh = new Mesh
+                {
+                    vertices = new[]
+                    {
+                        Vector3.zero, Vector3.right, Vector3.up,
+                        Vector3.forward, Vector3.forward + Vector3.right, Vector3.forward + Vector3.up,
+                    },
+                    subMeshCount = 2,
+                };
+                multiMesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 1, 0, 1, 2, 0, 2, 1 }, 0); // 4 tris in slot 0
+                multiMesh.SetTriangles(new[] { 3, 4, 5, 3, 5, 4 }, 1); // 2 tris in slot 1
+                try
+                {
+                    multiGo.AddComponent<MeshFilter>().sharedMesh = multiMesh;
+                    var multiRenderer = multiGo.AddComponent<MeshRenderer>();
+                    var maskedEntry = new MeshiaCascadingAvatarMeshSimplifierRendererEntry(multiRenderer)
+                    {
+                        Enabled = true,
+                        DisableProtections = true,
+                        Algorithm = MeshiaCascadingSimplificationAlgorithm.FaQem,
+                        TargetTriangleCount = 3,
+                    };
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int> { 0 },
+                    });
+
+                    MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                    var enMaskedHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Protected areas (1/2 material slots, 4 tris locked)", enMaskedHint);
+                    StringAssert.Contains("Review Protected areas to adjust locked material slots", enMaskedHint);
+
+                    // Duplicate enabled MaterialSlots sharing slot 0 + disabled mask on slot 1 must count slot 0 once.
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int> { 0 },
+                    });
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = false,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int> { 1 },
+                    });
+                    var enDedupHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Protected areas (1/2 material slots, 4 tris locked)", enDedupHint);
+
+                    // Below target and below half of measured output: show slot/tri count without review sentence.
+                    maskedEntry.TargetTriangleCount = 10;
+                    var enBelowHalfHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 12, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Protected areas (1/2 material slots, 4 tris locked)", enBelowHalfHint);
+                    StringAssert.DoesNotContain("Review Protected areas", enBelowHalfHint);
+
+                    // JA material-only hint (without "+ other masks").
+                    maskedEntry.TargetTriangleCount = 3;
+                    MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "ja";
+                    var jaMaterialOnlyHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("保護する領域（マテリアルスロット 1/2、4 三角形を固定）", jaMaterialOnlyHint);
+                    StringAssert.DoesNotContain("＋他のマスク", jaMaterialOnlyHint);
+
+                    // Effective post-cut submesh counts override raw submesh counts.
+                    MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                    var enEffectiveSubCountsHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer, effectiveSubMeshCounts: new[] { 2, 2 });
+                    StringAssert.Contains("Protected areas (1/2 material slots, 2 tris locked)", enEffectiveSubCountsHint);
+
+                    // Adding another enabled mask kind notes "+ other masks".
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.BlendShape,
+                        BlendShapeMode = BlendShapeProtectionMode.All,
+                    });
+                    var enCombinedHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Protected areas (1/2 material slots, 4 tris locked + other masks)", enCombinedHint);
+
+                    MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "ja";
+                    var jaCombinedHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("保護する領域（マテリアルスロット 1/2、4 三角形を固定＋他のマスク）", jaCombinedHint);
+                    StringAssert.Contains("保護する領域", jaCombinedHint);
+                    StringAssert.Contains("マテリアルスロットを見直してください", jaCombinedHint);
+
+                    // Missing material slot (e.g. [0, 5] on a 2-submesh mesh) must fall back to generic
+                    // "Protected areas" and suppress misleading locked triangle counts & review guidance.
+                    MeshiaKai.MeshSimplification.Editor.Localization.LocalizationProvider.CurrentLocale = "en";
+                    maskedEntry.ProtectedAreas.Clear();
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int> { 0, 5 },
+                    });
+                    var enInvalidSlotHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Active limits: Protected areas.", enInvalidSlotHint);
+                    StringAssert.DoesNotContain("tris locked", enInvalidSlotHint);
+                    StringAssert.DoesNotContain("Review Protected areas", enInvalidSlotHint);
+
+                    // A valid mask alongside an empty enabled MaterialSlots mask must also suppress numerical guidance
+                    // because DecimationMasks evaluation rejects empty MaterialSlots entries.
+                    maskedEntry.ProtectedAreas.Clear();
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int> { 0 },
+                    });
+                    maskedEntry.ProtectedAreas.Add(new DecimationMask
+                    {
+                        Enabled = true,
+                        Kind = DecimationMaskKind.MaterialSlots,
+                        MaterialSlotIndices = new System.Collections.Generic.List<int>(),
+                    });
+                    var enEmptyMaskHint = MeshiaCascadingAvatarMeshSimplifierEditor.DescribeBudgetFloorHints(
+                        maskedEntry, 5, hasLooserPeerDeviation: false, multiRenderer);
+                    StringAssert.Contains("Active limits: Protected areas.", enEmptyMaskHint);
+                    StringAssert.DoesNotContain("tris locked", enEmptyMaskHint);
+                    StringAssert.DoesNotContain("Review Protected areas", enEmptyMaskHint);
+                }
+                finally
+                {
+                    Object.DestroyImmediate(multiGo);
+                    Object.DestroyImmediate(multiMesh);
+                }
             }
             finally
             {

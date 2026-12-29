@@ -86,14 +86,14 @@ msgstr "FA-QEM Options"
 msgid "Skinning Protection"
 msgstr "Skinning Protection"
 
-msgid "Protect joint deformation"
-msgstr "Protect joint deformation"
+msgid "Protect skinning weights"
+msgstr "Protect skinning weights"
 
-msgid "Manual override. Preserves skin-weight transitions near moving joints at the cost of fewer available collapses."
-msgstr "Manual override. Preserves skin-weight transitions near moving joints at the cost of fewer available collapses."
+msgid "Manual override for bone-weight guarding (Blender and FA-QEM). Penalizes or blocks merges between vertices with mismatched skin weights using the thresholds below. Separate from FA-QEM's 'Pin Vertices at Joint Bends' option."
+msgstr "Manual override for bone-weight guarding (Blender and FA-QEM). Penalizes or blocks merges between vertices with mismatched skin weights using the thresholds below. Separate from FA-QEM's 'Pin Vertices at Joint Bends' option."
 
-msgid "Experimental. Applies to native Blender-style and FA-QEM decimation when enabled; it does not guarantee pose equivalence."
-msgstr "Experimental. Applies to native Blender-style and FA-QEM decimation when enabled; it does not guarantee pose equivalence."
+msgid "Experimental. Guards bone-weight blending during Blender-style and FA-QEM decimation (separate from FA-QEM's joint-bend vertex pinning below); does not guarantee pose equivalence."
+msgstr "Experimental. Guards bone-weight blending during Blender-style and FA-QEM decimation (separate from FA-QEM's joint-bend vertex pinning below); does not guarantee pose equivalence."
 
 msgid "Protection Strength"
 msgstr "Protection Strength"
@@ -542,8 +542,8 @@ msgstr "RightLittleIntermediate"
 msgid "RightLittleDistal"
 msgstr "RightLittleDistal"
 
-msgid "Preserve Vertices Near Joints"
-msgstr "Preserve Vertices Near Joints"
+msgid "Pin Vertices at Joint Bends"
+msgstr "Pin Vertices at Joint Bends"
 
 msgid "Joint Protection Bones"
 msgstr "Joint Protection Bones"
@@ -977,8 +977,8 @@ msgstr "Apply Extreme Preset"
 msgid "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Also enables FA-QEM face meshes with experimental facial blendshape protection (and rebalances when Auto Adjust is on). Check shapes, blinks, visemes, and clothing edges after applying. Keeps algorithms, locks, and other exclusions. Supports Undo."
 msgstr "Allow the most reduction on clothing and unlocked regions of masked meshes while keeping tighter limits on unmasked face, body, hands, and hair. Also enables FA-QEM face meshes with experimental facial blendshape protection (and rebalances when Auto Adjust is on). Check shapes, blinks, visemes, and clothing edges after applying. Keeps algorithms, locks, and other exclusions. Supports Undo."
 
-msgid "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection."
-msgstr "Preserves vertices where the strongest bone influence changes, plus their immediate neighbors, to help retain shape when joints bend. This can limit triangle reduction. Auto can independently preserve mapped knees, elbows, wrists, and ankles; turn Auto off to use only your manual selection."
+msgid "FA-QEM only. During protected simplification, locks vertices at dominant-bone transitions and their immediate neighbors so bend loops keep their shape. Independent of Skinning Protection's bone-weight thresholds above. Auto can still protect mapped knees, elbows, wrists, and ankles even when this option is off; simplifying below the protection floor can release these locks."
+msgstr "FA-QEM only. During protected simplification, locks vertices at dominant-bone transitions and their immediate neighbors so bend loops keep their shape. Independent of Skinning Protection's bone-weight thresholds above. Auto can still protect mapped knees, elbows, wrists, and ankles even when this option is off; simplifying below the protection floor can release these locks."
 
 msgid "Auto also preserves knee, elbow, wrist, and ankle support on mapped humanoid joints where this mesh crosses the bend. Manual joint selection adds protection."
 msgstr "Auto also preserves knee, elbow, wrist, and ankle support on mapped humanoid joints where this mesh crosses the bend. Manual joint selection adds protection."
@@ -1198,6 +1198,15 @@ msgstr "Add mesh to Meshia"
 
 msgid "Protected areas"
 msgstr "Protected areas"
+
+msgid "Protected areas ({0}/{1} material slots, {2:N0} tris locked)"
+msgstr "Protected areas ({0}/{1} material slots, {2:N0} tris locked)"
+
+msgid "Protected areas ({0}/{1} material slots, {2:N0} tris locked + other masks)"
+msgstr "Protected areas ({0}/{1} material slots, {2:N0} tris locked + other masks)"
+
+msgid "Review Protected areas to adjust locked material slots if you need more reduction."
+msgstr "Review Protected areas to adjust locked material slots if you need more reduction."
 
 msgid "Skinning / joint protection"
 msgstr "Skinning / joint protection"

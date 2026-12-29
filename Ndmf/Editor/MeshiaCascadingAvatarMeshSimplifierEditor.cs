@@ -1334,13 +1334,13 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                     }
                     else
                     {
-                        if (!TryGetEffectiveSourceTriangleCount(i, resetSnapshot, out var triangles, out var effectiveSourceMesh))
+                        if (!TryGetEffectiveSourceTriangleCount(i, resetSnapshot, out var triangles, out var effectiveSourceMesh, out var effectiveSubMeshCounts, verifyContentFingerprint: true))
                             continue;
                         validByEntry[i] = true;
                         availableByEntry[i] = triangles;
                         originalTriangleCount += triangles;
                         var maskedFloor = EstimateMaterialSlotMaskedTriangles(
-                            entry, entry.GetTargetRenderer(Target), triangles, effectiveSourceMesh);
+                            entry, entry.GetTargetRenderer(Target), triangles, effectiveSourceMesh, effectiveSubMeshCounts);
                         protectedFloorByEntry[i] = maskedFloor;
                         excludedTriangleCount += maskedFloor;
                     }

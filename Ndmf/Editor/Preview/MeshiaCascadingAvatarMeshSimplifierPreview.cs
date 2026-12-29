@@ -141,7 +141,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     current with { TargetTriangleCount = 0, CutBudgetVersion = 0, Fixed = false, ProtectionCycleBackup = default },
                     DecimationMasks.ContentSignature(current.ProtectedAreas));
             }
-            return (owner, profile, measureAsync, source, requested, produced, measureRelaxedAsync) =>
+            return (owner, profile, measureAsync, source, requested, produced, measureRelaxedAsync, sourceSubMeshCounts) =>
             {
                 if (!Current())
                 {
@@ -162,7 +162,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                     sourceMeshRevision: originalRevision,
                     sourceMeshFingerprint: originalFingerprint,
                     enforcesProtectionFloor: !entry.DisableProtections && !entry.Options.AllowUnsafeGeometry,
-                    measureRelaxedProfileAsync: measureRelaxedAsync);
+                    measureRelaxedProfileAsync: measureRelaxedAsync,
+                    sourceSubMeshCounts: sourceSubMeshCounts);
                 var measurement = new SliderMeasurement((component, index), original, owner, response, Current);
                 SliderMeasurements[(component, index)] = measurement;
                 PrunePublicationVersions();

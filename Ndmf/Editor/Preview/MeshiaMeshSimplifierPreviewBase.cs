@@ -377,7 +377,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
         protected virtual bool UsesPoseAwareJointsForRenderer(ComputeContext context, RenderGroup group, Renderer original) => false;
         protected delegate IDisposable? SliderMeasurementPublisher(object owner, FaQemCountProfile? profile,
             Func<Task<FaQemCountProfile>> measureAsync, int sourceCount, int requested, int produced,
-            Func<Task<FaQemCountProfile>>? measureRelaxedAsync);
+            Func<Task<FaQemCountProfile>>? measureRelaxedAsync, int[]? sourceSubMeshCounts);
         protected virtual SliderMeasurementPublisher? CaptureMeasurementPublisher(
             ComputeContext context, RenderGroup group, Renderer original,
             Mesh? originalMesh, SourceMeshRevision originalRevision, (ulong H1, ulong H2)? originalFingerprint) => null;
@@ -786,7 +786,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor.Preview
                             ? () => MeasureRelaxedProfileAsync(index)
                             : null;
                     if (publishers[i]?.Invoke(this, Inputs.CompletedProfile(i, Settings[i]), () => MeasureProfileAsync(index),
-                        inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount, measureRelaxed) is { } measurement)
+                        inputMesh.GetTriangleCount(), (int)Settings[i].Target.Value, simplifiedCount, measureRelaxed,
+                        DecimationMasks.GetSubMeshTriangleCounts(inputMesh)) is { } measurement)
                         measurements.Add(measurement);
                 }
                 PreviewActivity.Finish(renderers, request);

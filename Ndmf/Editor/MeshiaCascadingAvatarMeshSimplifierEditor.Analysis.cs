@@ -246,7 +246,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                         foreach (var index in fitCutBudgetReferences.Keys) Target.Entries[index].CutBudgetVersion = 1;
                         if (hasOverSourceTargets)
                         {
-                            long clampedExcess = 0L;
+                            var allocatedBeforeClamp = GetTotalSimplifiedTriangleCount(false);
                             for (var i = 0; i < Target.Entries.Count; i++)
                             {
                                 var entry = Target.Entries[i];
@@ -256,7 +256,6 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                 {
                                     var previousTarget = entry.TargetTriangleCount;
                                     var clampedTarget = buildMesh.SourceCount;
-                                    clampedExcess += previousTarget - clampedTarget;
                                     entry.TargetTriangleCount = clampedTarget;
                                     if (buildMesh.TryGetOutput(previousTarget, out var previousOutput) &&
                                         !buildMesh.Outputs.ContainsKey(clampedTarget))
@@ -265,6 +264,7 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
                                     }
                                 }
                             }
+                            var clampedExcess = Math.Max(0L, (long)allocatedBeforeClamp - GetTotalSimplifiedTriangleCount(false));
                             if (clampedExcess > 0L && Target.BuildTriangleReserve < 0)
                             {
                                 Target.BuildTriangleReserve = (int)Math.Min(0L, (long)Target.BuildTriangleReserve + clampedExcess);

@@ -66,6 +66,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
         private sealed class CacheEntry
         {
             internal SourceMeshRevision MeshRevision;
+            internal bool HasContentFingerprint;
+            internal MeshContentFingerprint ContentFingerprint;
             internal int RendererInstanceId;
             internal int RootInstanceId;
             internal int MaterialKey;
@@ -120,7 +122,28 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             var subMeshCount = mesh.subMeshCount;
             if (subMeshCount <= 0) return FaceSubmeshAnalysis.NotFace;
 
+            // Single-submesh face renderers can never be mixed; avoid computing full
+            // generated-mesh blendshape fingerprints on every inspector/preset lookup.
+            if (subMeshCount == 1)
+            {
+                var triCount = mesh.vertexCount > 0 && mesh.GetTopology(0) == MeshTopology.Triangles
+                    ? (int)(mesh.GetIndexCount(0) / 3)
+                    : 0;
+                return new FaceSubmeshAnalysis(
+                    isFaceRenderer: true,
+                    isMixedMesh: false,
+                    faceSubmeshIndices: triCount > 0 ? new[] { 0 } : Array.Empty<int>(),
+                    nonFaceSubmeshIndices: Array.Empty<int>(),
+                    faceTriangleCount: triCount,
+                    nonFaceTriangleCount: 0);
+            }
+
             var rev = SourceMeshRevision.Capture(mesh);
+            var hasContentFp = !EditorUtility.IsPersistent(mesh);
+            var contentFp = hasContentFp
+                ? MeshContentFingerprint.ComputeFullOutputFingerprint(
+                    mesh, MeshContentFingerprint.Compute(mesh, useMeshUtility: true))
+                : default;
             var rootId = context.Root != null ? context.Root.GetInstanceID() : 0;
             var rendererId = renderer.GetInstanceID();
             var materialKey = ComputeMaterialKey(renderer);
@@ -133,6 +156,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             {
                 var c = Cache[i];
                 if (c.MeshRevision == rev &&
+                    c.HasContentFingerprint == hasContentFp &&
+                    (!hasContentFp || c.ContentFingerprint == contentFp) &&
                     c.RendererInstanceId == rendererId &&
                     c.RootInstanceId == rootId &&
                     c.MaterialKey == materialKey &&
@@ -149,6 +174,8 @@ namespace MeshiaKai.MeshSimplification.Ndmf.Editor
             Cache.Add(new CacheEntry
             {
                 MeshRevision = rev,
+                HasContentFingerprint = hasContentFp,
+                ContentFingerprint = contentFp,
                 RendererInstanceId = rendererId,
                 RootInstanceId = rootId,
                 MaterialKey = materialKey,
