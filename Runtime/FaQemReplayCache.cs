@@ -113,8 +113,17 @@ namespace MeshiaKai.MeshSimplification
             {
                 unchecked
                 {
-                    h1 = (h1 ^ value) * 1099511628211UL;
-                    h2 = (h2 * 6364136223846793005UL) ^ (value + 0x9E3779B97F4A7C15UL);
+                    // Propagate high bits (including bit 63) into low bits on every word so
+                    // sign-bit flips across pairs of float/uint64 components cannot cancel.
+                    h1 ^= value + 0x9E3779B97F4A7C15UL + (h1 << 6) + (h1 >> 2);
+                    h1 ^= h1 >> 30;
+                    h1 *= 0xBF58476D1CE4E5B9UL;
+                    h1 ^= h1 >> 27;
+
+                    h2 ^= value;
+                    h2 = (h2 << 31) | (h2 >> 33);
+                    h2 *= 0x94D049BB133111EBUL;
+                    h2 ^= h2 >> 31;
                 }
             }
 

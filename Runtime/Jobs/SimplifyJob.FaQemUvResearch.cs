@@ -116,14 +116,15 @@ namespace MeshiaKai.MeshSimplification
                         else if (after < 0d) unfoldedNeg = true;
                     }
                     // Preserve degenerate mappings for joint UV and seam operations.
-                    // Interpolated merges may unfold exactly zero-area faces provided they agree
-                    // with a consistently oriented surviving star; mixed stars retain per-face
-                    // orientation and area checks for all nonzero faces.
+                    // Interpolated merges may unfold exactly zero-area faces only when they agree
+                    // with a consistently oriented surviving star; mixed-orientation mirrored stars
+                    // conservatively reject ambiguous unfolding of zero-area faces.
                     if (policy.PreserveDegenerateMapping && absBefore < 1e-14d && absAfter > 1e-14d) return false;
                 }
             }
             if (!policy.PreserveDegenerateMapping)
             {
+                if (hasPos && hasNeg && (unfoldedPos || unfoldedNeg)) return false;
                 if (hasPos && !hasNeg && unfoldedNeg) return false;
                 if (hasNeg && !hasPos && unfoldedPos) return false;
                 if (!hasPos && !hasNeg && unfoldedPos && unfoldedNeg) return false;
@@ -131,10 +132,58 @@ namespace MeshiaKai.MeshSimplification
             return !policy.RequireStarBounds || (math.all(newUv >= min) && math.all(newUv <= max));
         }
 
-        static double UvSignedArea(float2 a, float2 b, float2 c)
+        internal static double UvSignedArea(float2 a, float2 b, float2 c)
         {
             var ab = (double2)b - a; var ac = (double2)c - a;
-            return ab.x * ac.y - ab.y * ac.x;
+            var p = ab.x * ac.y;
+            var q = ab.y * ac.x;
+            var det = p - q;
+            var scale = math.abs(p) + math.abs(q);
+            if (!math.isfinite(det) || math.abs(det) > 1e-12d * scale) return det;
+            return ExactFloat2SignedArea(a, b, c);
+        }
+
+        static void TwoSum(double a, double b, out double sum, out double err)
+        {
+            sum = a + b;
+            var bVirtual = sum - a;
+            var aVirtual = sum - bVirtual;
+            var bRoundoff = b - bVirtual;
+            var aRoundoff = a - aVirtual;
+            err = aRoundoff + bRoundoff;
+        }
+
+        static unsafe int GrowExpansion(double* e, int elen, double b)
+        {
+            var q = b;
+            var outIdx = 0;
+            for (var i = 0; i < elen; i++)
+            {
+                TwoSum(q, e[i], out q, out var hh);
+                if (hh != 0d) e[outIdx++] = hh;
+            }
+            if (q != 0d || outIdx == 0) e[outIdx++] = q;
+            return outIdx;
+        }
+
+        // Exact 2x2 orientation determinant for finite float2 coordinates: every product of two
+        // finite IEEE-754 floats is exact in double (48-bit product within 53-bit significand and
+        // exponent strictly within [-298, +254]), so a 6-term Shewchuk expansion preserves exact sign.
+        static unsafe double ExactFloat2SignedArea(float2 a, float2 b, float2 c)
+        {
+            if (!math.all(math.isfinite(a)) || !math.all(math.isfinite(b)) || !math.all(math.isfinite(c)))
+                return double.NaN;
+            double* e = stackalloc double[6];
+            e[0] = (double)b.x * (double)c.y;
+            var len = 1;
+            len = GrowExpansion(e, len, -(double)b.y * (double)c.x);
+            len = GrowExpansion(e, len, (double)c.x * (double)a.y);
+            len = GrowExpansion(e, len, -(double)c.y * (double)a.x);
+            len = GrowExpansion(e, len, (double)a.x * (double)b.y);
+            len = GrowExpansion(e, len, -(double)a.y * (double)b.x);
+            var sum = 0d;
+            for (var i = 0; i < len; i++) sum += e[i];
+            return sum != 0d ? sum : e[len - 1];
         }
 
         // UV edits change the tangent basis. Rebuild on the job path so sync,

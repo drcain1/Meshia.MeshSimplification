@@ -778,16 +778,17 @@ namespace MeshiaKai.MeshSimplification
 
                     var canDrainOpenGuards =
                         (openSettings.ExperimentalUvEnabled && VertexTexCoord0Buffer.Length == VertexPositionBuffer.Length) ||
-                        displayed.Active;
+                        displayed.Active ||
+                        openMode.BlendShapeGuard.HasGuardShapes;
                     for (var openPass = 0; openPass < 2 && TriangleCount > targetTriangleCount; openPass++)
                     {
                         var passMode = openMode;
                         if (openPass == 1)
                         {
-                            // Secondary Stage 2b drain: if optional interpolated-UV or displayed-shape
-                            // orientation checks exhausted Stage 2b above target, relax only those two
-                            // guards before falling into Stage 2c (AllowUnsafeGeometry = true) so welded
-                            // seams, rest-pose face orientation, and skinning limits remain protected.
+                            // Secondary Stage 2b drain: if optional interpolated-UV, displayed-shape, or
+                            // facial guard-shape orientation checks exhausted Stage 2b above target, relax
+                            // only those guards before falling into Stage 2c (AllowUnsafeGeometry = true)
+                            // so welded seams, rest-pose face orientation, and skinning limits remain protected.
                             if (!canDrainOpenGuards) break;
                             passMode.SkipInterpolatedUvValidation = true;
                             passMode.SkipDisplayedShapeFlipGuard = true;
@@ -1792,7 +1793,7 @@ namespace MeshiaKai.MeshSimplification
                 if (IsDiscardedVertex(i)) continue;
                 var d = ActiveBlendShapeDeltas[i];
                 if (!math.all(math.isfinite(d))) return false;
-                if (math.lengthsq(d) > 1e-16f) anyNonZero = true;
+                if (math.any(d != 0f)) anyNonZero = true;
                 var p = (double3)VertexPositionBuffer[i] + (double3)d;
                 if (!math.all(math.isfinite(p))) return false;
                 min = math.min(min, p);
@@ -2682,8 +2683,8 @@ namespace MeshiaKai.MeshSimplification
             var validateInterpolatedUv = ShouldValidateInterpolatedUv(settings, in mode);
             var checkFiniteInterpolatedUv = ShouldCheckFiniteInterpolatedUv(settings, in mode);
             var hasBlendShapeEdgeActivity = mode.BlendShapeGuard.HasDeltaGuard &&
-                ((mode.BlendShapeGuard.Masks[edge.x] | mode.BlendShapeGuard.Masks[edge.y]) != 0UL ||
-                 (isPaired && (mode.BlendShapeGuard.Masks[followerA] | mode.BlendShapeGuard.Masks[followerB]) != 0UL));
+                (HasFaQemBlendShapeEdgeActivity(edge.x, edge.y, in mode.BlendShapeGuard) ||
+                 (isPaired && HasFaQemBlendShapeEdgeActivity(followerA, followerB, in mode.BlendShapeGuard)));
             var checkPlacementOnEnqueue = hasEnvelopeCheck || displayed.HasAnyExtraShape || mode.BlendShapeGuard.Active || relaxStage == FaQemRelaxSoft || relaxStage == FaQemRelaxOpenBorders || mode.HairMode;
             var attemptCount = pinToSurvivor ? 1 : (checkPlacementOnEnqueue || validateInterpolatedUv || isPaired || relaxStage == FaQemRelaxHard ? 4 : 1);
             var pairWeight = GetPairImportanceWeight(edge.x, edge.y, in mode);
@@ -2697,6 +2698,8 @@ namespace MeshiaKai.MeshSimplification
                 if (attempt > 0 && math.all(position == optimal)) continue;
                 var world = pinToSurvivor ? VertexPositionBuffer[edge.x] : (float3)(position * scale + center);
                 if (!math.all(math.isfinite(world))) continue;
+                // Score the rounded world position that will actually be validated and written.
+                position = ((double3)world - center) / scale;
                 var cost = EvaluateFaQemGeometryCost(q, position, edge.x, edge.y, world, in displayed);
                 if (!mode.UsePerpendicularBorders && settings.AreaWeight > 0d && !Options.PreserveBorderEdges)
                     cost += settings.AreaWeight * ComputeFaQemAreaCost(edge, position, center, scale, in mode);
@@ -4022,12 +4025,36 @@ namespace MeshiaKai.MeshSimplification
             {
                 return false;
             }
-            if (mode.RelaxStage == FaQemRelaxNone && mode.BlendShapeGuard.HasGuardShapes &&
+            // Guard key facial blendshape orientation across Stage 1 and safe relaxed Stages 2a/2b
+            // (released alongside displayed-shape flip guards during secondary Stage 2b drain and Stage 2c).
+            if (!mode.SkipDisplayedShapeFlipGuard && mode.RelaxStage < FaQemRelaxHard &&
+                mode.BlendShapeGuard.HasGuardShapes &&
                 WillFaQemGuardShapesFlip(candidate.A, candidate.B, candidate.Position, in displayed, in mode.BlendShapeGuard, scale, preserveSurvivorAttributes))
             {
                 return false;
             }
             return true;
+        }
+
+        readonly bool HasFaQemBlendShapeEdgeActivity(int a, int b, in FaQemBlendShapeGuard guard)
+        {
+            if ((guard.Masks[a] | guard.Masks[b]) != 0UL ||
+                guard.RefDrift[a] > 0f || guard.RefDrift[b] > 0f)
+            {
+                return true;
+            }
+            if (!UseBlenderDecimate && Options.UseBarycentricCoordinateInterpolation)
+            {
+                foreach (var ti in VertexContainingTriangles.GetValuesForKey(a))
+                {
+                    if (IsDiscardedTriangle(ti)) continue;
+                    var t = Triangles[ti];
+                    if (!math.any(t == b)) continue;
+                    var c = t.x != a && t.x != b ? t.x : t.y != a && t.y != b ? t.y : t.z;
+                    if (guard.Masks[c] != 0UL || guard.RefDrift[c] > 0f) return true;
+                }
+            }
+            return false;
         }
 
         readonly bool IsFaQemBlendShapeCollapseValid(
@@ -4091,8 +4118,8 @@ namespace MeshiaKai.MeshSimplification
                 var absC = math.abs(wC);
                 var driftC = guard.RefDrift[c];
                 var liveAB = ComputeMaxRefDeltaDiff(a, b, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftA + driftB;
-                var liveAC = absC > 1e-6f ? ComputeMaxRefDeltaDiff(a, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftA + driftC : 0f;
-                var liveBC = absC > 1e-6f ? ComputeMaxRefDeltaDiff(b, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftB + driftC : 0f;
+                var liveAC = absC > 0f ? ComputeMaxRefDeltaDiff(a, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftA + driftC : 0f;
+                var liveBC = absC > 0f ? ComputeMaxRefDeltaDiff(b, c, in guard, float.PositiveInfinity, 0f, 0f, 0f, 0f, 0f, 0f, enforceLimit: false, out _) + driftB + driftC : 0f;
                 var shiftA = absB * liveAB + absC * liveAC;
                 var shiftB = absA * liveAB + absC * liveBC;
                 newClusterError = math.max(errA + shiftA, errB + shiftB);

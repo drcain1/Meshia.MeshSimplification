@@ -702,5 +702,25 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(output);
             }
         }
+
+        [Test]
+        public void UvSignedAreaPreservesExactSignUnderSevereCancellation()
+        {
+            var a = new Unity.Mathematics.float2(1f, 1f);
+            var b = new Unity.Mathematics.float2(0f, 0f);
+            var baseCoord = MathF.Pow(2f, -34f);
+            var step = MathF.Pow(2f, -57f);
+            var cNeg = new Unity.Mathematics.float2(baseCoord, baseCoord + step);
+            var cPos = new Unity.Mathematics.float2(baseCoord + step, baseCoord);
+            var cZero = new Unity.Mathematics.float2(baseCoord, baseCoord);
+
+            Assert.AreNotEqual(cNeg.x, cNeg.y, "Test coordinates must be distinct float values.");
+            Assert.Less(SimplifyJob.UvSignedArea(a, b, cNeg), 0d,
+                "Exact orientation predicate must return negative area instead of canceling to zero.");
+            Assert.Greater(SimplifyJob.UvSignedArea(a, b, cPos), 0d,
+                "Swapping C coordinates must return positive area instead of canceling to zero.");
+            Assert.AreEqual(0d, SimplifyJob.UvSignedArea(a, b, cZero),
+                "Exactly collinear UV coordinates must still return zero.");
+        }
     }
 }

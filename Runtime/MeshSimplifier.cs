@@ -90,6 +90,7 @@ namespace MeshiaKai.MeshSimplification
         float BlendShapeDeltaScale;
         float BlendShapeMaxDeltaDeviation;
         float BlendShapePenaltyStrength;
+        bool FaQemInputsConfigured;
 
         AllocatorManager.AllocatorHandle Allocator;
         const int MaxUvLoopDissolvePasses = 16;
@@ -156,6 +157,7 @@ namespace MeshiaKai.MeshSimplification
 
         void SetFaQemInputs(Mesh source, MeshSimplificationTarget target, FaQemInputs? faQemInputs)
         {
+            FaQemInputsConfigured = true;
             ActiveBlendShapeDeltas.Clear();
             VertexMaxDeviation.Clear();
             VertexImportanceWeights.Clear();
@@ -1128,6 +1130,7 @@ namespace MeshiaKai.MeshSimplification
             BlendShapeDeltaScale = 0f;
             BlendShapeMaxDeltaDeviation = 0f;
             BlendShapePenaltyStrength = 0f;
+            FaQemInputsConfigured = false;
 
             Allocator = allocator;
 
@@ -1156,7 +1159,10 @@ namespace MeshiaKai.MeshSimplification
          /// <param name="dependency">The handle of a job which the new job will depend upon.</param>
          /// <returns>The handle of a new job that will load mesh data from the <paramref name="meshData"/> into this <see cref="MeshSimplifier"/>.</returns>
         public JobHandle ScheduleLoadMeshData(Mesh.MeshData meshData, MeshSimplifierOptions options, NativeBitArray preserveBorderEdgesBoneIndices, JobHandle dependency = default)
-            => ScheduleLoadMeshData(meshData, options, preserveBorderEdgesBoneIndices, true, dependency);
+        {
+            FaQemInputsConfigured = false;
+            return ScheduleLoadMeshData(meshData, options, preserveBorderEdgesBoneIndices, true, dependency);
+        }
 
         // High-level FA-QEM calls know which algorithm follows. The public loader
         // still prepares every structure so callers may switch algorithms later.
@@ -1299,6 +1305,19 @@ namespace MeshiaKai.MeshSimplification
             }.CombineDependencies();
 
         }
+        void ValidateLowLevelScheduleSimplifySupport(MeshSimplificationTarget target)
+        {
+            ValidateFaQemTarget(target, Options);
+            if (target.Kind == MeshSimplificationTargetKind.FaQemTriangleCount &&
+                !Options.AllowUnsafeGeometry &&
+                Options.FaQem.Effective.PreserveFacialBlendShapes &&
+                !FaQemInputsConfigured)
+            {
+                throw new NotSupportedException(
+                    "FaQemOptions.PreserveFacialBlendShapes requires resolved FaQemInputs. Use the high-level MeshSimplifier.Simplify, SimplifyAsync, SimplifyBatch, or SimplifyWithReport APIs instead of low-level ScheduleSimplify.");
+            }
+        }
+
         /// <summary>
         /// Creates and schedules a job that will simplify the mesh data.
         /// </summary>
@@ -1309,10 +1328,11 @@ namespace MeshiaKai.MeshSimplification
         /// <returns>The handle of the new job.</returns>
         /// <remarks>
         /// After you call <see cref="ScheduleLoadMeshData(Mesh.MeshData, MeshSimplifierOptions, JobHandle)"/>, you can call this method repeatedly to incrementally simplify the same mesh data with different targets.
+        /// Auxiliary FA-QEM inputs and <see cref="FaQemOptions.PreserveFacialBlendShapes"/> require resolved mesh blendshape metadata; use the high-level <see cref="Simplify(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh)"/>, <see cref="SimplifyAsync(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh, CancellationToken)"/>, <c>SimplifyBatch</c>, or <see cref="SimplifyWithReport(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh)"/> APIs instead.
         /// </remarks>
         public JobHandle ScheduleSimplify(Mesh.MeshData meshData, NativeList<BlendShapeData> blendShapes, MeshSimplificationTarget target, JobHandle dependency)
         {
-            ValidateFaQemTarget(target, Options);
+            ValidateLowLevelScheduleSimplifySupport(target);
             NativeBitArray preserveBorderEdgesBoneIndices = new(0, Allocator);
             var jobHandle = ScheduleSimplify(meshData, blendShapes, target, preserveBorderEdgesBoneIndices, dependency);
 
@@ -1327,10 +1347,11 @@ namespace MeshiaKai.MeshSimplification
          /// <returns>The handle of the new job.</returns>
          /// <remarks>
          /// After you call <see cref="ScheduleLoadMeshData(Mesh.MeshData, MeshSimplifierOptions, JobHandle)"/>, you can call this method repeatedly to incrementally simplify the same mesh data with different targets.
+         /// Auxiliary FA-QEM inputs and <see cref="FaQemOptions.PreserveFacialBlendShapes"/> require resolved mesh blendshape metadata; use the high-level <see cref="Simplify(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh)"/>, <see cref="SimplifyAsync(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh, CancellationToken)"/>, <c>SimplifyBatch</c>, or <see cref="SimplifyWithReport(Mesh, MeshSimplificationTarget, MeshSimplifierOptions, Mesh)"/> APIs instead.
          /// </remarks>
         public JobHandle ScheduleSimplify(Mesh.MeshData meshData, NativeList<BlendShapeData> blendShapes, MeshSimplificationTarget target, NativeBitArray preserveBorderEdgesBoneIndices, JobHandle dependency)
         {
-            ValidateFaQemTarget(target, Options);
+            ValidateLowLevelScheduleSimplifySupport(target);
             NativeArray<int> uvLoopDiagnostics = new(
                 UvLoopDissolveDiagnostics.Length,
                 Allocator.ToAllocator,

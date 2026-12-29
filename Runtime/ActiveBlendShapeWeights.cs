@@ -423,20 +423,12 @@ namespace MeshiaKai.MeshSimplification
 
             var buffer = GetScratchBuffer(vertexCount);
             var h = 14695981039346656037UL;
-            static void Mix(ref ulong state, ulong value)
-            {
-                unchecked
-                {
-                    state = (state ^ value) * 1099511628211UL;
-                }
-            }
-
-            Mix(ref h, activeHash);
-            Mix(ref h, (ulong)(uint)shapeCount);
+            MixHash(ref h, activeHash);
+            MixHash(ref h, (ulong)(uint)shapeCount);
             for (var s = 0; s < shapeCount; s++)
             {
                 var frameCount = source.GetBlendShapeFrameCount(s);
-                Mix(ref h, (ulong)(uint)frameCount);
+                MixHash(ref h, (ulong)(uint)frameCount);
                 for (var f = 0; f < frameCount; f++)
                 {
                     source.GetBlendShapeFrameVertices(s, f, buffer, null, null);
@@ -466,33 +458,25 @@ namespace MeshiaKai.MeshSimplification
 
             var buffer = GetScratchBuffer(vertexCount);
             var h = 14695981039346656037UL;
-            static void Mix(ref ulong state, ulong value)
-            {
-                unchecked
-                {
-                    state = (state ^ value) * 1099511628211UL;
-                }
-            }
-
-            Mix(ref h, (ulong)(uint)active.entries.Length);
+            MixHash(ref h, (ulong)(uint)active.entries.Length);
             for (var i = 0; i < active.entries.Length; i++)
             {
                 var entry = active.entries[i];
                 if (entry.ShapeIndex >= shapeCount) continue;
-                Mix(ref h, (ulong)(uint)entry.ShapeIndex);
-                Mix(ref h, math.asuint(entry.Weight));
+                MixHash(ref h, (ulong)(uint)entry.ShapeIndex);
+                MixHash(ref h, math.asuint(entry.Weight));
                 ResolveFrameWeights(source, entry.ShapeIndex, entry.Weight, out var f0, out var c0, out var f1, out var c1);
                 if (f0 >= 0 && MathF.Abs(c0) > 1e-7f)
                 {
-                    Mix(ref h, (ulong)(uint)f0);
-                    Mix(ref h, math.asuint(c0));
+                    MixHash(ref h, (ulong)(uint)f0);
+                    MixHash(ref h, math.asuint(c0));
                     source.GetBlendShapeFrameVertices(entry.ShapeIndex, f0, buffer, null, null);
                     HashVectors(ref h, buffer);
                 }
                 if (f1 >= 0 && MathF.Abs(c1) > 1e-7f)
                 {
-                    Mix(ref h, (ulong)(uint)f1);
-                    Mix(ref h, math.asuint(c1));
+                    MixHash(ref h, (ulong)(uint)f1);
+                    MixHash(ref h, math.asuint(c1));
                     source.GetBlendShapeFrameVertices(entry.ShapeIndex, f1, buffer, null, null);
                     HashVectors(ref h, buffer);
                 }
@@ -507,6 +491,19 @@ namespace MeshiaKai.MeshSimplification
             }
         }
 
+        private static void MixHash(ref ulong state, ulong value)
+        {
+            unchecked
+            {
+                // Propagate high bits (including bit 63 sign bits in packed float2 words) into
+                // low bits on every word so mirrored sign flips across pairs of vertices cannot cancel.
+                state ^= value + 0x9E3779B97F4A7C15UL + (state << 6) + (state >> 2);
+                state ^= state >> 30;
+                state *= 0xBF58476D1CE4E5B9UL;
+                state ^= state >> 27;
+            }
+        }
+
         private static void HashVectors(ref ulong state, Vector3[] vectors)
         {
             unchecked
@@ -515,8 +512,8 @@ namespace MeshiaKai.MeshSimplification
                 {
                     var v = vectors[i];
                     var xy = (ulong)math.asuint(v.x) | ((ulong)math.asuint(v.y) << 32);
-                    state = (state ^ xy) * 1099511628211UL;
-                    state = (state ^ math.asuint(v.z)) * 1099511628211UL;
+                    MixHash(ref state, xy);
+                    MixHash(ref state, math.asuint(v.z));
                 }
             }
         }

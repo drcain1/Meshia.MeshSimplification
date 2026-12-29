@@ -483,7 +483,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
   <h2 class="section-title">About Meshia Kai / <span lang="ja">Meshia 改について</span></h2>
   <p>The main additions in Meshia Kai are <strong>FA-QEM</strong> (the default),
   <strong>Blender Decimate</strong>, <strong>UV Loop Dissolve</strong>,
-  <strong>hair-strand, pose-aware joint, and layer-clipping protection</strong>,
+  <strong>hair-strand, facial blendshape, pose-aware joint, and layer-clipping protection</strong>,
+  <strong>safe face &amp; mixed-<code>Body</code> mesh decimation</strong>,
   <strong>per-mesh shape, deformation, and protected-area masks</strong>
   (painted texture, BlendShape, material slots, and bone weights), and
   <strong>automatic triangle-count adjustment based on actual NDMF build measurements</strong>.
@@ -491,7 +492,8 @@ footer{{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:14px;color:var(--mut
   and fit your triangle budget while respecting each mesh's chosen protections.</p>
   <p class="ja" lang="ja">Meshia 改の主な追加機能は、<strong>FA-QEM</strong>（標準）、
   <strong>Blender デシメート</strong>、<strong>UV Loop Dissolve</strong>、
-  <strong>髪の毛束保護・ポーズ考慮の関節軽量化・重ね着貫通防止</strong>、
+  <strong>髪の毛束保護・表情ブレンドシェイプ保護・ポーズ考慮の関節軽量化・重ね着貫通防止</strong>、
+  <strong>顔・複合 <code>Body</code> メッシュの安全な軽量化</strong>、
   <strong>メッシュごとの形状・ボーン変形・保護する領域</strong>（ペイントテクスチャ・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）、
   <strong>NDMF ビルドの実測値に基づく三角形数の自動調整</strong>です。
   既存のテクスチャとマテリアルを維持しながらアバターを軽量化し、

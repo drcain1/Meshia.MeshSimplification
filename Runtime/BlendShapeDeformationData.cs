@@ -59,7 +59,7 @@ namespace MeshiaKai.MeshSimplification
         internal readonly int ShapeCount;
         internal readonly int GuardShapeCount;
 
-        internal bool IsValid => VertexCount > 0 && (ShapeCount > 0 || GuardShapeCount > 0);
+        internal bool IsValid => VertexCount > 0 && (ShapeCount > 0 || GuardShapeCount > 0 || H1 != 0UL || H2 != 0UL);
 
         internal BlendShapeDeformationKey(
             ulong h1,
@@ -133,6 +133,7 @@ namespace MeshiaKai.MeshSimplification
         private readonly int[] guardShapeIndices;
         private readonly float3[] guardShapeDeltas;
         private readonly float guardNoiseSq;
+        private readonly bool hasExpansion;
         private readonly BlendShapeDeformationKey cacheKey;
 
         /// <summary>Number of source mesh vertices addressed by this deformation table.</summary>
@@ -156,8 +157,8 @@ namespace MeshiaKai.MeshSimplification
         /// <summary>Total number of non-zero sparse delta entries.</summary>
         public int EntryCount => entries.Length;
 
-        /// <summary>True when no guarded blendshape deformations are present.</summary>
-        public bool IsEmpty => VertexCount == 0 || (entries.Length == 0 && GuardShapeCount == 0);
+        /// <summary>True when no guarded blendshape deformations or overlay expansion caps are present.</summary>
+        public bool IsEmpty => VertexCount == 0 || (entries.Length == 0 && GuardShapeCount == 0 && !hasExpansion);
 
         internal BlendShapeDeformationKey CacheKey => cacheKey;
 
@@ -205,6 +206,16 @@ namespace MeshiaKai.MeshSimplification
             this.guardShapeIndices = guardShapeIndices;
             this.guardShapeDeltas = guardShapeDeltas;
             this.guardNoiseSq = guardNoiseSq;
+            var anyExpansion = false;
+            for (var i = 0; i < vertexExpansionScales.Length; i++)
+            {
+                if (vertexExpansionScales[i] > ExpansionScaleThreshold)
+                {
+                    anyExpansion = true;
+                    break;
+                }
+            }
+            hasExpansion = anyExpansion;
             cacheKey = ComputeKey(
                 vertexCount, shapeCount, deltaScale, maxDeltaDeviation, penaltyStrength,
                 vertexOffsets, entries, vertexExpansionScales, guardShapeCount, guardShapeIndices, guardShapeDeltas);
@@ -294,7 +305,7 @@ namespace MeshiaKai.MeshSimplification
             Vector3[] vertices;
             int[] edgeA;
             int[] edgeB;
-            float[] edgeRestLen;
+            double[] edgeRestLen;
             float meshDiagonal;
             using (var meshDataArray = MeshDataHelpers.AcquireReadOnlyMeshData(source, useMeshUtility))
             {
@@ -360,7 +371,7 @@ namespace MeshiaKai.MeshSimplification
 
                 edgeA = new int[edgeKeys.Count];
                 edgeB = new int[edgeKeys.Count];
-                edgeRestLen = new float[edgeKeys.Count];
+                edgeRestLen = new double[edgeKeys.Count];
                 var eIdx = 0;
                 foreach (var key in edgeKeys)
                 {
@@ -368,7 +379,12 @@ namespace MeshiaKai.MeshSimplification
                     var b = (int)(key & 0xFFFFFFFFL);
                     edgeA[eIdx] = a;
                     edgeB[eIdx] = b;
-                    edgeRestLen[eIdx] = Vector3.Distance(vertices[a], vertices[b]);
+                    var pa = vertices[a];
+                    var pb = vertices[b];
+                    var rx = (double)pa.x - (double)pb.x;
+                    var ry = (double)pa.y - (double)pb.y;
+                    var rz = (double)pa.z - (double)pb.z;
+                    edgeRestLen[eIdx] = math.sqrt(rx * rx + ry * ry + rz * rz);
                     eIdx++;
                 }
             }
@@ -376,91 +392,141 @@ namespace MeshiaKai.MeshSimplification
             var maxDeltaDeviation = math.max(1e-6f, normalizedMaxDeltaDeviation * meshDiagonal);
             var deltaNoise = math.max(1e-6f, meshDiagonal * 5e-5f);
             var deltaNoiseSq = deltaNoise * deltaNoise;
-            var hashQuantScale = 1.0 / math.max(1e-7, meshDiagonal * 1e-4);
-            var restLenFloor = math.max(1e-6f, meshDiagonal * 1e-6f);
             var guardEdgeThreshold = math.min(maxDeltaDeviation * 0.5f, math.max(1e-6f, meshDiagonal * 0.001f));
             var guardEdgeThresholdSq = guardEdgeThreshold * guardEdgeThreshold;
 
             var deltaBuffer = new Vector3[vertexCount];
+            Vector3[]? compareBuffer = null;
             var uniqueByHash = new Dictionary<(ulong H1, ulong H2), List<int>>();
-            var uniqueFrames = new List<(int ShapeIndex, int FrameIndex, bool IsPriority, int[] NonZeroVerts, float3[] NonZeroDeltas, int3[] QuantizedDeltas, int[] HighDivEdges)>();
+            var uniqueFrames = new List<(int ShapeIndex, int FrameIndex, bool IsPriority, int[] NonZeroVerts, float3[] NonZeroDeltas, int[] HighDivEdges)>();
             var vertexEntryCounts = new int[vertexCount];
             var vertexExpansionScales = new float[vertexCount];
             for (var v = 0; v < vertexCount; v++) vertexExpansionScales[v] = 1f;
+            var anyExpansion = false;
             var maxAbsCoord = 0f;
 
             var edgeCount = edgeA.Length;
             var highDivScratch = new List<int>(Math.Min(edgeCount, 1024));
             var nzVertScratch = new List<int>(Math.Min(vertexCount, 2048));
             var nzDeltaScratch = new List<float3>(Math.Min(vertexCount, 2048));
-            var nzQuantScratch = new List<int3>(Math.Min(vertexCount, 2048));
 
             for (var idx = 0; idx < shapeIndices.Count; idx++)
             {
-                if (uniqueFrames.Count >= ushort.MaxValue) break;
                 var si = shapeIndices[idx];
                 var isPriority = prioritySet != null && prioritySet.Contains(si);
                 var frameCount = source.GetBlendShapeFrameCount(si);
                 for (var fi = 0; fi < frameCount; fi++)
                 {
-                    if (uniqueFrames.Count >= ushort.MaxValue) break;
                     source.GetBlendShapeFrameVertices(si, fi, deltaBuffer, null, null);
 
-                    nzVertScratch.Clear();
-                    nzDeltaScratch.Clear();
-                    nzQuantScratch.Clear();
-                    var h1 = 14695981039346656037UL;
-                    var h2 = 0x9E3779B97F4A7C15UL;
-
+                    // Sanitize non-finite deltas and compute the exact full-frame identity hash BEFORE
+                    // CSR noise filtering so sub-noise differences still distinguish full-precision guard
+                    // frames and tiny rest-shrunk edges record true expansion ratios.
+                    var anyFiniteNonZero = false;
+                    var fh1 = 14695981039346656037UL;
+                    var fh2 = 0x9E3779B97F4A7C15UL;
                     for (var v = 0; v < vertexCount; v++)
                     {
                         var d = deltaBuffer[v];
                         if (!float.IsFinite(d.x) || !float.IsFinite(d.y) || !float.IsFinite(d.z))
                         {
                             deltaBuffer[v] = Vector3.zero;
-                            continue;
                         }
-                        var sq = d.x * d.x + d.y * d.y + d.z * d.z;
-                        if (sq <= deltaNoiseSq)
+                        else if (d.x != 0f || d.y != 0f || d.z != 0f)
+                        {
+                            anyFiniteNonZero = true;
+                            var fx = d.x == 0f ? 0f : d.x;
+                            var fy = d.y == 0f ? 0f : d.y;
+                            var fz = d.z == 0f ? 0f : d.z;
+                            deltaBuffer[v] = new Vector3(fx, fy, fz);
+                            Mix(ref fh1, ref fh2, (ulong)(uint)v);
+                            Mix(ref fh1, ref fh2, ((ulong)math.asuint(fx)) | ((ulong)math.asuint(fy) << 32));
+                            Mix(ref fh1, ref fh2, math.asuint(fz));
+                        }
+                        else
                         {
                             deltaBuffer[v] = Vector3.zero;
-                            continue;
                         }
-
-                        nzVertScratch.Add(v);
-                        nzDeltaScratch.Add(new float3(d.x, d.y, d.z));
-
-                        var ax = math.abs(d.x);
-                        var ay = math.abs(d.y);
-                        var az = math.abs(d.z);
-                        if (ax > maxAbsCoord) maxAbsCoord = ax;
-                        if (ay > maxAbsCoord) maxAbsCoord = ay;
-                        if (az > maxAbsCoord) maxAbsCoord = az;
-
-                        var qx = (int)Math.Round(d.x * hashQuantScale);
-                        var qy = (int)Math.Round(d.y * hashQuantScale);
-                        var qz = (int)Math.Round(d.z * hashQuantScale);
-                        nzQuantScratch.Add(new int3(qx, qy, qz));
-                        Mix(ref h1, ref h2, (ulong)(uint)v);
-                        Mix(ref h1, ref h2, ((ulong)(uint)qx) | ((ulong)(uint)qy << 32));
-                        Mix(ref h1, ref h2, (ulong)(uint)qz);
                     }
 
-                    if (nzVertScratch.Count == 0) continue;
-                    var frameHash = (FinalizeHash(h1), FinalizeHash(h2));
+                    if (!anyFiniteNonZero) continue;
+
+                    // Compute rest-shrunk edge expansion ratios in double precision from unfiltered
+                    // finite frame deltas for every frame (before CSR sparsification and deduplication),
+                    // using (pa - pb) + (da - db) to avoid cancellation under large common translations.
+                    for (var e = 0; e < edgeCount; e++)
+                    {
+                        var a = edgeA[e];
+                        var b = edgeB[e];
+                        var da = deltaBuffer[a];
+                        var db = deltaBuffer[b];
+                        var ddx = (double)da.x - (double)db.x;
+                        var ddy = (double)da.y - (double)db.y;
+                        var ddz = (double)da.z - (double)db.z;
+                        if (ddx == 0d && ddy == 0d && ddz == 0d) continue;
+
+                        var pa = vertices[a];
+                        var pb = vertices[b];
+                        var rx = (double)pa.x - (double)pb.x;
+                        var ry = (double)pa.y - (double)pb.y;
+                        var rz = (double)pa.z - (double)pb.z;
+                        var ex = rx + ddx;
+                        var ey = ry + ddy;
+                        var ez = rz + ddz;
+                        var defLen = math.sqrt(ex * ex + ey * ey + ez * ez);
+                        if (!math.isfinite(defLen)) continue;
+
+                        var rlen = edgeRestLen[e];
+                        if (rlen > 0d)
+                        {
+                            if (defLen > rlen)
+                            {
+                                var ratioD = defLen / rlen;
+                                var ratio = !math.isfinite(ratioD) || ratioD >= float.MaxValue
+                                    ? float.PositiveInfinity
+                                    : (float)ratioD;
+                                if (ratio > vertexExpansionScales[a]) vertexExpansionScales[a] = ratio;
+                                if (ratio > vertexExpansionScales[b]) vertexExpansionScales[b] = ratio;
+                                if (ratio > ExpansionScaleThreshold) anyExpansion = true;
+                            }
+                        }
+                        else if (defLen > 0d)
+                        {
+                            // Genuinely collapsed zero-length rest edge expands under deformation:
+                            // enforce strict zero rest deviation cap.
+                            vertexExpansionScales[a] = float.PositiveInfinity;
+                            vertexExpansionScales[b] = float.PositiveInfinity;
+                            anyExpansion = true;
+                        }
+                    }
+
+                    if (uniqueFrames.Count >= ushort.MaxValue) continue;
+
+                    // Deduplicate only on exact full-precision match across all vertices (before
+                    // CSR noise filtering), so guard-frame selection and priority promotion never
+                    // merge frames that differ on small facial features.
+                    var frameHash = (FinalizeHash(fh1), FinalizeHash(fh2));
                     var duplicateIdx = -1;
                     if (uniqueByHash.TryGetValue(frameHash, out var bucket))
                     {
+                        compareBuffer ??= new Vector3[vertexCount];
                         for (var bi = 0; bi < bucket.Count; bi++)
                         {
                             var candIdx = bucket[bi];
                             var cand = uniqueFrames[candIdx];
-                            if (cand.NonZeroVerts.Length != nzVertScratch.Count) continue;
+                            source.GetBlendShapeFrameVertices(cand.ShapeIndex, cand.FrameIndex, compareBuffer, null, null);
                             var exactMatch = true;
-                            for (var k = 0; k < nzVertScratch.Count; k++)
+                            for (var v = 0; v < vertexCount; v++)
                             {
-                                if (cand.NonZeroVerts[k] != nzVertScratch[k] ||
-                                    !cand.QuantizedDeltas[k].Equals(nzQuantScratch[k]))
+                                var cd = compareBuffer[v];
+                                if (!float.IsFinite(cd.x) || !float.IsFinite(cd.y) || !float.IsFinite(cd.z))
+                                    cd = Vector3.zero;
+                                else
+                                    cd = new Vector3(cd.x == 0f ? 0f : cd.x, cd.y == 0f ? 0f : cd.y, cd.z == 0f ? 0f : cd.z);
+                                var cur = deltaBuffer[v];
+                                if (math.asuint(cd.x) != math.asuint(cur.x) ||
+                                    math.asuint(cd.y) != math.asuint(cur.y) ||
+                                    math.asuint(cd.z) != math.asuint(cur.z))
                                 {
                                     exactMatch = false;
                                     break;
@@ -476,9 +542,9 @@ namespace MeshiaKai.MeshSimplification
 
                     if (duplicateIdx >= 0)
                     {
-                        // If a priority shape is an exact duplicate of an already-recorded non-priority
-                        // frame, promote that exact frame and adopt the priority channel's identity so
-                        // guard selection and active-weight subtraction target the priority expression.
+                        // If a priority shape is a bit-exact full-precision duplicate of an
+                        // already-recorded non-priority frame, promote that exact frame and adopt
+                        // the priority channel's identity.
                         if (isPriority && !uniqueFrames[duplicateIdx].IsPriority)
                         {
                             var promoted = uniqueFrames[duplicateIdx];
@@ -489,6 +555,32 @@ namespace MeshiaKai.MeshSimplification
                         }
                         continue;
                     }
+
+                    nzVertScratch.Clear();
+                    nzDeltaScratch.Clear();
+                    for (var v = 0; v < vertexCount; v++)
+                    {
+                        var d = deltaBuffer[v];
+                        var sq = d.x * d.x + d.y * d.y + d.z * d.z;
+                        if (sq <= deltaNoiseSq)
+                        {
+                            deltaBuffer[v] = Vector3.zero;
+                            continue;
+                        }
+
+                        var f3 = new float3(d.x, d.y, d.z);
+                        nzVertScratch.Add(v);
+                        nzDeltaScratch.Add(f3);
+
+                        var ax = math.abs(d.x);
+                        var ay = math.abs(d.y);
+                        var az = math.abs(d.z);
+                        if (ax > maxAbsCoord) maxAbsCoord = ax;
+                        if (ay > maxAbsCoord) maxAbsCoord = ay;
+                        if (az > maxAbsCoord) maxAbsCoord = az;
+                    }
+
+                    if (nzVertScratch.Count == 0) continue;
 
                     for (var k = 0; k < nzVertScratch.Count; k++)
                         vertexEntryCounts[nzVertScratch[k]]++;
@@ -504,40 +596,12 @@ namespace MeshiaKai.MeshSimplification
                         var dy = da.y - db.y;
                         var dz = da.z - db.z;
                         var diffSq = dx * dx + dy * dy + dz * dz;
-                        if (diffSq <= deltaNoiseSq) continue;
-
                         if (diffSq >= guardEdgeThresholdSq)
                             highDivScratch.Add(e);
-
-                        var pa = vertices[a];
-                        var pb = vertices[b];
-                        var ex = (pa.x + da.x) - (pb.x + db.x);
-                        var ey = (pa.y + da.y) - (pb.y + db.y);
-                        var ez = (pa.z + da.z) - (pb.z + db.z);
-                        var defLen = math.sqrt(ex * ex + ey * ey + ez * ez);
-                        if (float.IsFinite(defLen))
-                        {
-                            var rlen = edgeRestLen[e];
-                            if (rlen > restLenFloor)
-                            {
-                                var ratio = defLen / rlen;
-                                if (float.IsFinite(ratio))
-                                {
-                                    if (ratio > vertexExpansionScales[a]) vertexExpansionScales[a] = ratio;
-                                    if (ratio > vertexExpansionScales[b]) vertexExpansionScales[b] = ratio;
-                                }
-                            }
-                            else if (defLen > deltaNoise)
-                            {
-                                // Collapsed rest edge expands to a macroscopic deformed edge: enforce strict zero rest cap.
-                                vertexExpansionScales[a] = float.PositiveInfinity;
-                                vertexExpansionScales[b] = float.PositiveInfinity;
-                            }
-                        }
                     }
 
                     var newIdx = uniqueFrames.Count;
-                    uniqueFrames.Add((si, fi, isPriority, nzVertScratch.ToArray(), nzDeltaScratch.ToArray(), nzQuantScratch.ToArray(), highDivScratch.ToArray()));
+                    uniqueFrames.Add((si, fi, isPriority, nzVertScratch.ToArray(), nzDeltaScratch.ToArray(), highDivScratch.ToArray()));
                     if (bucket == null)
                     {
                         bucket = new List<int>(1);
@@ -547,10 +611,10 @@ namespace MeshiaKai.MeshSimplification
                 }
             }
 
-            if (uniqueFrames.Count == 0 || maxAbsCoord <= 0f) return null;
+            if ((uniqueFrames.Count == 0 || maxAbsCoord <= 0f) && !anyExpansion) return null;
 
-            var deltaScale = math.max(1e-7f, maxAbsCoord / MaxQuantizedShort);
-            var invDeltaScale = 1.0 / deltaScale;
+            var deltaScale = maxAbsCoord > 0f ? math.max(1e-7f, maxAbsCoord / MaxQuantizedShort) : 0f;
+            var invDeltaScale = deltaScale > 0f ? 1.0 / deltaScale : 0.0;
 
             var vertexOffsets = new int[vertexCount + 1];
             var totalEntries = 0;
@@ -751,7 +815,7 @@ namespace MeshiaKai.MeshSimplification
         }
 
         private static List<int> SelectGuardFrames(
-            List<(int ShapeIndex, int FrameIndex, bool IsPriority, int[] NonZeroVerts, float3[] NonZeroDeltas, int3[] QuantizedDeltas, int[] HighDivEdges)> frames,
+            List<(int ShapeIndex, int FrameIndex, bool IsPriority, int[] NonZeroVerts, float3[] NonZeroDeltas, int[] HighDivEdges)> frames,
             int edgeCount)
         {
             var selected = new List<int>(MaxGuardShapes);

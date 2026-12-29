@@ -24,7 +24,7 @@ Reduce a VRChat avatar's triangle count in Unity, preview the result, and adjust
 
 ### What this fork adds
 
-- **FA-QEM simplification with texture-mapping, hair-strand, seam, blendshape, pose, and layer awareness** to preserve clothing patterns, shading details, thin visible outer hair strands (**Preserve hair strands**), split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
+- **FA-QEM simplification with texture-mapping, hair-strand, facial blendshape, seam, pose, and layer awareness** to preserve clothing patterns, shading details, thin visible outer hair strands (**Preserve hair strands**), facial expressions (**Preserve Facial BlendShapes (Experimental)** and automatic face material-slot masking on mixed `Body` meshes), split UV/normal seams (with synchronized seam-group collapse), active non-zero rest blendshapes, bending humanoid joints (**Pose-aware joint simplification**), and tight layered outfits (**Avoid clipping between layers**).
 - **A shared avatar triangle budget with role-weighted Auto Adjust**, giving faces, hands, bodies, hair, and PhysBone clothing higher priority than rigid accessories based on actual NDMF build measurements, plus manual control over each mesh and non-destructive hints for inactive toggleable meshes.
 - **Per-mesh shape, deformation, and area protection**, including borders, seams, bone weights, joint support (knees, elbows, wrists, ankles, and fingers), and **Protected areas** (painted masks, blendshapes, material slots, and bone weights).
 - **Non-Read/Write mesh support in Unity Editor**, **AAO and Modular Avatar cut preparation**, fast repeated slider edits through reusable FA-QEM previews, and **side-by-side coexistence** with Ram.Type-0's Meshia and Meshia Kai 1.0–1.3.x via an independent package ID (`io.github.drcain1.meshia-kai`) and built-in settings migration tool.
@@ -48,7 +48,7 @@ For Git/UPM installs, install the VPM dependencies separately: Unity Package Man
 ### How to use
 
 1. Create a child GameObject directly under the avatar root and add **Meshia Cascading Avatar Mesh Simplifier**.
-2. Review the mesh list. Uncheck anything you want to leave untouched, especially a face with important expressions or face tracking. A mesh named `Body` (case-insensitive) starts excluded; other face meshes need to be excluded manually.
+2. Review the mesh list. Uncheck anything you want to leave untouched, especially a face with important expressions or face tracking. Pure face meshes (including a face-only `Body`) start excluded; mixed `Body` meshes combining face slots with body, ears, or attachments automatically add a face **Material slots** mask and start enabled (failing closed if existing user masks leave detected face slots exposed).
 3. Set **Requested Triangle Budget**. New components start with role-aware **Aggressive** defaults; switch to **Conservative** for stricter protection across all meshes, or **Extreme** if you need more reduction.
 4. Leave **Auto Adjust** on to distribute the budget across eligible meshes. With it off, **Adjust** distributes the budget when clicked.
 5. Click **Analyze Build**. With Auto Adjust on, Meshia measures the complete NDMF result and tries to fit the budget. With it off, analysis only measures the result.
@@ -87,9 +87,9 @@ Presets set how much change simplification can make. They leave algorithms, tria
 | --- | --- |
 | **Conservative** | Tight shape limits (`0.0005`), strong automatic bone-weight protection, and full joint-transition protection across all meshes. Retains the most geometry. |
 | **Aggressive** | Default for new components and **Reset**. World-scaled shape limits on clothing (`~1 mm`, clamped `0.001–0.0025`). Keeps deformation protection on detected face, anatomical body (with tighter bone-weight limits), flexing PhysBone-driven clothing, knee/elbow-spanning clothing (such as tights, stockings, pants, and long sleeves), hand/glove (with tighter `0.0006` surface and bone-weight limits so gloves curl cleanly), and hair meshes—with finger transitions plus exact elbow, knee, wrist, and ankle pairs—while avoiding false positives from long sleeves touching wrists, rigid PhysBone accessories, or non-hair accessories inside hair prefabs. |
-| **Extreme** | Looser world-scaled shape limits on clothing (`~3.0 mm`, clamped `0.002–0.005`), modest relaxation on hair, flexing PhysBone, and knee/elbow-spanning clothing (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight, border, and knee/elbow joint protection kept active, curl-safe hand/glove bounds (`0.0008` surface with tight weights), and looser limits on unlocked regions of explicitly masked protected meshes (capped at `0.0015` on anatomical bodies and `0.002` on other protected meshes). |
+| **Extreme** | Looser world-scaled shape limits on clothing (`~3.0 mm`, clamped `0.002–0.005`), modest relaxation on hair, flexing PhysBone, and knee/elbow-spanning clothing (`~1.5 mm`, clamped `0.0012–0.002`) with bone-weight, border, and knee/elbow joint protection kept active, curl-safe hand/glove bounds (`0.0008` surface with tight weights), looser limits on unlocked regions of explicitly masked protected meshes (capped at `0.0015` on anatomical bodies and `0.002` on other protected meshes), and automatic opt-in + rebalance of eligible excluded FA-QEM face meshes (with **Preserve Facial BlendShapes (Experimental)** unless all detected face material slots are already locked). |
 
-Detection combines VRChat face/eyelid descriptor links, facial blendshapes, humanoid coverage, Modular Avatar bone merges, dominant hand/finger weight ratios, and hair prefab/material/bone names. The active matching preset button is highlighted, a role summary appears beneath the preset row, and **Add to Meshia** inherits the active preset. Applying a preset does not enable an excluded face.
+Detection combines VRChat face/eyelid descriptor links, facial blendshapes, humanoid coverage, Modular Avatar bone merges, dominant hand/finger weight ratios, and hair prefab/material/bone names. The active matching preset button is highlighted, a role summary appears beneath the preset row, and **Add to Meshia** inherits the active preset. **Conservative** and **Aggressive** leave excluded faces unchecked; **Extreme** auto-enables eligible excluded FA-QEM face meshes with facial blendshape or face-slot protection.
 
 The protection icon cycles **gray → yellow → green**:
 
@@ -137,6 +137,7 @@ Choose a strength or edit the number beside it. Higher is not always better, and
 - **Avoid clipping between layers** (under **Advanced options**; enabled by default for new components) measures world-space gaps to neighboring active avatar meshes and automatically tightens FA-QEM surface deviation per vertex wherever layers sit within 3 mm, reducing poke-through on tight layered outfits.
 - **Pose-aware joint simplification** (under **Advanced options**; enabled by default for new components) samples representative bent humanoid poses to guide FA-QEM edge collapses around bending elbows, knees, wrists, hips, and fingers, and FA-QEM also accounts for non-zero rest blendshapes active on the renderer.
 - **Preserve Hair Strands** (enabled automatically on detected hair meshes under all presets) combines multi-view visibility, local strand width, PhysBone/DynamicBone swing poses, and strand-break deferral so occluded inner locks simplify before thin visible bangs, ahoge, braids, and strand tips.
+- **Safe face / mixed-`Body` decimation & Preserve Facial BlendShapes (Experimental)**: Mixed face+body/attachment meshes automatically mask detected face material slots on initial setup/Reset (or via the one-click **Protect Face Slots** button, which re-enables or merges into an existing **Material slots** entry with Undo). For unmasked face geometry, **Preserve Facial BlendShapes (Experimental)** uses facial blendshape deformation envelopes and active-weight flip guards in FA-QEM to help preserve visemes, eyelids, and MMD/VRCFT expressions; presets skip it automatically when all detected face slots are already locked by **Material slots** masks.
 - **Manual below-floor reduction** lets you push an individual protected FA-QEM slider below its protection floor using staged fallback relaxation (marked with an amber **!** and a one-click **Restore to protection floor** option in the marker popup), while Auto Adjust always stops at the protection floor.
 - **Protect skinning weights** limits changes to bone weights across collapses. With FA-QEM, **Automatically protect deforming meshes** also detects connected humanoid knee, elbow, wrist, and ankle transitions. **Pin Vertices at Joint Bends** and **Joint Protection Bones** let you lock additional joint bend loops, including fingers.
 - **Non-Read/Write meshes** are supported automatically in the Unity Editor and NDMF pipeline without requiring `Read/Write Enabled` on imported FBX assets.
@@ -145,7 +146,7 @@ Tighter protection can leave more triangles than requested. Give a sensitive mes
 
 #### AAO and Modular Avatar cuts
 
-FA-QEM prepares supported **AAO Remove Mesh By BlendShape** cuts before simplification. Keep **Preserve Border Edges** on to protect the new openings. This requires AAO **1.9 or later**, a non-inverted selection, and the default clamped interpolation. Permanent MA cuts already present are treated as open borders; toggleable MA cuts receive visibility-transition protection. Use the normal AAO and MA releases—modified packages are not needed.
+FA-QEM prepares supported **AAO Remove Mesh By BlendShape** cuts before simplification, and **Adjust**, **Reset**, and **Analyze Build** budget using post-cut triangle and per-submesh counts for supported AAO and Modular Avatar cuts. Keep **Preserve Border Edges** on to protect the new openings. This requires AAO **1.9 or later**, a non-inverted selection, and the default clamped interpolation. Permanent MA cuts already present are treated as open borders; toggleable MA cuts receive visibility-transition protection. Use the normal AAO and MA releases—modified packages are not needed.
 
 With border protection on, Meshia also protects nearby clothing openings and bending regions around supported AAO cuts. This overlap protection is experimental and can retain extra triangles. It does not cover every pair of close layers, such as a tie against a shirt. Check both meshes while bending joints and switching outfits.
 
@@ -183,7 +184,7 @@ Unity で VRChat アバターの三角形数を減らし、プレビューを見
 
 ### このフォークの追加機能
 
-- **テクスチャ・髪の毛束・シーム・ブレンドシェイプ・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、外側から見える細い毛束を守る**髪の毛束を保持**、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
+- **テクスチャ・髪の毛束・表情ブレンドシェイプ・シーム・ポーズ・重ね着を考慮した FA-QEM**：軽量化時の UV 歪みや陰影崩れを抑えつつ、外側から見える細い毛束を守る**髪の毛束を保持**、複合 `Body` メッシュの顔マテリアル自動保護や**表情ブレンドシェイプを保持（実験的）**、分割シームの同期折りたたみ、有効なブレンドシェイプ形状の考慮、曲げポーズを参照する**ポーズ考慮の関節軽量化**、密着した衣装の**重ね着の貫通を防止**に対応しています。
 - **ロール優先度付きのアバター全体予算配分**：NDMF ビルドの実測値を使い、顔・手・素体・髪・揺れもの衣装を剛体アクセサリより優先して自動調整し、メッシュごとの手動調整や非表示の切替対象メッシュの検出ヒントも備えています。
 - **メッシュごとの形状・変形・領域保護**：境界、シーム、ボーンウェイト、関節付近（膝・肘・手首・足首・指）に加え、**保護する領域**（ペイントマスク・ブレンドシェイプ・マテリアルスロット・ボーンウェイト）で部分的な保護ができます。
 - **Read/Write 無効メッシュ対応・AAO/MA カット対応・旧版との共存**：Unity エディター上で `Read/Write` がオフのメッシュをそのまま処理でき、FA-QEM のプレビュー再利用で高速に操作できます。独立したパッケージ ID（`io.github.drcain1.meshia-kai`）と内蔵の設定移行ツールにより、元の Meshia や Meshia 改 1.0–1.3.x と共存しながら安全に移行できます。
@@ -207,7 +208,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 ### 使い方
 
 1. アバターのルート直下に子 GameObject を作成し、**Meshia Cascading Avatar Mesh Simplifier** を追加します。
-2. メッシュ一覧を確認し、変更したくないもののチェックを外します。特に、表情やフェイストラッキングを使う顔を確認してください。名前が `Body` のメッシュは大文字・小文字を区別せず初期状態で対象外になりますが、別名の顔メッシュは手動で除外する必要があります。
+2. メッシュ一覧を確認し、変更したくないもののチェックを外します。特に、表情やフェイストラッキングを使う顔を確認してください。顔のみのメッシュ（顔単体の `Body` を含む）は初期状態で対象外になります。顔と素体・耳・付属物が一体化した複合 `Body` メッシュは、検出された顔マテリアルスロットに自動で**マテリアルスロット**保護を追加したうえで有効になります（既存の保護設定が顔スロットを覆っていない場合は安全のため自動有効化しません）。
 3. **目標三角形数** を設定します。新規コンポーネントはロール自動判定付きの **中（Aggressive）** 相当の保護で始まります。全メッシュをより厳しく守りたい場合は **弱**、さらに減らしたい場合は **強** を選んでください。
 4. **自動調整** をオンにすると、対象メッシュに予算を配分します。オフの場合は **調整** を押したときに配分します。
 5. **ビルド解析** を押します。自動調整がオンなら、NDMF ビルドの結果を実測し、予算に収まるよう調整します。オフなら計測のみ行います。
@@ -246,9 +247,9 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 | --- | --- |
 | **弱（Conservative）** | 厳しい形状上限（`0.0005`）、強い自動ボーンウェイト保護、および全メッシュへの関節保護を適用します。残る三角形数は最も多くなります。 |
 | **中（Aggressive）** | 新規コンポーネントおよび **リセット** の既定です。衣装にはメッシュサイズに応じた表面ずれ上限（約 `1 mm`、`0.001–0.0025` の範囲）を適用します。検出した顔・素体（厳しめのウェイト保護）・変形する PhysBone 衣装・膝や肘をまたぐ衣装（タイツ・ストッキング・パンツ・長袖など）・手/手袋（指を曲げた際の崩れを抑える `0.0006` の表面上限と厳しめのウェイト保護）・髪では変形保護を維持し、指の関節に加えて肘・膝・手首・足首をペア単位で保護しつつ、長袖の袖口・剛体の PhysBone 小物・髪プレハブ内の非髪アクセサリの誤判定を抑えます。 |
-| **強（Extreme）** | 衣装（約 `3.0 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分（素体は `0.0015`、その他の保護メッシュは `0.002` 上限）で表面の移動をさらに許容しつつ、手/手袋は指曲げに耐える保護（`0.0008` と厳しめのウェイト保護）を維持し、髪・変形する PhysBone 衣装・膝や肘をまたぐ衣装もボーンウェイト・境界・関節の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。 |
+| **強（Extreme）** | 衣装（約 `3.0 mm`、`0.002–0.005`）や、保護する領域が明示されたメッシュの非保護部分（素体は `0.0015`、その他の保護メッシュは `0.002` 上限）で表面の移動をさらに許容しつつ、手/手袋は指曲げに耐える保護（`0.0008` と厳しめのウェイト保護）を維持し、髪・変形する PhysBone 衣装・膝や肘をまたぐ衣装もボーンウェイト・境界・関節の保護を保ったまま緩やかに緩和（約 `1.5 mm`、`0.0012–0.002`）します。また、除外中の対象 FA-QEM 顔メッシュを自動有効化して再配分します（検出された顔スロットがすべてマテリアル保護で固定されていない場合は**表情ブレンドシェイプを保持（実験的）**を有効化）。 |
 
-検出には VRChat のリップシンク／まぶた設定、表情ブレンドシェイプ、ヒューマノイド対応情報、Modular Avatar のボーン結合、手・指のウェイト比率、および髪プレハブ・マテリアル・ボーン名を使用します。一致するプリセットボタンが強調表示され、内訳サマリーが表示されるほか、**Meshiaに追加** でも現在のプリセット設定を引き継ぎます。プリセットを適用しても、対象外にした顔が有効になることはありません。
+検出には VRChat のリップシンク／まぶた設定、表情ブレンドシェイプ、ヒューマノイド対応情報、Modular Avatar のボーン結合、手・指のウェイト比率、および髪プレハブ・マテリアル・ボーン名を使用します。一致するプリセットボタンが強調表示され、内訳サマリーが表示されるほか、**Meshiaに追加** でも現在のプリセット設定を引き継ぎます。**弱**・**中**は除外中の顔メッシュを有効にしませんが、**強**は条件を満たす FA-QEM 顔メッシュを表情ブレンドシェイプまたは顔スロット保護付きで自動有効化します。
 
 保護アイコンはクリックするたびに **灰 → 黄 → 緑** と切り替わります。
 
@@ -296,6 +297,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 - **重ね着の貫通を防止**（**詳細設定**内、新規コンポーネントでは既定オン）は、他の有効なアバターメッシュと 3 mm 以内で近接する頂点ごとに FA-QEM の形状許容誤差を自動で引き締め、密着した重ね着の貫通を抑えます。
 - **ポーズ考慮の関節軽量化**（**詳細設定**内、新規コンポーネントでは既定オン）は、肘・膝・手首・股関節・指などを曲げた代表的なヒューマノイドポーズを参照して FA-QEM の辺の折りたたみを誘導します。また、レンダラー上で有効になっている 0 以外のブレンドシェイプ形状も自動で考慮します。
 - **髪の毛束を保持（Preserve Hair Strands）**（検出された髪メッシュでは全プリセットで自動有効）は、多視点の可視性・毛束幅・PhysBone/DynamicBone の揺れポーズ・細束の断絶回避を組み合わせ、内側に隠れた髪から優先して軽量化し、前髪やアホ毛・毛先のシルエットを保ちます。
+- **顔・複合 `Body` メッシュの安全な軽量化と表情ブレンドシェイプ保護（実験的）**：顔と素体・付属物が一体化したメッシュは、初期設定・リセット時に検出された顔マテリアルスロットを自動で保護します（また、1クリックの**顔スロットを保護**ボタンで既存のマテリアルスロット保護を再有効化・統合できます）。マテリアル保護されていない顔形状には、FA-QEM の**表情ブレンドシェイプを保持（実験的）**がブレンドシェイプ変形エンベロープと反転ガードでリップシンク・まばたき・MMD/VRCFT 表情の崩れを抑えます（検出された顔スロットがすべてマテリアル保護で固定されている場合、プリセットでは重複適用しません）。
 - **保護下限を下回る手動削減** では、保護付きの FA-QEM メッシュをスライダーで保護下限より下へ手動調整できます（段階的な緩和を適用し、黄橙色の **!** とポップアップ内の **保護下限へ戻す** で1クリック復帰できます。自動調整は保護下限で停止します）。
 - **スキニングウェイトを保護** は、頂点統合時のボーンウェイトの変化を制限します。FA-QEM の **変形するメッシュを自動保護** は、接続されたヒューマノイドの膝・肘・手首・足首の境界も検出します。**関節の曲げ部分の頂点を固定** と **関節を保護するボーン** で、指などの曲げ部分の保護を追加できます。
 - **Read/Write 無効メッシュ** も、Unity エディターおよび NDMF ビルド上で FBX の `Read/Write` をオンにすることなく自動で処理できます。
@@ -304,7 +306,7 @@ Git / UPM から導入する場合、VPM の依存パッケージは別途イン
 
 #### AAO・Modular Avatar のカット
 
-FA-QEM は、対応する **AAO Remove Mesh By BlendShape** のカットを軽量化前に反映します。**境界エッジを保持** をオンにして、新しくできる切り口を保護してください。AAO **1.9 以降**、反転していない選択、既定のクランプ補間が必要です。MA が先に行った恒久的なカットは開いた境界として扱い、表示を切り替える MA のカットでは表示・非表示の境界を保護します。通常配布の AAO・MA に対応しており、改造版は不要です。
+FA-QEM は、対応する **AAO Remove Mesh By BlendShape** のカットを軽量化前に反映し、**調整**・**リセット**・**ビルド解析**でも対応する AAO・MA カット後の三角形数とサブメッシュ数で予算配分を行います。**境界エッジを保持** をオンにして、新しくできる切り口を保護してください。AAO **1.9 以降**、反転していない選択、既定のクランプ補間が必要です。MA が先に行った恒久的なカットは開いた境界として扱い、表示を切り替える MA のカットでは表示・非表示の境界を保護します。通常配布の AAO・MA に対応しており、改造版は不要です。
 
 境界保護がオンの場合、対応する AAO の切り口に近い衣装の開口部と、関連する変形範囲も保護します。この重なりの保護は実験的で、三角形数が増える場合があります。ネクタイとシャツのような近接したメッシュすべてを対象にするものではありません。関節を曲げたり衣装を切り替えたりして、両方のメッシュを確認してください。
 
@@ -359,9 +361,9 @@ Debug.Log($"Triangles: {report.InputTriangleCount} → {report.OutputTriangleCou
           $"result: {report.FaQemTermination}");
 ```
 
-The same target works with `Simplify`, `SimplifyAsync`, and `SimplifyBatch` (and `EditorMeshSimplifier` in the Unity Editor when simplifying non-Read/Write meshes). Optional FA-QEM auxiliary inputs (active blendshape weights, per-vertex deviation limits, and sampled bent-pose matrices) can be passed via `FaQemInputs`. Release generated meshes when no longer needed. Avatar-specific automatic protection is resolved by NDMF; direct API callers must configure skinning protection themselves.
+The same target works with `Simplify`, `SimplifyAsync`, and `SimplifyBatch` (and `EditorMeshSimplifier` in the Unity Editor when simplifying non-Read/Write meshes). Optional FA-QEM auxiliary inputs (active blendshape weights, per-vertex deviation limits, sampled bent-pose matrices, per-vertex importance weights, and blendshape deformation envelopes via `BlendShapeDeformationData`) can be passed via `FaQemInputs`. Release generated meshes when no longer needed. Avatar-specific automatic protection is resolved by NDMF; direct API callers must configure skinning protection themselves.
 
-同じターゲットを `Simplify`、`SimplifyAsync`、`SimplifyBatch`（Unity エディター上で Read/Write 無効メッシュを扱う場合は `EditorMeshSimplifier`）に渡せます。FA-QEM の補助入力（有効なブレンドシェイプ・頂点ごとの許容誤差上限・サンプル済み曲げポーズ）は `FaQemInputs` で渡せます。生成したメッシュが不要になったら解放してください。アバター向けの自動保護は NDMF が判定するため、API から直接使う場合はスキニング保護を設定する必要があります。
+同じターゲットを `Simplify`、`SimplifyAsync`、`SimplifyBatch`（Unity エディター上で Read/Write 無効メッシュを扱う場合は `EditorMeshSimplifier`）に渡せます。FA-QEM の補助入力（有効なブレンドシェイプ・頂点ごとの許容誤差上限・サンプル済み曲げポーズ・頂点重要度ウェイト・`BlendShapeDeformationData` による表情ブレンドシェイプ変形エンベロープ）は `FaQemInputs` で渡せます。生成したメッシュが不要になったら解放してください。アバター向けの自動保護は NDMF が判定するため、API から直接使う場合はスキニング保護を設定する必要があります。
 
 ## Credits and license / クレジット・ライセンス
 

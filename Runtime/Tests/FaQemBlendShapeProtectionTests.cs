@@ -752,5 +752,286 @@ namespace MeshiaKai.MeshSimplification.Tests
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        [Test]
+        public async Task GeometryFingerprintAndActiveBlendShapeHashDoNotCancelOnBit63SignFlips()
+        {
+            FaQemReplayCache.Clear();
+            // Position-only meshes so vertex stream is tightly packed float3 (12 bytes/vertex):
+            // 64-bit word 0 = (v0.x, v0.y) [bit 63 = sign(v0.y)], word 1 = (v0.z, v1.x) [bit 63 = sign(v1.x)].
+            var posMeshA = new Mesh();
+            var posMeshB = new Mesh();
+            var meshA = BuildGridWithAnimatedCrease(cols: 4, rows: 4);
+            var outA = new Mesh();
+            var outB = new Mesh();
+            try
+            {
+                var baseVerts = new[]
+                {
+                    new Vector3(0.25f, 0.50f, 0.125f),
+                    new Vector3(0.75f, 0.25f, 0.50f),
+                    new Vector3(0.125f, 0.75f, 0.25f),
+                };
+                var flippedVerts = new[]
+                {
+                    new Vector3(0.25f, -0.50f, 0.125f),
+                    new Vector3(-0.75f, 0.25f, 0.50f),
+                    new Vector3(0.125f, 0.75f, 0.25f),
+                };
+                posMeshA.vertices = baseVerts;
+                posMeshA.triangles = new[] { 0, 1, 2 };
+                posMeshB.vertices = flippedVerts;
+                posMeshB.triangles = new[] { 0, 1, 2 };
+
+                var fpA = MeshContentFingerprint.Compute(posMeshA);
+                var fpB = MeshContentFingerprint.Compute(posMeshB);
+                Assert.AreNotEqual(fpA, fpB,
+                    "MeshContentFingerprint must not cancel when bit 63 is flipped across two 64-bit words.");
+
+                // Mirrored-Y active excluded customization shape alongside unchanged guarded facial shape 0.
+                var vCount = meshA.vertexCount;
+                var customPos = new Vector3[vCount];
+                var customNeg = new Vector3[vCount];
+                customPos[6] = new Vector3(0f, 0.015f, 0f);
+                customPos[12] = new Vector3(0f, 0.015f, 0f);
+                customNeg[6] = new Vector3(0f, -0.015f, 0f);
+                customNeg[12] = new Vector3(0f, -0.015f, 0f);
+
+                meshA.AddBlendShapeFrame("CustomShape", 100f, customPos, null, null);
+                var active = new ActiveBlendShapeWeights(new[] { new ActiveBlendShapeWeight(1, 100f) });
+                var facialOnly = BlendShapeDeformationData.FromMesh(meshA, guardedShapeIndices: new[] { 0 });
+                Assert.IsNotNull(facialOnly);
+
+                var hashPos = ActiveBlendShapeWeights.ComputeDeltaContentHash(meshA, active);
+
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.PreserveFacialBlendShapes = true;
+                options.FaQem.ExperimentalUvEnabled = false;
+                var inputs = new FaQemInputs(activeBlendShapes: active, blendShapeDeformation: facialOnly);
+
+                var replayPos = await MeshSimplifier.PrepareFaQemReplayAsync(meshA, options, null, null, default, false, inputs);
+                await replayPos.WriteAsync(20, outA);
+                Assert.AreEqual(1, FaQemReplayCache.EntryCount);
+
+                // Replace shape 1 with mirrored-Y deltas while keeping shape 0 (guarded facial envelope) untouched.
+                var faceDeltas = new Vector3[vCount];
+                meshA.GetBlendShapeFrameVertices(0, 0, faceDeltas, null, null);
+                meshA.ClearBlendShapes();
+                meshA.AddBlendShapeFrame("FaceSmile", 100f, faceDeltas, null, null);
+                meshA.AddBlendShapeFrame("CustomShape", 100f, customNeg, null, null);
+
+                var hashNeg = ActiveBlendShapeWeights.ComputeDeltaContentHash(meshA, active);
+                Assert.AreNotEqual(hashPos, hashNeg,
+                    "ActiveBlendShapeWeights.ComputeDeltaContentHash must not cancel when Y delta sign bits are negated on two vertices.");
+
+                var replayNeg = await MeshSimplifier.PrepareFaQemReplayAsync(meshA, options, null, null, default, false, inputs);
+                await replayNeg.WriteAsync(20, outB);
+                Assert.AreEqual(2, FaQemReplayCache.EntryCount,
+                    "Mutating an active excluded customization shape with mirrored-Y deltas must invalidate FaQemReplayCache.");
+            }
+            finally
+            {
+                FaQemReplayCache.Clear();
+                Object.DestroyImmediate(posMeshA);
+                Object.DestroyImmediate(posMeshB);
+                Object.DestroyImmediate(meshA);
+                Object.DestroyImmediate(outA);
+                Object.DestroyImmediate(outB);
+            }
+        }
+
+        [Test]
+        public void QuantizedEqualAndSubNoiseFramesStillPreserveRestShrunkOverlayExpansion()
+        {
+            // Reference triangle (0,0,0), (0.8,0,0), (0,0.6,0) gives exact unit bounds diagonal = 1.0.
+            // Case 1: Frame 0 rigidly translates all 3 overlay vertices by 0.01 (1x expansion);
+            //         Frame 1 has deltas 0.00996 / 0.01004 / 0.01000 (all quantize to 100 at 1e-4)
+            //         and expands edge 3-4 (len 1e-5) by 9x -> expected quantized cap 5e-5 (0.00005).
+            var meshQuant = new Mesh();
+            // Case 2: Single frame with sub-noise delta 4e-5 (< 5e-5 mesh-wide noise) expanding a 2e-6 edge by 21x.
+            var meshSubNoise = new Mesh();
+            // Case 3: Short edge (2e-7) expanding to 2.02e-5 (101x) -> must quantize to 0f (not 2e-5 from restLenFloor).
+            var meshUltraShort = new Mesh();
+            try
+            {
+                meshQuant.vertices = new[]
+                {
+                    new Vector3(0f, 0f, 0f), new Vector3(0.8f, 0f, 0f), new Vector3(0f, 0.6f, 0f),
+                    new Vector3(0.4f, 0.3f, 0f), new Vector3(0.40001f, 0.3f, 0f), new Vector3(0.4f, 0.30001f, 0f),
+                };
+                meshQuant.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+                meshQuant.RecalculateNormals();
+                meshQuant.RecalculateBounds();
+
+                var frame0 = new Vector3[6];
+                frame0[3] = new Vector3(0.01000f, 0f, 0f);
+                frame0[4] = new Vector3(0.01000f, 0f, 0f);
+                frame0[5] = new Vector3(0.01000f, 0f, 0f);
+                meshQuant.AddBlendShapeFrame("Translate1x", 100f, frame0, null, null);
+
+                var defTranslateOnly = BlendShapeDeformationData.FromMesh(meshQuant);
+                Assert.IsNotNull(defTranslateOnly);
+                Assert.IsNull(defTranslateOnly!.BuildExpansionDeviationLimits(0.0005f),
+                    "Pure rigid translation frame alone must not create expansion caps.");
+
+                var frame1 = new Vector3[6];
+                frame1[3] = new Vector3(0.00996f, 0f, 0f);
+                frame1[4] = new Vector3(0.01004f, 0f, 0f);
+                frame1[5] = new Vector3(0.01000f, 0f, 0f);
+                meshQuant.AddBlendShapeFrame("Expand9x", 100f, frame1, null, null);
+
+                var defQuant = BlendShapeDeformationData.FromMesh(meshQuant);
+                Assert.IsNotNull(defQuant);
+                Assert.AreEqual(2, defQuant!.ShapeCount,
+                    "Frames with different full-precision deltas must not be collapsed by quantized deduplication.");
+                var limitsQuant = defQuant.BuildExpansionDeviationLimits(0.0005f);
+                Assert.IsNotNull(limitsQuant);
+                Assert.AreEqual(0.00005f, limitsQuant![3], 1e-7f,
+                    "9x rest-shrunk expansion on frame 1 must tighten vertex 3's quantized cap to 0.00005.");
+                Assert.AreEqual(0.00005f, limitsQuant[4], 1e-7f,
+                    "9x rest-shrunk expansion on frame 1 must tighten vertex 4's quantized cap to 0.00005.");
+
+                // Sub-noise difference on vertex 1 must prevent deduplicating two distinct guard frames.
+                var frameSubDiff = (Vector3[])frame0.Clone();
+                frameSubDiff[1] = new Vector3(0.00004f, 0f, 0f);
+                meshQuant.AddBlendShapeFrame("TranslatePlusSubNoise", 100f, frameSubDiff, null, null);
+                var defWithSubDiff = BlendShapeDeformationData.FromMesh(meshQuant);
+                Assert.IsNotNull(defWithSubDiff);
+                Assert.AreEqual(3, defWithSubDiff!.ShapeCount,
+                    "Frames differing on sub-noise full-precision deltas must not be deduplicated into one guard frame.");
+
+                meshSubNoise.vertices = new[]
+                {
+                    new Vector3(0f, 0f, 0f), new Vector3(0.8f, 0f, 0f), new Vector3(0f, 0.6f, 0f),
+                    new Vector3(0.4f, 0.3f, 0f), new Vector3(0.400002f, 0.3f, 0f), new Vector3(0.4f, 0.300002f, 0f),
+                };
+                meshSubNoise.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+                meshSubNoise.RecalculateNormals();
+                meshSubNoise.RecalculateBounds();
+
+                var subNoise = new Vector3[6];
+                subNoise[4] = new Vector3(0.00004f, 0f, 0f);
+                meshSubNoise.AddBlendShapeFrame("SubNoiseExpand21x", 100f, subNoise, null, null);
+
+                var defSub = BlendShapeDeformationData.FromMesh(meshSubNoise);
+                Assert.IsNotNull(defSub, "Sub-noise rest-shrunk 21x expansion must still produce an expansion deformation payload.");
+                Assert.IsFalse(defSub!.IsEmpty);
+                var limitsSub = defSub.BuildExpansionDeviationLimits(0.0005f);
+                Assert.IsNotNull(limitsSub);
+                Assert.AreEqual(0.00002f, limitsSub![3], 1e-7f,
+                    "21x expansion on a 2e-6 rest edge must tighten vertex 3's quantized cap to 0.00002.");
+                Assert.AreEqual(0.00002f, limitsSub[4], 1e-7f,
+                    "21x expansion on a 2e-6 rest edge must tighten vertex 4's quantized cap to 0.00002.");
+
+                meshUltraShort.vertices = new[]
+                {
+                    new Vector3(0f, 0f, 0f), new Vector3(0.8f, 0f, 0f), new Vector3(0f, 0.6f, 0f),
+                    new Vector3(0.4f, 0.3f, 0f), new Vector3(0.4f + 2e-7f, 0.3f, 0f), new Vector3(0.4f, 0.3f + 2e-7f, 0f),
+                };
+                meshUltraShort.triangles = new[] { 0, 1, 2, 3, 4, 5 };
+                meshUltraShort.RecalculateNormals();
+                meshUltraShort.RecalculateBounds();
+
+                var ultraDelta = new Vector3[6];
+                ultraDelta[4] = new Vector3(0.00002f, 0f, 0f);
+                meshUltraShort.AddBlendShapeFrame("UltraShortExpand101x", 100f, ultraDelta, null, null);
+
+                var defUltra = BlendShapeDeformationData.FromMesh(meshUltraShort);
+                Assert.IsNotNull(defUltra);
+                var limitsUltra = defUltra!.BuildExpansionDeviationLimits(0.0005f);
+                Assert.IsNotNull(limitsUltra);
+                Assert.AreEqual(0f, limitsUltra![3],
+                    "101x expansion on a 2e-7 rest edge must quantize conservatively to 0f rather than dividing by restLenFloor.");
+                Assert.AreEqual(0f, limitsUltra[4]);
+            }
+            finally
+            {
+                Object.DestroyImmediate(meshQuant);
+                Object.DestroyImmediate(meshSubNoise);
+                Object.DestroyImmediate(meshUltraShort);
+            }
+        }
+
+        [Test]
+        public void LowLevelScheduleSimplifyRejectsPreserveFacialBlendShapesWithoutResolvedInputs()
+        {
+            var source = BuildGridWithAnimatedCrease(cols: 4, rows: 4);
+            var blendShapes = BlendShapeData.GetMeshBlendShapes(source, Allocator.TempJob);
+            var simplifier = new MeshSimplifier(Allocator.TempJob);
+            using var meshDataArray = Mesh.AcquireReadOnlyMeshData(source);
+            try
+            {
+                var options = MeshSimplifierOptions.Default;
+                options.FaQem.PreserveFacialBlendShapes = true;
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = 16,
+                };
+
+                var load = simplifier.ScheduleLoadMeshData(meshDataArray[0], options);
+                load.Complete();
+
+                Assert.Throws<NotSupportedException>(() =>
+                    simplifier.ScheduleSimplify(meshDataArray[0], blendShapes, target, default));
+            }
+            finally
+            {
+                simplifier.Dispose();
+                for (var i = 0; i < blendShapes.Length; i++) blendShapes[i].Dispose();
+                blendShapes.Dispose();
+                Object.DestroyImmediate(source);
+            }
+        }
+
+        [Test]
+        public void RelaxedStage2aRetainsDeformedSurfaceFlipGuardInKeyShapes()
+        {
+            var source = BuildDeformedFlipHazardMesh();
+            var stage1Out = new Mesh();
+            var relaxedOut = new Mesh();
+            try
+            {
+                Assert.AreEqual(0, CountDeformedInversions(source, 0));
+
+                var stage1Opts = MeshSimplifierOptions.Default;
+                stage1Opts.PreserveBorderEdges = true;
+                stage1Opts.FaQem.MaxSurfaceDeviation = 0.0005f;
+                stage1Opts.FaQem.ExperimentalUvEnabled = false;
+                stage1Opts.FaQem.PreserveFacialBlendShapes = true;
+
+                // Tight delta limit so Stage 1 stops early, forcing Stage 2a to run below the Stage 1 floor.
+                var deformation = BlendShapeDeformationData.FromMesh(
+                    source,
+                    normalizedMaxDeltaDeviation: 0.001f,
+                    penaltyStrength: 1.0f);
+                Assert.IsNotNull(deformation);
+                Assert.That(deformation!.GuardShapeCount, Is.GreaterThanOrEqualTo(1));
+
+                var target = new MeshSimplificationTarget
+                {
+                    Kind = MeshSimplificationTargetKind.FaQemTriangleCount,
+                    Value = 80,
+                };
+
+                var inputs = FaQemInputs.FromBlendShapeDeformation(deformation);
+                MeshSimplifier.Simplify(source, target, stage1Opts, null, stage1Out, null, inputs);
+
+                var relaxedOpts = stage1Opts;
+                relaxedOpts.FaQem.AllowRelaxedFallback = true;
+                MeshSimplifier.Simplify(source, target, relaxedOpts, null, relaxedOut, null, inputs);
+
+                Assert.That(relaxedOut.GetTriangleCount(), Is.LessThan(stage1Out.GetTriangleCount()),
+                    "Stage 2a should reduce below the tight Stage 1 delta-deviation floor.");
+                Assert.AreEqual(0, CountDeformedInversions(relaxedOut, 0),
+                    "Stage 2a relaxed fallback must still prevent deformed-surface triangle flips in guarded facial shapes.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(source);
+                Object.DestroyImmediate(stage1Out);
+                Object.DestroyImmediate(relaxedOut);
+            }
+        }
     }
 }
